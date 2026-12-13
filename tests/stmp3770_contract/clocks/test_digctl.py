@@ -288,6 +288,15 @@ async def test_digctl_read_only_status_contract(machine):
     assert dbg == 0x87654321, f"DIGCTL DBG fixed value mismatch: got 0x{dbg:x}"
     assert chip_id == 0x37B00000, f"DIGCTL CHIPID table reset mismatch: got 0x{chip_id:x}"
 
+    assert await machine.readw(DIGCTL_BASE + 0x312) == 0x37B0
+    assert await machine.readb(DIGCTL_BASE + 0x312) == 0xB0
+    assert await machine.readb(DIGCTL_BASE + 0x313) == 0x37
+    # CHIPID has no SCT aliases. A byte lane is not an alias, and an
+    # access to an actual alias must still read zero.
+    assert await machine.readw(DIGCTL_BASE + 0x316) == 0
+    assert await machine.readw(DIGCTL_BASE + 0x012) == 0xF000
+    assert await machine.readw(DIGCTL_BASE + 0x016) == 0xF000
+
     await machine.writel(DIGCTL_BASE + 0x0B0, 0xFFFFFFFF)
     await machine.writel(DIGCTL_BASE + 0x0D0, 0xFFFFFFFF)
     await machine.writel(DIGCTL_BASE + 0x0E0, 0xFFFFFFFF)

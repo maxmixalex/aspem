@@ -504,3 +504,30 @@ qualified separately on `hardware/ocrom-dependency`, rather than silently
 regressing the usable main branch. The earlier HOME results do not qualify
 the corrected chip-identification path, and normal USB connectivity is
 still not qualified.
+
+## Strict hardware branch: DIGCTL byte lanes (2026-12-13)
+
+Byte and halfword reads select their little-endian lane within a DIGCTL
+register rather than interpreting the low address bits as an SCT alias.
+In particular, the high halfword of CHIPID returns PRODUCT_CODE 0x37b0;
+actual nonexistent SCT aliases remain absent. Subword write behavior is
+not changed by this correction.
+
+With corrected reads on the private physical Rev 17818 NAND, the original
+SB still passes its existing integrity checks, executes all 18 commands,
+and returns from CALL after 5,172,242 guest instructions. In the subsequent
+OS execution it sets TTB to DFLPT (0x800c0000) and installs a coarse table
+reference in OCROM. The first unbacked physical read is 0xffff13c0; the
+unbacked placeholder cannot supply the second-level descriptor. A read of
+the virtual ROM page faults, followed by faults fetching the high exception
+vectors. With the new diagnostic the CLI returns failure after the first
+million post-boot slots instead of reporting a completed budget. The
+private input NAND remains unchanged. No ROM bytes, descriptors or guest
+execution results have been invented to conceal the failure.
+
+A matching, lawfully obtained 64 KiB mask-ROM image is still missing from
+accessible reference inputs. The synthetic MMU and ROM-backing tests are
+passing, but they do not qualify the original firmware's corrected boot
+path. Stock HOME, USB normal-mode/file transfer, and CLI integration
+readiness are not qualified on this branch. Main retains the prior
+functional stock path until that regression can be closed.

@@ -345,7 +345,10 @@ static uint64_t stmp3770_digctl_read(void* opaque, hwaddr offset, unsigned size)
     STMP3770DIGCTLState* s = STMP3770_DIGCTL(opaque);
     uint32_t value = 0;
     hwaddr reg = offset & ~0xFULL;
-    hwaddr alias = offset & 0xFULL;
+    /* The low two address bits select a little-endian byte lane, not
+     * a SET/CLR/TOG alias. Stock code reads CHIPID.PRODUCT_CODE with LDRH. */
+    hwaddr alias = offset & 0xCULL;
+    unsigned shift = (unsigned)(offset & 3u) * 8u;
     hwaddr original_offset = offset;
 
     if (alias != 0 && !digctl_has_sct_alias(reg)) {
@@ -480,7 +483,7 @@ static uint64_t stmp3770_digctl_read(void* opaque, hwaddr offset, unsigned size)
         break;
     }
 
-    return value;
+    return value >> shift;
 }
 
 static void stmp3770_digctl_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
