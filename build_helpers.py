@@ -362,7 +362,7 @@ def resolve_bash(
             return _check_compatible_bash(str(bash), is_compatible)
 
     fallback = None
-    for bash in _path_bash_candidates(env.get("PATH")):
+    for bash in _path_bash_candidates(env.get("PATH", "")):
         if is_compatible(bash):
             if has_mingw_compiler(bash):
                 return bash

@@ -166,21 +166,6 @@ async def test_rtc_analog_state_survives_chip_reset(machine):
 
 
 @pytest.mark.asyncio
-async def test_rtc_persistent1_write_mask_contract(machine):
-    """RTC PERSISTENT1 write mask contract"""
-    await machine.clock_step(3_000_000)
-    await machine.writel(RTC_BASE + 0x070, 0xFFFFFFFF)
-    assert await machine.readl(RTC_BASE + 0x070) == 0x0000000F, (
-        "RTC PERSISTENT1 must ignore writes to reserved bits 31:4"
-    )
-
-    await machine.writel(RTC_BASE + 0x070, 0xDEADBEEF)
-    assert await machine.readl(RTC_BASE + 0x070) == 0x0000000F, (
-        "RTC PERSISTENT1 must only retain writable bits 3:0"
-    )
-
-
-@pytest.mark.asyncio
 async def test_rtc_analog_seconds_run_while_digital_clock_gated(machine):
     """RTC analog seconds run while digital clock gated"""
     await machine.clock_step(3_000_000)

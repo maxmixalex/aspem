@@ -1,0 +1,69 @@
+name: One-time Aspex model migration
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/import-model.yml'
+permissions:
+  contents: write
+jobs:
+  migrate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      commit: ${{ steps.publish.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          submodules: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y clang-format-18
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python tools/import_aspex_model.py
+      - name: Commit migrated hardware and remove one-time importer
+        run: |
+          git config user.name 'Aspem contributors'
+          git config user.email 'maxmixalex@users.noreply.github.com'
+          git rm tools/import_aspex_model.py .github/workflows/import-model.yml
+          git add src docs
+          git commit -m 'Integrate all 20 Aspex hardware-model fixes'
+      - name: Normalize maintained source formatting and safe lint fixes
+        run: |
+          python -m ruff check --fix-only build.py build_helpers.py tools tests
+          python build.py format
+          git diff --check
+          git add -A
+          git diff --cached --quiet || git commit -m 'Normalize C/C++ and Python source style'
+      - name: Validate host tests and publish the fast-forward
+        id: publish
+        run: |
+          python build.py host-test
+          python build.py format-check
+          git push origin HEAD:main
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Check Ruff and strict Python typing
+        run: |
+          python -m ruff check --statistics build.py build_helpers.py tools tests
+          python -m mypy
+  native:
+    needs: migrate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.migrate.outputs.commit }}
+          submodules: true
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 clang-tidy-18 ninja-build pkg-config libglib2.0-dev libpixman-1-dev libfdt-dev
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python build.py test --jobs 4 --cc clang-18 --cxx clang++-18
+      - run: python build.py tidy --cc clang-18 --cxx clang++-18
