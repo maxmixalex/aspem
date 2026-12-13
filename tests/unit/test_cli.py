@@ -2,10 +2,12 @@
 
 import json
 import os
+import struct
 import subprocess
 from pathlib import Path
 
 import pytest
+from helpers.images import build_nand_boot_image, build_sb_image
 
 from build import BUILD
 
@@ -182,3 +184,52 @@ def test_ocrom_backing_and_unbacked_access(cli: Path, tmp_path: Path) -> None:
     invalid = invoke(cli, "--sram", image, "0", "--ocrom", rom, "--json")
     assert invalid.returncode == 1
     assert "65536" in json.loads(invalid.stdout)["error"]
+
+
+@pytest.mark.parametrize("fill", [0x00, 0xFF])
+def test_cli_rejects_blank_ocrom(cli: Path, tmp_path: Path, fill: int) -> None:
+    image = tmp_path / "loop.bin"
+    image.write_bytes(bytes.fromhex("feffffea"))
+    rom = tmp_path / "blank.bin"
+    rom.write_bytes(bytes([fill]) * 65536)
+    result = invoke(cli, "--sram", image, "3", "--ocrom", rom, "--json")
+    assert result.returncode == 1
+    state = json.loads(result.stdout)
+    assert not state["loaded"] and not state["ocrom"]["backed"]
+    assert "OCROM input is blank" in state["error"]
+
+
+def test_nand_ocrom_mmu_integration(cli: Path, tmp_path: Path) -> None:
+    # Emulator-only fixture: synthetic NAND code sets up a DFLPT mapping to
+    # a test word. No proprietary ROM content or device I/O is involved.
+    code = bytes.fromhex(
+        "40009fe540109fe5001080e53c309fe53c109fe5001083e538309fe58c3480e5"
+        "34309fe5b020d3e1100f02ee0300a0e3100f03ee7900a0e3100f01ee1c009fe5"
+        "001090e5feffffea00000c80120c000010c40180230100000110ffff12c3018024503412"
+    )
+    original = build_nand_boot_image(build_sb_image(code, 0x1000, 0x1000))
+    nand = tmp_path / "fixture-nand.bin"
+    nand.write_bytes(original)
+    rom = tmp_path / "fixture-ocrom.bin"
+    data = bytearray(65536)
+    struct.pack_into("<I", data, 0x1114, 0xFFFF2FF2)
+    struct.pack_into("<I", data, 0x2024, 0x12345678)
+    rom.write_bytes(data)
+    args = ("--nand", nand, "18", "--chip-id", "0x37b00002", "--json")
+    absent = invoke(cli, *args)
+    assert absent.returncode == 1
+    state = json.loads(absent.stdout)
+    assert state["loaded"] and not state["completed"]
+    assert state["ocrom"]["first_unbacked_address"] == 0xFFFF1114
+    assert state["cpu"]["registers"][2] == 0x37B0
+    present = invoke(cli, *args, "--ocrom", rom)
+    assert present.returncode == 0, present.stderr
+    state = json.loads(present.stdout)
+    assert state["completed"] and state["ocrom"]["backed"]
+    assert not state["ocrom"]["unbacked_reads"]
+    assert state["cpu"]["registers"][1] == 0x12345678
+    assert state["cpu"]["registers"][2] == 0x37B0
+    assert state["cpu"]["ttb"] == 0x800C0000
+    assert state["cpu"]["exceptions"] == 0
+    assert nand.read_bytes() == original
+    assert rom.read_bytes() == data

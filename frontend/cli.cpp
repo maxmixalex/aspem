@@ -372,8 +372,13 @@ Result execute(const Options& options) {
             throw std::runtime_error("Cannot create virtual calculator");
         if (!options.ocrom.empty()) {
             const auto rom = aspem::read_image(options.ocrom, 65536);
-            if (!aspem_machine_attach_ocrom(machine.get(), rom.data(), rom.size()))
+            if (rom.size() != 65536)
                 throw std::runtime_error("OCROM must contain exactly 65536 bytes");
+            if (std::all_of(rom.begin(), rom.end(), [](uint8_t b) { return b == 0; }) ||
+                std::all_of(rom.begin(), rom.end(), [](uint8_t b) { return b == 0xff; }))
+                throw std::runtime_error("OCROM input is blank");
+            if (!aspem_machine_attach_ocrom(machine.get(), rom.data(), rom.size()))
+                throw std::runtime_error("Cannot attach OCROM");
         }
         if (options.usb_enumerate && !aspem_machine_set_usb_connected(machine.get(), true))
             throw std::runtime_error("Cannot attach virtual USB host");
