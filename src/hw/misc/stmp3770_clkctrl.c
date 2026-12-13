@@ -23,6 +23,8 @@
 #include "migration/vmstate.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
+#include "qemu/timer.h"
+#include "hw/qdev-properties.h"
 #include "hw/misc/stmp3770_clkctrl.h"
 #include "system/runstate.h"
 
@@ -126,6 +128,9 @@ struct STMP3770CLKCTRLState {
     uint32_t pllctrl1;
     uint32_t cpu;
     uint32_t hbus;
+    int64_t hbus_busy_until_ns;
+    int64_t pll_lock_until_ns;
+    uint32_t hbus_settle_cycles;
     uint32_t xbus;
     uint32_t xtal;
     uint32_t pix;
@@ -277,10 +282,30 @@ uint32_t stmp3770_clkctrl_get_ssp_rate(STMP3770CLKCTRLState *s)
     return ref_hz / div;
 }
 
+static void stmp3770_clkctrl_refresh_hbus(STMP3770CLKCTRLState *s)
+{
+    if ((s->hbus & HBUS_BUSY) &&
+        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) >= s->hbus_busy_until_ns) {
+        s->hbus &= ~HBUS_BUSY;
+        s->hbus_busy_until_ns = 0;
+    }
+}
+
 static void stmp3770_clkctrl_notify_hclk_rate(STMP3770CLKCTRLState *s)
 {
     size_t i;
     uint32_t hclk_hz = stmp3770_clkctrl_get_hclk_rate(s);
+
+    if (s->hbus & HBUS_BUSY) {
+        /* A divider update crosses clock domains. Model completion after a
+         * bounded number of active HCLK cycles, independently of reads.
+         * If HCLK is stopped, wait for a later clock configuration change.
+         * The datasheet specifies completion semantics, not a cycle count. */
+        s->hbus_busy_until_ns = hclk_hz ?
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+            ((uint64_t)MAX(1U, s->hbus_settle_cycles) * NANOSECONDS_PER_SECOND
+             + hclk_hz - 1) / hclk_hz : INT64_MAX;
+    }
 
     for (i = 0; i < s->hclk_rate_cb_count; i++) {
         s->hclk_rate_cb[i](s->hclk_rate_opaque[i], hclk_hz);
@@ -583,6 +608,12 @@ static uint64_t stmp3770_clkctrl_read(void *opaque, hwaddr offset, unsigned size
         break;
 
     case REG_PLLCTRL1:
+        /* Section 4.8.1 specifies a 10 us wait after POWER is asserted.
+         * LOCK_COUNT and FORCE_LOCK behavior are not inferred here. */
+        if (s->pll_powered &&
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) >= s->pll_lock_until_ns) {
+            s->pllctrl1 |= 1U << 31;
+        }
         value = s->pllctrl1;
         break;
 
@@ -592,8 +623,9 @@ static uint64_t stmp3770_clkctrl_read(void *opaque, hwaddr offset, unsigned size
         break;
 
     case REG_HBUS:
+        /* BUSY is a read-only transfer status, not a read-to-clear latch. */
+        stmp3770_clkctrl_refresh_hbus(s);
         value = s->hbus;
-        s->hbus &= ~HBUS_BUSY;
         break;
 
     case REG_XBUS:
@@ -659,6 +691,9 @@ static void stmp3770_clkctrl_write(void *opaque, hwaddr offset,
     bool is_tog = (offset & 0xF) == REG_TOG;
     uint32_t *target = NULL;
 
+    /* Materialize an elapsed transfer before a later clock write can notify
+     * consumers. An unobserved completion must not be restarted by that write. */
+    stmp3770_clkctrl_refresh_hbus(s);
     offset &= ~0xF;
 
     switch (offset) {
@@ -666,6 +701,14 @@ static void stmp3770_clkctrl_write(void *opaque, hwaddr offset,
         target = &s->pllctrl0;
         stmp3770_clkctrl_write_masked(target, val, PLLCTRL0_RW_MASK,
                                       is_set, is_clr, is_tog);
+        if (!s->pll_powered && (s->pllctrl0 & PLLCTRL0_POWER)) {
+            s->pll_lock_until_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                                  10 * 1000;
+            s->pllctrl1 &= ~(1U << 31);
+        } else if (!(s->pllctrl0 & PLLCTRL0_POWER)) {
+            s->pll_lock_until_ns = 0;
+            s->pllctrl1 &= ~(1U << 31);
+        }
         s->pll_powered = (s->pllctrl0 & PLLCTRL0_POWER) != 0;
         stmp3770_clkctrl_notify_hclk_rate(s);
         stmp3770_clkctrl_notify_gpmi_rate(s);
@@ -796,6 +839,8 @@ static void stmp3770_clkctrl_reset(DeviceState *dev)
 
     /* CPU/HBUS/XBUS dividers reset to divide-by-1 with CPU on XTAL bypass */
     s->cpu = 0x00010001;                /* DIV_CPU=1, DIV_CPU_FRAC=1 */
+    s->hbus_busy_until_ns = 0;
+    s->pll_lock_until_ns = 0;
     s->hbus = 0x00000001;               /* DIV=1 */
     s->xbus = 0x00000001;               /* DIV=1 */
     s->xtal = 0x70000001;               /* FILT/PWM/DRI gated, DIV_UART=1 */
@@ -841,13 +886,15 @@ static void stmp3770_clkctrl_init(Object *obj)
 
 static const VMStateDescription vmstate_stmp3770_clkctrl = {
     .name = TYPE_STMP3770_CLKCTRL,
-    .version_id = 1,
+    .version_id = 3,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(pllctrl0, STMP3770CLKCTRLState),
         VMSTATE_UINT32(pllctrl1, STMP3770CLKCTRLState),
         VMSTATE_UINT32(cpu, STMP3770CLKCTRLState),
         VMSTATE_UINT32(hbus, STMP3770CLKCTRLState),
+        VMSTATE_INT64_V(hbus_busy_until_ns, STMP3770CLKCTRLState, 2),
+        VMSTATE_INT64_V(pll_lock_until_ns, STMP3770CLKCTRLState, 3),
         VMSTATE_UINT32(xbus, STMP3770CLKCTRLState),
         VMSTATE_UINT32(xtal, STMP3770CLKCTRLState),
         VMSTATE_UINT32(pix, STMP3770CLKCTRLState),
@@ -862,12 +909,19 @@ static const VMStateDescription vmstate_stmp3770_clkctrl = {
     }
 };
 
+static const Property stmp3770_clkctrl_properties[] = {
+    /* Functional timing assumption; not measured STMP3770 silicon timing. */
+    DEFINE_PROP_UINT32("hbus-settle-cycles", STMP3770CLKCTRLState,
+                      hbus_settle_cycles, 4),
+};
+
 static void stmp3770_clkctrl_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     device_class_set_legacy_reset(dc, stmp3770_clkctrl_reset);
     dc->vmsd = &vmstate_stmp3770_clkctrl;
+    device_class_set_props(dc, stmp3770_clkctrl_properties);
 }
 
 static const TypeInfo stmp3770_clkctrl_info = {

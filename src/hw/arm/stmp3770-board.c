@@ -33,6 +33,7 @@
 #include "qemu/error-report.h"
 #include "hw/loader.h"
 #include "system/system.h"
+#include "system/reset.h"
 #include "system/address-spaces.h"
 #include "qemu/units.h"
 #include "chardev/char.h"
@@ -59,6 +60,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(STMP3770BoardState, STMP3770_BOARD)
 struct STMP3770BoardState {
     MachineState parent_obj;
     STMP3770State soc;
+    bool direct_sram_boot;
+    bool functional_sb_reset;
 
     /* Boot strap pins (modeled as board-level properties). */
     uint8_t boot_lcd_rs;
@@ -823,8 +826,8 @@ static void stmp3770_rom_boot_init(void *opaque)
      *   CR = 0x301           →  UARTEN | TXE | RXE
      *
      * Directly set the UART state registers because the UART device
-     * reset must run first (to initialize FIFOs and timers) and our
-     * bottom-half callback runs after reset completes.
+     * reset must run first (to initialize FIFOs and timers). The synchronous
+     * board reset callback invokes this initialization after device reset.
      */
     {
         STMP3770UARTDebugState *uart = soc->uartdbg;
@@ -863,6 +866,27 @@ static void stmp3770_rom_boot_init(void *opaque)
         sctlr |= 0x00050078ULL;    /* set ARM926 control bits */
         env->cp15.sctlr_ns = sctlr;
         arm_rebuild_hflags(env);
+    }
+}
+
+/* Apply the existing ROM-style initialization after all devices have reset,
+ * while guest CPUs are still paused. Snapshot restoration owns its state. */
+static void stmp3770_board_reset(MachineState *machine, ResetType type)
+{
+    STMP3770BoardState *s = STMP3770_BOARD(machine);
+
+    qemu_devices_reset(type);
+    if (type != RESET_TYPE_SNAPSHOT_LOAD) {
+        if (s->direct_sram_boot || s->functional_sb_reset) {
+            /* These objects have no qbus and are outside qemu_devices_reset.
+             * The explicit functional-sb-reset mode only restores hardware
+             * reset state. Its external functional ROM dispatcher must replay
+             * the unchanged SB; this does not implement the original OCROM. */
+            device_cold_reset(DEVICE(&s->soc));
+            device_cold_reset(DEVICE(&s->soc.cpu));
+            s->soc.cpu.env.regs[15] = STMP3770_SRAM_ADDR;
+        }
+        stmp3770_rom_boot_init(&s->soc);
     }
 }
 
@@ -1405,30 +1429,6 @@ static void stmp3770_board_init(MachineState *machine)
     stmp3770_profile_init(machine);
 
     /*
-     * Simulate Boot ROM initialization.
-     *
-     * The real STMP3770 mask ROM (SigmaTel OCROM, 64 KiB @ 0xFFFF0000)
-     * performs a sequence of peripheral initialization before handing
-     * control to the boot loader.  The sequence below replicates the
-     * observable side effects extracted from the actual ROM dump:
-     *
-     *   - Release soft-reset/clock-gate on RTC, PINCTRL, POWER
-     *   - Open/close OCOTP bank for shadow read
-     *   - Configure Debug UART (115200 8N1 at 24 MHz XTAL)
-     *   - Invalidate TLB and configure CP15 SCTLR (alignment check, etc.)
-     *
-     * This is registered as a reset handler so it runs AFTER all device
-     * reset handlers, matching the real hardware where the ROM runs after
-     * the reset deassertion sequence.
-     */
-    /* Schedule the ROM boot init to run after all device reset handlers
-     * complete.  Using a bottom half ensures the init runs on the next
-     * main loop iteration, which is after the reset phase.  This matches
-     * real hardware where the mask ROM runs after reset deassertion. */
-    aio_bh_schedule_oneshot(qemu_get_aio_context(),
-                            stmp3770_rom_boot_init, &s->soc);
-
-    /*
      * CPU starts at 24MHz XTAL (not PLL)
      *
      * Real hardware: CPU runs at 24MHz until firmware enables PLL and switches
@@ -1487,6 +1487,7 @@ static void stmp3770_board_init(MachineState *machine)
 
         /* Set entry point */
         s->soc.cpu.env.regs[15] = STMP3770_SRAM_ADDR;
+        s->direct_sram_boot = true;
     } else if (machine->kernel_filename) {
         /* Load kernel to SRAM (HP 39gII has no DRAM) */
         if (load_image_targphys(machine->kernel_filename,
@@ -1498,10 +1499,21 @@ static void stmp3770_board_init(MachineState *machine)
 
         /* Set entry point */
         s->soc.cpu.env.regs[15] = STMP3770_SRAM_ADDR;
+        s->direct_sram_boot = true;
     } else {
         /* No kernel - CPU will try to boot from ROM/SRAM */
         warn_report("No kernel specified, CPU will execute from 0x0 (SRAM)");
     }
+}
+
+static bool stmp3770_get_functional_sb_reset(Object *obj, Error **errp)
+{
+    return STMP3770_BOARD(obj)->functional_sb_reset;
+}
+
+static void stmp3770_set_functional_sb_reset(Object *obj, bool value, Error **errp)
+{
+    STMP3770_BOARD(obj)->functional_sb_reset = value;
 }
 
 static void stmp3770_board_class_init(ObjectClass *oc, const void *data)
@@ -1510,6 +1522,7 @@ static void stmp3770_board_class_init(ObjectClass *oc, const void *data)
 
     mc->desc = "STMP3770 Development Board (HP 39gII Calculator)";
     mc->init = stmp3770_board_init;
+    mc->reset = stmp3770_board_reset;
     mc->max_cpus = 1;
     mc->min_cpus = 1;
     mc->default_cpus = 1;
@@ -1530,6 +1543,12 @@ static void stmp3770_board_class_init(ObjectClass *oc, const void *data)
                               NULL, NULL);
     object_class_property_set_description(oc, "boot-lcd-data",
         "LCD_DATA[5:0] boot strap vector when boot-lcd-rs is 1");
+
+    object_class_property_add_bool(oc, "functional-sb-reset",
+                                  stmp3770_get_functional_sb_reset,
+                                  stmp3770_set_functional_sb_reset);
+    object_class_property_set_description(oc, "functional-sb-reset",
+        "Reset CPU/SoC for an external functional SB dispatcher; no original OCROM");
 
     object_class_property_add_str(oc, "sb-image",
                                   stmp3770_board_get_sb_image,

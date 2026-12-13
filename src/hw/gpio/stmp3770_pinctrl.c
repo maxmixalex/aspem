@@ -223,6 +223,25 @@ static void hp39gii_apply_keyboard_columns(STMP3770PINCTRLState *s,
 
 static void stmp3770_pinctrl_sample_din(STMP3770PINCTRLState *s);
 
+static void stmp3770_pinctrl_pin_input(void *opaque, int pin, int level)
+{
+    STMP3770PINCTRLState *s = STMP3770_PINCTRL(opaque);
+    unsigned bank = pin / 32;
+    uint32_t mask = 1U << (pin % 32);
+
+    if (bank >= STMP3770_PINCTRL_NUM_BANKS ||
+        !(bank_pin_mask[bank] & mask)) {
+        return;
+    }
+    s->external_mask[bank] |= mask;
+    if (level) {
+        s->external_level[bank] |= mask;
+    } else {
+        s->external_level[bank] &= ~mask;
+    }
+    stmp3770_pinctrl_sample_din(s);
+}
+
 void stmp3770_pinctrl_set_key(STMP3770PINCTRLState *s,
                               unsigned int key, bool down)
 {
@@ -340,7 +359,10 @@ static void stmp3770_pinctrl_sample_din(STMP3770PINCTRLState *s)
 static uint32_t stmp3770_pinctrl_read_din(STMP3770PINCTRLState *s, int bank)
 {
     uint32_t val = s->din[bank] | (s->dout[bank] & s->doe[bank]);
+    uint32_t external = s->external_mask[bank] & ~s->doe[bank];
     unsigned int ch;
+
+    val = (val & ~external) | (s->external_level[bank] & external);
 
     if (bank == 2) {
         for (ch = 0; ch < ARRAY_SIZE(s->pwm_output); ch++) {
@@ -665,6 +687,8 @@ static void stmp3770_pinctrl_init(Object *obj)
     memory_region_init_io(&s->iomem, obj, &stmp3770_pinctrl_ops, s,
                           TYPE_STMP3770_PINCTRL, 0x2000);
     sysbus_init_mmio(sbd, &s->iomem);
+    qdev_init_gpio_in_named(DEVICE(obj), stmp3770_pinctrl_pin_input,
+                           "pin", STMP3770_PINCTRL_NUM_BANKS * 32);
 
     for (i = 0; i < STMP3770_PINCTRL_NUM_BANKS; i++) {
         sysbus_init_irq(sbd, &s->irq[i]);
@@ -679,12 +703,16 @@ static int stmp3770_pinctrl_post_load(void *opaque, int version_id)
         memset(s->pwm_output, STMP3770_PINCTRL_PWM_HI_Z,
                sizeof(s->pwm_output));
     }
+    if (version_id < 3) {
+        memset(s->external_mask, 0, sizeof(s->external_mask));
+        memset(s->external_level, 0, sizeof(s->external_level));
+    }
     return 0;
 }
 
 static const VMStateDescription vmstate_stmp3770_pinctrl = {
     .name = TYPE_STMP3770_PINCTRL,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .post_load = stmp3770_pinctrl_post_load,
     .fields = (const VMStateField[]) {
@@ -696,6 +724,8 @@ static const VMStateDescription vmstate_stmp3770_pinctrl = {
         VMSTATE_UINT32_ARRAY(din, STMP3770PINCTRLState, 4),
         VMSTATE_UINT32_ARRAY(doe, STMP3770PINCTRLState, 4),
         VMSTATE_UINT32_ARRAY(prev_din, STMP3770PINCTRLState, 4),
+        VMSTATE_UINT32_ARRAY_V(external_mask, STMP3770PINCTRLState, 4, 3),
+        VMSTATE_UINT32_ARRAY_V(external_level, STMP3770PINCTRLState, 4, 3),
         VMSTATE_UINT8_ARRAY_V(pwm_output, STMP3770PINCTRLState, 5, 2),
         VMSTATE_UINT32_ARRAY(pin2irq, STMP3770PINCTRLState, 4),
         VMSTATE_UINT32_ARRAY(irqen, STMP3770PINCTRLState, 4),

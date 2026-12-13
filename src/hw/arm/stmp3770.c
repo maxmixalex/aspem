@@ -27,6 +27,7 @@
 #include "system/address-spaces.h"
 #include "system/memory.h"
 #include "hw/qdev-core.h"
+#include "hw/or-irq.h"
 #include "target/arm/cpu-qom.h"
 #include "qemu/module.h"
 
@@ -355,6 +356,7 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
 {
     STMP3770State *s = STMP3770(dev);
     MemoryRegion *system_memory = get_system_memory();
+    DeviceState *gpmi_dma_irq;
     int i;
 
     /* Realize the CPU */
@@ -424,6 +426,8 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(s->power), 0, STMP3770_POWER_ADDR);
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->power), 0,
+                       qdev_get_gpio_in(DEVICE(s->icoll), STMP3770_IRQ_VDD5V));
 
     /* Realize DCP before the APBX/DCP address window. */
     if (!sysbus_realize(SYS_BUS_DEVICE(s->dcp), errp)) {
@@ -509,9 +513,21 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
                        qdev_get_gpio_in(DEVICE(s->icoll), STMP3770_IRQ_SSP1_DMA));
     sysbus_connect_irq(SYS_BUS_DEVICE(s->apbh_dma), 2,
                        qdev_get_gpio_in(DEVICE(s->icoll), STMP3770_IRQ_SSP2_DMA));
-    /* Channel 3 is reserved; channels 4-7 serve GPMI/NAND */
-    sysbus_connect_irq(SYS_BUS_DEVICE(s->apbh_dma), 4,
-                       qdev_get_gpio_in(DEVICE(s->icoll), STMP3770_IRQ_GPMI_DMA));
+    /* Channel 3 is reserved. Channels 4-7 share GPMI DMA interrupt 13.
+     * Keep each input level: one channel deasserting must not hide another
+     * channel's still-pending completion or AHB error. */
+    gpmi_dma_irq = qdev_new(TYPE_OR_IRQ);
+    object_property_add_child(OBJECT(s), "gpmi-dma-irq", OBJECT(gpmi_dma_irq));
+    qdev_prop_set_uint16(gpmi_dma_irq, "num-lines", 4);
+    if (!qdev_realize_and_unref(gpmi_dma_irq, NULL, errp)) {
+        return;
+    }
+    for (i = 4; i < 8; i++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(s->apbh_dma), i,
+                           qdev_get_gpio_in(gpmi_dma_irq, i - 4));
+    }
+    qdev_connect_gpio_out(gpmi_dma_irq, 0,
+                         qdev_get_gpio_in(DEVICE(s->icoll), STMP3770_IRQ_GPMI_DMA));
 
     /* Realize APBX DMA */
     if (!sysbus_realize(SYS_BUS_DEVICE(s->apbx_dma), errp)) {
@@ -636,6 +652,8 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(s->lradc), 0, STMP3770_LRADC_ADDR);
     stmp3770_lradc_set_pwm(s->lradc, s->pwm);
+    stmp3770_lradc_set_battery_sink(s->lradc,
+                                  stmp3770_power_battery_update, s->power);
 
     /* Connect LRADC interrupts to ICOLL */
     sysbus_connect_irq(SYS_BUS_DEVICE(s->lradc), 0,
@@ -651,6 +669,8 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(s->usbphy), 0, STMP3770_USBPHY_ADDR);
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->usbphy), 0,
+                       qdev_get_gpio_in(DEVICE(s->icoll), STMP3770_IRQ_USB_WAKEUP));
 
     /* Realize USB OTG controller */
     if (!sysbus_realize(SYS_BUS_DEVICE(s->usb), errp)) {

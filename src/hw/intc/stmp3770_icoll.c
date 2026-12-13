@@ -675,9 +675,9 @@ static void stmp3770_icoll_write(void *opaque, hwaddr offset,
 {
     STMP3770ICOLLState *s = STMP3770_ICOLL(opaque);
     hwaddr base_offset = offset & ~0xF;
-    bool is_set = (offset & 0xF) == REG_SET;
-    bool is_clr = (offset & 0xF) == REG_CLR;
-    bool is_tog = (offset & 0xF) == REG_TOG;
+    bool is_set = (offset & 0xC) == REG_SET;
+    bool is_clr = (offset & 0xC) == REG_CLR;
+    bool is_tog = (offset & 0xC) == REG_TOG;
     uint32_t *target = NULL;
     uint32_t val;
 
@@ -707,13 +707,27 @@ static void stmp3770_icoll_write(void *opaque, hwaddr offset,
             return;
         }
 
-        if (target) {
-            *target = (*target & ~mask) | ((value << shift) & mask);
+        val = ((uint32_t)value << shift) & mask;
+        if (base_offset == REG_CTRL) {
+            /* Keep reset/gate transitions identical to full-word accesses. */
+            if (!is_set && !is_clr && !is_tog) {
+                val |= s->ctrl & ~mask;
+            }
+            stmp3770_icoll_write_ctrl(s, val, is_set, is_clr, is_tog);
+        } else if (target) {
+            if (is_set) {
+                *target |= val;
+            } else if (is_clr) {
+                *target &= ~val;
+            } else if (is_tog) {
+                *target ^= val;
+            } else {
+                *target = (*target & ~mask) | val;
+            }
         }
 
         if (base_offset == REG_CTRL) {
-            s->ctrl &= CTRL_RW_MASK;
-            s->fiq_enable = s->ctrl & CTRL_FIQ_ENABLE_MASK;
+            /* stmp3770_icoll_write_ctrl applied masks and FIQ routing. */
         } else if (base_offset == REG_VBASE) {
             s->vbase &= VBASE_RW_MASK;
         } else if (base_offset >= REG_PRIORITY0 &&

@@ -93,6 +93,8 @@ struct STMP3770LCDIFState {
     int width;
     int height;
     pixman_format_code_t surface_format;
+
+    uint8_t panel_interface; /* 0x3A parameter; only stock 0x02 packed mode modeled. */
 };
 
 void stmp3770_lcdif_set_dma(STMP3770LCDIFState *s, STMP3770DMAState *dma,

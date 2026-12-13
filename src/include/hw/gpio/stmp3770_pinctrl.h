@@ -46,6 +46,9 @@ struct STMP3770PINCTRLState {
     uint32_t din[4];
     uint32_t doe[4];
     uint32_t prev_din[4];
+    /* Physical pad inputs remain external across controller soft reset. */
+    uint32_t external_mask[4];
+    uint32_t external_level[4];
     uint8_t pwm_output[5];
 
     /* GPIO interrupts */

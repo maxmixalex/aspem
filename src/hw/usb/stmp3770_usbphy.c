@@ -18,6 +18,8 @@
 #include "qemu/log.h"
 #include "qemu/module.h"
 #include "hw/usb/stmp3770_usbphy.h"
+#include "hw/irq.h"
+#include "hw/qdev-properties.h"
 
 #define REG_PWD             0x000
 #define REG_TX              0x010
@@ -66,12 +68,43 @@ static void usbphy_apply_sct(uint32_t *reg, uint32_t value, int sct)
     }
 }
 
+static bool usbphy_plugin_condition(STMP3770USBPHYState *s)
+{
+    bool enabled = !(s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) &&
+                   (s->ctrl & (1U << 4));
+    bool polarity = (s->ctrl & (1U << 5)) != 0;
+
+    return enabled && (s->host_connected != polarity);
+}
+
+static void usbphy_update_plugin(STMP3770USBPHYState *s)
+{
+    bool condition = usbphy_plugin_condition(s);
+
+    if (condition && !s->plugin_condition) {
+        s->ctrl |= 1U << 12;
+    }
+    s->plugin_condition = condition;
+    qemu_set_irq(s->irq, (s->ctrl & ((1U << 11) | (1U << 12))) ==
+                         ((1U << 11) | (1U << 12)));
+}
+
+static void usbphy_host_input(void *opaque, int n, int level)
+{
+    STMP3770USBPHYState *s = opaque;
+
+    s->host_connected = !!level;
+    usbphy_update_plugin(s);
+}
+
 static void usbphy_reset_registers(STMP3770USBPHYState *s)
 {
     s->pwd = PWD_RESET_VALUE;
     s->tx = TX_RESET_VALUE;
     s->rx = RX_RESET_VALUE;
     s->ctrl = CTRL_RESET_VALUE;
+    s->plugin_condition = false;
+    usbphy_update_plugin(s);
 }
 
 static void usbphy_cold_reset(STMP3770USBPHYState *s)
@@ -113,8 +146,10 @@ static uint64_t usbphy_read(void *opaque, hwaddr offset, unsigned size)
     case REG_CTRL:
         return usbphy_ctrl_read(s);
     case REG_STATUS:
-        /* Report a connected B-device (peripheral) */
-        return s->status;
+        /* Physical cable detection is separate from guest-programmed
+         * polarity. The guest handles the event and flips polarity itself. */
+        return (s->status & ~(1U << 6)) |
+               ((s->host_connected && (s->ctrl & (1U << 4))) ? (1U << 6) : 0);
     case REG_DEBUG:
         return s->debug;
     case REG_DEBUG0_STATUS:
@@ -169,6 +204,7 @@ static void usbphy_write(void *opaque, hwaddr offset,
         if (s->ctrl & CTRL_SFTRST) {
             usbphy_reset_registers(s);
         }
+        usbphy_update_plugin(s);
         return;
     }
 
@@ -219,13 +255,27 @@ static void usbphy_realize(DeviceState *dev, Error **errp)
     memory_region_init_io(&s->iomem, OBJECT(dev), &usbphy_ops, s,
                           TYPE_STMP3770_USBPHY, 0x2000);
     sysbus_init_mmio(sbd, &s->iomem);
+    sysbus_init_irq(sbd, &s->irq);
+    qdev_init_gpio_in_named(dev, usbphy_host_input, "host-connected", 1);
+}
+
+static int usbphy_post_load(void *opaque, int version_id)
+{
+    STMP3770USBPHYState *s = opaque;
+
+    s->plugin_condition = usbphy_plugin_condition(s);
+    qemu_set_irq(s->irq, (s->ctrl & ((1U << 11) | (1U << 12))) ==
+                         ((1U << 11) | (1U << 12)));
+    return 0;
 }
 
 static const VMStateDescription vmstate_usbphy = {
     .name = "stmp3770-usbphy",
-    .version_id = 2,
+    .post_load = usbphy_post_load,
+    .version_id = 3,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
+        VMSTATE_BOOL_V(host_connected, STMP3770USBPHYState, 3),
         VMSTATE_UINT32(ctrl, STMP3770USBPHYState),
         VMSTATE_UINT32(status, STMP3770USBPHYState),
         VMSTATE_UINT32(debug, STMP3770USBPHYState),
@@ -244,10 +294,16 @@ static void usbphy_init(Object *obj)
     usbphy_cold_reset(s);
 }
 
+static const Property usbphy_properties[] = {
+    DEFINE_PROP_BOOL("host-connected", STMP3770USBPHYState,
+                     host_connected, false),
+};
+
 static void usbphy_class_init(ObjectClass *oc, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(oc);
 
+    device_class_set_props(dc, usbphy_properties);
     dc->realize = usbphy_realize;
     device_class_set_legacy_reset(dc, usbphy_reset);
     dc->vmsd = &vmstate_usbphy;

@@ -38,6 +38,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(STMP3770USBState, STMP3770_USB)
 #define REG_VH_OUT_ADDR       0x80C
 #define REG_VH_OUT_LEN        0x810
 #define REG_VH_IN_STATUS      0x814
+#define REG_VH_IN_ADDR        0x818 /* optional virtual-host response sink */
 #define VH_ACTION_TYPE_SHIFT  5
 #define VH_ACTION_TRIGGER     (1U << 31)
 #define VH_ACTION_SETUP       0
@@ -91,6 +92,7 @@ struct STMP3770USBState {
     uint32_t vh_out_addr;
     uint32_t vh_out_len;
     uint32_t vh_in_status;
+    uint32_t vh_in_addr;
 };
 
 #endif /* STMP3770_USB_H */

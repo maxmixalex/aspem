@@ -481,14 +481,20 @@ static void stmp3770_timer_configure(STMP3770TimerState *s, int idx,
         return;
     }
 
+    /* ptimer_set_freq samples the old running count. Do it before an
+     * UPDATE reload, otherwise it silently overwrites the new count. */
+    uint64_t current_count = ptimer_get_count(t->ptimer);
+    if (!external) {
+        ptimer_set_freq(t->ptimer, freq);
+    }
+
     if (reload_count || !t->running) {
         /* Load the running counter from the fixed count */
         ptimer_set_limit(t->ptimer, limit, 1);
     } else {
         /* Preserve the current count while changing limit or frequency */
-        uint64_t count = ptimer_get_count(t->ptimer);
         ptimer_set_limit(t->ptimer, limit, 0);
-        ptimer_set_count(t->ptimer, count);
+        ptimer_set_count(t->ptimer, current_count);
     }
 
     if (external) {
@@ -498,8 +504,6 @@ static void stmp3770_timer_configure(STMP3770TimerState *s, int idx,
         stmp3770_timer_update_irq(s, idx);
         return;
     }
-
-    ptimer_set_freq(t->ptimer, freq);
 
     /*
      * Do not start the timer if limit is zero - hardware would have
@@ -569,7 +573,9 @@ static uint64_t stmp3770_timer_read(void *opaque, hwaddr offset, unsigned size)
     hwaddr base = offset & ~0xF;
     int idx;
 
-    if (size != 4) {
+    idx = timcount_idx_from_base(base);
+    if (size != 4 && !((size == 1 || size == 2) && !(offset & 0xC) &&
+                      idx >= 0 && idx < STMP3770_NUM_TIMERS)) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "stmp3770-timer: unsupported read size %u at "
                       HWADDR_FMT_plx "\n", size, offset);
@@ -603,18 +609,22 @@ static uint64_t stmp3770_timer_read(void *opaque, hwaddr offset, unsigned size)
     idx = timcount_idx_from_base(base);
     if (idx >= 0 && idx < STMP3770_NUM_TIMERS) {
         STMP3770TimerChannel *t = &s->timer[idx];
-        uint32_t running;
+        uint32_t value;
+        uint32_t mask = size == 4 ? UINT32_MAX : (1U << (size * 8)) - 1;
 
         if (stmp3770_timer_is_duty_cycle(t, idx)) {
-            return ((uint32_t)s->duty_low_count << 16) |
-                   s->duty_high_count;
+            value = ((uint32_t)s->duty_low_count << 16) |
+                    s->duty_high_count;
+        } else {
+            uint32_t running;
+
+            ptimer_transaction_begin(t->ptimer);
+            running = (uint32_t)ptimer_get_count(t->ptimer);
+            ptimer_transaction_commit(t->ptimer);
+            value = ((running & 0xFFFF) << 16) | (t->fixed_count & 0xFFFF);
         }
 
-        ptimer_transaction_begin(t->ptimer);
-        running = (uint32_t)ptimer_get_count(t->ptimer);
-        ptimer_transaction_commit(t->ptimer);
-
-        return ((running & 0xFFFF) << 16) | (t->fixed_count & 0xFFFF);
+        return (value >> ((offset & 3) * 8)) & mask;
     }
 
     idx = timctrl_idx_from_base(base);
@@ -733,6 +743,23 @@ static void stmp3770_timer_write(void *opaque, hwaddr offset,
     hwaddr base = offset & ~0xF;
     int sct = offset & 0xF;
     int idx;
+
+    idx = timcount_idx_from_base(base);
+    if ((size == 1 || size == 2) && !(offset & 0xC) &&
+        idx >= 0 && idx < STMP3770_NUM_TIMERS) {
+        STMP3770TimerChannel *t = &s->timer[idx];
+        unsigned shift = (offset & 3) * 8;
+        uint32_t mask = (((1U << (size * 8)) - 1) << shift) & 0xFFFF;
+
+        /* FIXED_COUNT is the low halfword. RUNNING_COUNT is read-only;
+         * stores wholly in its lanes must not reload a running timer. */
+        if (mask) {
+            uint32_t next = (t->fixed_count & ~mask) |
+                            (((uint32_t)value << shift) & mask);
+            stmp3770_timer_write_timcount(s, idx, next);
+        }
+        return;
+    }
 
     if (size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,

@@ -23,6 +23,9 @@ struct STMP3770USBPHYState {
     SysBusDevice parent_obj;
 
     MemoryRegion iomem;
+    qemu_irq irq;
+    bool host_connected;
+    bool plugin_condition;
 
     uint32_t pwd;
     uint32_t tx;

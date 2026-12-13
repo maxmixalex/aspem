@@ -31,6 +31,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/sysbus.h"
+#include "hw/qdev-properties.h"
 #include "hw/irq.h"
 #include "migration/vmstate.h"
 #include "qemu/log.h"
@@ -162,6 +163,9 @@ struct STMP3770DIGCTLState {
 
     MemoryRegion iomem;
     qemu_irq irq_trap;
+
+    /* Read-only hardware identity, configured before realization. */
+    uint32_t chip_id;
 
     /* Control / status */
     uint32_t ctrl;
@@ -461,7 +465,7 @@ static uint64_t stmp3770_digctl_read(void *opaque, hwaddr offset, unsigned size)
         break;
 
     case REG_CHIPID:
-        value = (CHIPID_PRODUCT_CODE << 16) | CHIPID_REVISION;
+        value = s->chip_id;
         break;
 
     case REG_AHB_STATS_SELECT:
@@ -831,12 +835,18 @@ static const VMStateDescription vmstate_stmp3770_digctl = {
     }
 };
 
+static const Property digctl_properties[] = {
+    DEFINE_PROP_UINT32("chip-id", STMP3770DIGCTLState, chip_id,
+                       (CHIPID_PRODUCT_CODE << 16) | CHIPID_REVISION),
+};
+
 static void stmp3770_digctl_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     device_class_set_legacy_reset(dc, stmp3770_digctl_reset);
     dc->vmsd = &vmstate_stmp3770_digctl;
+    device_class_set_props(dc, digctl_properties);
 }
 
 static const TypeInfo stmp3770_digctl_info = {

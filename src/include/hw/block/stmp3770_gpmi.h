@@ -224,6 +224,9 @@ struct STMP3770GPMIState {
     STMP3770GPMIStorageLayout storage_layout;
 
     /* Configuration */
+    char *nand_profile;
+    bool single_chip_profile;
+    bool hynix_profile;
     uint32_t page_size;
     uint32_t pages_per_block;
     uint32_t num_blocks;
@@ -257,6 +260,7 @@ struct STMP3770GPMIState {
     /* NAND state machine */
     STMP3770NandState nand_state;
     uint8_t  nand_cmd;
+    uint8_t nand_status;
     uint32_t nand_addr;
     uint32_t nand_addr_cycles;
     uint32_t nand_column;

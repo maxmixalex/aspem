@@ -281,6 +281,10 @@ static void lcdif_panel_command_byte(STMP3770LCDIFState *s, uint8_t value)
         s->panel_param_cmd = value;
         s->panel_param_len = 0;
         break;
+    case 0x3A: /* DDRAM interface format, one parameter byte. */
+        s->panel_param_cmd = value;
+        s->panel_param_len = 0;
+        break;
     case 0x2C: /* Memory write. */
     case 0x2E: /* Memory read. */
         s->panel_param_cmd = 0;
@@ -334,8 +338,32 @@ static uint8_t lcdif_panel_read_pixel_byte(STMP3770LCDIFState *s)
     return value;
 }
 
+/* ST7586S v1.1a Fig. 3: legal 3-bit gray codes 7/4/2/0 are
+ * black/dark/light/white. The frontend uses 0=ink, 255=glass.
+ * Reserved codes are outside the verified stock path; report and use white.
+ */
+static uint8_t lcdif_panel_packed_gray(uint8_t code)
+{
+    switch (code) {
+    case 7: return 0;
+    case 4: return 85;
+    case 2: return 170;
+    case 0: return 255;
+    default:
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "stmp3770_lcdif: reserved packed gray code %u\n", code);
+        return 255;
+    }
+}
+
 static void lcdif_panel_data_byte(STMP3770LCDIFState *s, uint8_t value)
 {
+    if (s->panel_param_cmd == 0x3A) {
+        s->panel_interface = value;
+        s->panel_param_cmd = 0;
+        s->panel_param_len = 0;
+        return;
+    }
     if (s->panel_param_cmd != 0) {
         if (s->panel_param_len < sizeof(s->panel_param)) {
             s->panel_param[s->panel_param_len++] = value;
@@ -347,7 +375,18 @@ static void lcdif_panel_data_byte(STMP3770LCDIFState *s, uint8_t value)
     }
 
     if (s->panel_cmd == 0x2C) {
-        lcdif_panel_write_pixel_byte(s, value);
+        if (s->panel_interface == 0x02) {
+            lcdif_panel_write_pixel_byte(s,
+                lcdif_panel_packed_gray((value >> 5) & 7));
+            lcdif_panel_write_pixel_byte(s,
+                lcdif_panel_packed_gray((value >> 2) & 7));
+            lcdif_panel_write_pixel_byte(s, 255 - (value & 3) * 85);
+        } else {
+            /* Preserve the pre-existing default/ExistOS 0x07 byte path.
+             * This compatibility path is not a specification of other modes.
+             */
+            lcdif_panel_write_pixel_byte(s, value);
+        }
     }
 }
 
@@ -693,28 +732,6 @@ static void lcdif_soft_reset(STMP3770LCDIFState *s)
     lcdif_update_irq(s);
 }
 
-static unsigned int lcdif_data_words(STMP3770LCDIFState *s,
-                                     uint8_t valid_bytes)
-{
-    unsigned int words = 0;
-
-    if (s->ctrl0 & CTRL0_WORD_LENGTH) {
-        while (valid_bytes) {
-            words += valid_bytes & 1;
-            valid_bytes >>= 1;
-        }
-        return words;
-    }
-
-    if ((valid_bytes & 0x3) == 0x3) {
-        words++;
-    }
-    if ((valid_bytes & 0xc) == 0xc) {
-        words++;
-    }
-    return words;
-}
-
 static void lcdif_data_swizzle(STMP3770LCDIFState *s, uint8_t data[4],
                                 uint8_t *valid_bytes)
 {
@@ -784,36 +801,56 @@ static void lcdif_data_shift(STMP3770LCDIFState *s, uint8_t data[4])
     }
 }
 
+/* Functional system-mode transfer limit. There is no modeled preload FIFO;
+ * writes while stopped are not driven onto the panel bus. BYPASS retains the
+ * old unbounded functional path, not cycle-accurate streaming.
+ */
+static unsigned int lcdif_transfer_words_remaining(STMP3770LCDIFState *s)
+{
+    if (!(s->ctrl0 & CTRL0_RUN)) {
+        return 0;
+    }
+    if (s->ctrl0 & CTRL0_BYPASS_COUNT) {
+        return UINT_MAX;
+    }
+    return s->ctrl0 & CTRL0_COUNT_MASK;
+}
+
 static unsigned int lcdif_panel_write_packed(STMP3770LCDIFState *s,
                                              uint8_t data[4],
                                              uint8_t valid_bytes,
-                                             bool data_select)
+                                             bool data_select,
+                                             unsigned int max_words)
 {
     uint8_t packed[4];
     uint8_t byte_packing = (s->ctrl1 >> 16) & 0xf;
     unsigned int i;
     unsigned int packed_len = 0;
+    unsigned int words = 0;
 
     valid_bytes &= byte_packing;
     lcdif_data_swizzle(s, data, &valid_bytes);
     lcdif_data_shift(s, data);
     if (s->ctrl0 & CTRL0_WORD_LENGTH) {
         for (i = 0; i < 4; i++) {
-            if (valid_bytes & (1U << i)) {
+            if ((valid_bytes & (1U << i)) && words < max_words) {
                 packed[packed_len++] = data[i];
+                words++;
             }
         }
     } else {
         for (i = 0; i < 4; i += 2) {
-            if ((valid_bytes & (3U << i)) == (3U << i)) {
+            if ((valid_bytes & (3U << i)) == (3U << i) &&
+                words < max_words) {
                 packed[packed_len++] = data[i];
                 packed[packed_len++] = data[i + 1];
+                words++;
             }
         }
     }
 
     lcdif_panel_write(s, packed, packed_len, data_select);
-    return lcdif_data_words(s, valid_bytes);
+    return words;
 }
 
 static unsigned int lcdif_panel_write_buffer(STMP3770LCDIFState *s,
@@ -821,14 +858,18 @@ static unsigned int lcdif_panel_write_buffer(STMP3770LCDIFState *s,
                                               bool data_select)
 {
     unsigned int words = 0;
+    unsigned int remaining = lcdif_transfer_words_remaining(s);
 
-    while (len) {
+    while (len && remaining) {
         uint8_t data[4] = { 0 };
         size_t chunk = MIN(len, sizeof(data));
         uint8_t valid_bytes = (1U << chunk) - 1;
 
         memcpy(data, buf, chunk);
-        words += lcdif_panel_write_packed(s, data, valid_bytes, data_select);
+        unsigned int emitted = lcdif_panel_write_packed(s, data, valid_bytes,
+                                                       data_select, remaining);
+        words += emitted;
+        remaining -= emitted;
         buf += chunk;
         len -= chunk;
     }
@@ -1058,7 +1099,8 @@ static void lcdif_write(void *opaque, hwaddr offset,
         lcdif_consume_data_words(s,
                                  lcdif_panel_write_packed(s, data,
                                                           (1U << size) - 1,
-                                                          data_select));
+                                                          data_select,
+                                                          lcdif_transfer_words_remaining(s)));
         break;
     }
     case REG_STAT:
@@ -1173,6 +1215,7 @@ static void lcdif_reset(DeviceState *dev)
     s->height = 0;
     s->dma_pio_ctrl = 0;
     s->panel_cmd = 0;
+    s->panel_interface = 0;
     s->panel_param_cmd = 0;
     s->panel_param_len = 0;
     s->first_read_dummy_pending = false;
@@ -1229,10 +1272,20 @@ static void lcdif_realize(DeviceState *dev, Error **errp)
               NS_PER_SEC / REFRESH_RATE_HZ);
 }
 
+static int lcdif_pre_load(void *opaque)
+{
+    STMP3770LCDIFState *s = opaque;
+
+    /* Older streams had only the legacy byte interface. */
+    s->panel_interface = 0;
+    return 0;
+}
+
 static const VMStateDescription vmstate_lcdif = {
     .name = "stmp3770-lcdif",
-    .version_id = 4,
+    .version_id = 5,
     .minimum_version_id = 1,
+    .pre_load = lcdif_pre_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(ctrl0, STMP3770LCDIFState),
         VMSTATE_UINT32(ctrl1, STMP3770LCDIFState),
@@ -1270,6 +1323,7 @@ static const VMStateDescription vmstate_lcdif = {
         VMSTATE_INT32(frontpanel_mouse_key, STMP3770LCDIFState),
         VMSTATE_INT32(width, STMP3770LCDIFState),
         VMSTATE_INT32(height, STMP3770LCDIFState),
+        VMSTATE_UINT8_V(panel_interface, STMP3770LCDIFState, 5),
         VMSTATE_END_OF_LIST()
     }
 };

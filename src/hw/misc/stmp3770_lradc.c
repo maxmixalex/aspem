@@ -19,6 +19,7 @@
 #include "qemu/osdep.h"
 #include "hw/sysbus.h"
 #include "hw/irq.h"
+#include "hw/qdev-properties.h"
 #include "qemu/timer.h"
 #include "migration/vmstate.h"
 #include "qemu/log.h"
@@ -49,6 +50,9 @@ struct STMP3770LRADCState {
     uint32_t conversion;
     uint32_t version;
     STMP3770PWMState *pwm;
+    STMP3770BatteryFn battery_callback;
+    void *battery_opaque;
+    uint32_t battery_adc_code;
 
     /* IRQ lines: index 0 = touch, 1..8 = LRADC channels 0..7 */
     qemu_irq irq[9];
@@ -214,6 +218,8 @@ static uint32_t lradc_sample_value(STMP3770LRADCState *s, int ch)
             value = (s->ctrl2 & 0xFU) << 8;
         } else if (physical == 1 && (s->ctrl2 & CTRL2_TEMP_SENSOR_IENABLE1)) {
             value = ((s->ctrl2 >> 4) & 0xFU) << 8;
+        } else if (physical == 7) {
+            value = MIN(s->battery_adc_code, 0xFFFU);
         } else {
             value = 0xABC;
         }
@@ -256,6 +262,19 @@ static void lradc_complete_channel(STMP3770LRADCState *s, int ch)
 
     s->channel[ch] = (s->channel[ch] & ~CH_VALUE_MASK) | current_value;
     s->channel[ch] ^= CH_TOGGLE;
+
+    if (ch == 7 && (s->conversion & (1U << 20))) {
+        unsigned factor = (s->conversion >> 16) & 3;
+        unsigned divisor = factor == 0 ? 512 : factor == 1 ? 256 : 128;
+        uint32_t scaled = (value * 29 / divisor) & 0x3FF;
+
+        /* Table 1095: only a real channel-7 conversion with AUTOMATIC
+         * enabled updates the scaled result and POWER.BATT_VAL. */
+        s->conversion = (s->conversion & ~0x3FFU) | scaled;
+        if (s->battery_callback) {
+            s->battery_callback(s->battery_opaque, scaled);
+        }
+    }
 }
 
 static void lradc_complete_scheduled(STMP3770LRADCState *s)
@@ -753,10 +772,16 @@ static void lradc_init(Object *obj)
     s->debug1 = 0;
 }
 
+static const Property lradc_properties[] = {
+    DEFINE_PROP_UINT32("battery-adc-code", STMP3770LRADCState,
+                      battery_adc_code, 0xABC),
+};
+
 static void lradc_class_init(ObjectClass *oc, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(oc);
 
+    device_class_set_props(dc, lradc_properties);
     dc->realize = lradc_realize;
     device_class_set_legacy_reset(dc, lradc_reset);
     dc->vmsd = &vmstate_lradc;
@@ -766,6 +791,13 @@ void stmp3770_lradc_set_pwm(STMP3770LRADCState *s, STMP3770PWMState *pwm)
 {
     s->pwm = pwm;
     lradc_update_pwm2_analog_enable(s);
+}
+
+void stmp3770_lradc_set_battery_sink(STMP3770LRADCState *s,
+                                   STMP3770BatteryFn callback, void *opaque)
+{
+    s->battery_callback = callback;
+    s->battery_opaque = opaque;
 }
 
 static const TypeInfo lradc_type_info = {
