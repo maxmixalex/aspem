@@ -96,8 +96,9 @@ async def test_lcdif_soft_reset_contract(machine):
 async def test_lcdif_byte_packing_contract(machine):
     """LCDIF byte packing contract"""
     await machine.writel(LCDIF_BASE + 0x008, 0xC0000000)
-    await machine.writel(LCDIF_BASE + 0x000, 0x00020000)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
     await machine.writeb(LCDIF_BASE + 0x0B0, 0x2C)
+    assert await machine.readl(LCDIF_BASE + 0x000) & 0x0001FFFF == 0
     await machine.writel(LCDIF_BASE + 0x010, 0x00070000)
     await machine.writel(LCDIF_BASE + 0x000, 0x00070003)
     await machine.writel(LCDIF_BASE + 0x0B0, 0xAABBCCDD)
@@ -106,8 +107,9 @@ async def test_lcdif_byte_packing_contract(machine):
         "LCDIF must consume only the three valid BYTE_PACKING_FORMAT subwords"
     )
 
-    await machine.writel(LCDIF_BASE + 0x000, 0x20020000)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
     await machine.writeb(LCDIF_BASE + 0x0B0, 0x2E)
+    await machine.writel(LCDIF_BASE + 0x000, 0x20030004)
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 0xDD
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 0xCC
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 0xBB
@@ -120,13 +122,15 @@ async def test_lcdif_byte_packing_contract(machine):
 async def test_lcdif_data_swizzle_contract(machine):
     """LCDIF data swizzle contract"""
     await machine.writel(LCDIF_BASE + 0x008, 0xC0000000)
-    await machine.writel(LCDIF_BASE + 0x000, 0x00020000)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
     await machine.writeb(LCDIF_BASE + 0x0B0, 0x2C)
+    assert await machine.readl(LCDIF_BASE + 0x000) & 0x0001FFFF == 0
     await machine.writel(LCDIF_BASE + 0x000, 0x00270004)
     await machine.writel(LCDIF_BASE + 0x0B0, 0x11223344)
 
-    await machine.writel(LCDIF_BASE + 0x000, 0x20020000)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
     await machine.writeb(LCDIF_BASE + 0x0B0, 0x2E)
+    await machine.writel(LCDIF_BASE + 0x000, 0x20030004)
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 0x11
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 0x22
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 0x33
@@ -137,13 +141,15 @@ async def test_lcdif_data_swizzle_contract(machine):
 async def test_lcdif_data_shift_contract(machine):
     """LCDIF data shift contract"""
     await machine.writel(LCDIF_BASE + 0x008, 0xC0000000)
-    await machine.writel(LCDIF_BASE + 0x000, 0x00020000)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
     await machine.writeb(LCDIF_BASE + 0x0B0, 0x2C)
+    assert await machine.readl(LCDIF_BASE + 0x000) & 0x0001FFFF == 0
     await machine.writel(LCDIF_BASE + 0x000, 0x0C070004)
     await machine.writel(LCDIF_BASE + 0x0B0, 0xAABBCCDD)
 
-    await machine.writel(LCDIF_BASE + 0x000, 0x20020000)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
     await machine.writeb(LCDIF_BASE + 0x0B0, 0x2E)
+    await machine.writel(LCDIF_BASE + 0x000, 0x20030004)
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 0x37
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 0x33
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 0x2E
@@ -192,12 +198,13 @@ async def test_lcdif_streaming_end_contract(machine):
 async def test_lcdif_first_read_dummy_contract(machine):
     """LCDIF first read dummy contract"""
     await machine.writel(LCDIF_BASE + 0x008, 0xC0000000)
-    await machine.writel(LCDIF_BASE + 0x000, 0x00020000)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
     await machine.writeb(LCDIF_BASE + 0x0B0, 0x2C)
+    assert await machine.readl(LCDIF_BASE + 0x000) & 0x0001FFFF == 0
     await machine.writel(LCDIF_BASE + 0x000, 0x00070004)
     await machine.writel(LCDIF_BASE + 0x0B0, 0x44332211)
 
-    await machine.writel(LCDIF_BASE + 0x000, 0x00020000)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
     await machine.writeb(LCDIF_BASE + 0x0B0, 0x2E)
     await machine.writel(LCDIF_BASE + 0x010, 0x000F0010)
     await machine.writel(LCDIF_BASE + 0x000, 0x20030003)
@@ -220,3 +227,43 @@ async def test_lcdif_data_access_contract(machine):
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 0x80, (
         "LCDIF DATA must support byte reads from the selected panel register"
     )
+
+
+@pytest.mark.asyncio
+async def test_lcdif_run_count_bounds_panel_writes(machine):
+    """Stopped PIO and bytes beyond COUNT must not reach the panel."""
+    await machine.writel(LCDIF_BASE + 0x008, 0xC0000000)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
+    await machine.writeb(LCDIF_BASE + 0x0B0, 0x2C)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00060000)
+    await machine.writel(LCDIF_BASE + 0x0B0, 0xFFFFFFFF)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00070002)
+    await machine.writel(LCDIF_BASE + 0x0B0, 0x44332211)
+    assert await machine.readl(LCDIF_BASE + 0x000) & 0x0001FFFF == 0
+    await machine.writel(LCDIF_BASE + 0x0B0, 0xFFFFFFFF)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
+    await machine.writeb(LCDIF_BASE + 0x0B0, 0x2E)
+    await machine.writel(LCDIF_BASE + 0x000, 0x20030004)
+    assert await machine.readl(LCDIF_BASE + 0x0B0) == 0x00002211
+    assert await machine.readl(LCDIF_BASE + 0x000) & 0x0001FFFF == 0
+
+
+@pytest.mark.asyncio
+async def test_lcdif_packed_grayscale_interface(machine):
+    """A 0x3A/0x02 interface byte selects the stock three-pixels-per-byte path."""
+    await machine.writel(LCDIF_BASE + 0x008, 0xC0000000)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
+    await machine.writeb(LCDIF_BASE + 0x0B0, 0x3A)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00070001)
+    await machine.writeb(LCDIF_BASE + 0x0B0, 0x02)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
+    await machine.writeb(LCDIF_BASE + 0x0B0, 0x2C)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00070001)
+    await machine.writeb(LCDIF_BASE + 0x0B0, (7 << 5) | (4 << 2) | 1)
+    await machine.writel(LCDIF_BASE + 0x000, 0x00030001)
+    await machine.writeb(LCDIF_BASE + 0x0B0, 0x2E)
+    await machine.writel(LCDIF_BASE + 0x000, 0x20030003)
+    assert await machine.readb(LCDIF_BASE + 0x0B0) == 0
+    assert await machine.readb(LCDIF_BASE + 0x0B0) == 85
+    assert await machine.readb(LCDIF_BASE + 0x0B0) == 170
+    assert await machine.readl(LCDIF_BASE + 0x000) & 0x0001FFFF == 0

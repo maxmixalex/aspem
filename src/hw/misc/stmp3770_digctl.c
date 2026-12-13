@@ -502,6 +502,8 @@ static void stmp3770_digctl_write(void* opaque, hwaddr offset, uint64_t value, u
     hwaddr reg = offset & ~0xFULL;
     hwaddr original_offset = offset;
 
+    g_assert(s != NULL);
+
     if ((is_set || is_clr || is_tog) && !digctl_has_sct_alias(reg)) {
         qemu_log_mask(LOG_GUEST_ERROR, "%s: bad offset 0x%" HWADDR_PRIx "\n", __func__, offset);
         return;

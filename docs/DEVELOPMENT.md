@@ -21,6 +21,11 @@ modified QEMU runtime/CPU files are checked against the Aspex source lock.
 
 Native formatting and clang-tidy rules follow Emu98: LLVM, four spaces, 100
 columns, analyzer, selected bugprone and performance checks, warnings as errors.
+The Clang 18 Annex K API-replacement checker
+(`security.insecureAPI.DeprecatedOrUnsafeBufferHandling`) is excluded because it
+flags ordinary C library calls such as bounded `memcpy` and `memset`, even on
+libcs without Annex K. The remaining analyzer security, buffer, null-pointer,
+allocation and other correctness checks stay enabled; diagnostics remain errors.
 The pinned QEMU source, generated sources and patch files are excluded from
 blanket formatting. The actual maintained overlay is analyzed using QEMU's
 compile database. Native builds compile maintained overlay objects first, collecting

@@ -77,6 +77,8 @@ async def test_clkctrl_writable_field_masks(machine):
     await machine.writel(CLKCTRL_BASE + 0x090, 0xFFFFFFFF)
     await machine.writel(CLKCTRL_BASE + 0x0D0, 0xE3E3FFE3)
     await machine.writel(CLKCTRL_BASE + 0x0E0, 0xFFFFFFFF)
+    # HBUS completes on active clock cycles, not on register reads.
+    await machine.clock_step(1_000_000)
 
     pllctrl0 = await machine.readl(CLKCTRL_BASE + 0x000)
     await machine.readl(CLKCTRL_BASE + 0x020)
@@ -224,7 +226,7 @@ async def test_clkctrl_divider_range_contract(machine):
     )
 
     await machine.writel(CLKCTRL_BASE + 0x030, 0x00000002)
-    await machine.readl(CLKCTRL_BASE + 0x030)
+    await machine.clock_step(1_000_000)
     hbus = await machine.readl(CLKCTRL_BASE + 0x030)
     assert hbus == 0x00000002, f"CLKCTRL HBUS should accept a valid divider: got 0x{hbus:x}"
 
@@ -322,10 +324,15 @@ async def test_clkctrl_busy_contract(machine):
     await machine.writel(CLKCTRL_BASE + 0x030, 0x00000002)
     hbus = await machine.readl(CLKCTRL_BASE + 0x030)
     assert (hbus >> 29) & 1 == 1, f"CLKCTRL HBUS should raise BUSY when DIV changes: got 0x{hbus:x}"
+    for _ in range(3):
+        assert (await machine.readl(CLKCTRL_BASE + 0x030)) & (1 << 29), (
+            "Reading HBUS must not complete a pending divider transfer"
+        )
+    await machine.clock_step(1_000_000)
     hbus = await machine.readl(CLKCTRL_BASE + 0x030)
-    assert (hbus >> 29) & 1 == 0, (
-        f"CLKCTRL HBUS BUSY should clear after the transfer completes: got 0x{hbus:x}"
-    )
+    assert hbus == 2, "HBUS must finish on clock progress and retain the selected divider"
+    await machine.writel(CLKCTRL_BASE + 0x034, 1 << 29)
+    assert await machine.readl(CLKCTRL_BASE + 0x030) == 2, "BUSY is read-only"
 
     await machine.writel(CLKCTRL_BASE + 0x040, 0x00000004)
     xbus = await machine.readl(CLKCTRL_BASE + 0x040)

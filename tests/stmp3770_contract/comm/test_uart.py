@@ -245,47 +245,42 @@ async def test_debug_uart_register_contract(machine):
 
 @pytest.mark.asyncio
 async def test_debug_uart_fifo_ifls_contract(machine):
-    """Debug UART FIFO IFLS threshold contract"""
+    """Debug UART FIFO interrupts latch on threshold crossings, not static levels."""
     await machine.writel(DBGUART_BASE + 0x030, 0x00000381)
-    # Clear IBRD/FBRD so byte_time=0 and LBE loopback is synchronous
-    await machine.writel(DBGUART_BASE + 0x024, 0x00000000)
-    await machine.writel(DBGUART_BASE + 0x028, 0x00000000)
-    await machine.writel(DBGUART_BASE + 0x02C, 0x00000010)
-    await machine.writel(DBGUART_BASE + 0x034, 0x0000000A)
-    await machine.writel(DBGUART_BASE + 0x038, 0x00000030)
-
-    assert (await machine.readl(DBGUART_BASE + 0x040)) == 0x00000020, (
-        "UARTDBG MIS must reflect TXRIS only while RX FIFO is below one-quarter"
+    await machine.writel(DBGUART_BASE + 0x024, 0)
+    await machine.writel(DBGUART_BASE + 0x028, 0)
+    await machine.writel(DBGUART_BASE + 0x02C, 0x10)
+    # RX threshold one-quarter, TX threshold empty (one-byte crossing).
+    await machine.writel(DBGUART_BASE + 0x034, 0x08)
+    await machine.writel(DBGUART_BASE + 0x038, 0x30)
+    assert await machine.readl(DBGUART_BASE + 0x040) == 0, (
+        "Enabling an already empty transmitter must not manufacture a TX interrupt"
     )
 
-    await machine.writel(DBGUART_BASE + 0x000, 0x00000041)
-    await machine.writel(DBGUART_BASE + 0x000, 0x00000042)
-    await machine.writel(DBGUART_BASE + 0x000, 0x00000043)
-    assert (await machine.readl(DBGUART_BASE + 0x040)) == 0x00000020, (
-        "UARTDBG MIS must still reflect only TXRIS with three RX entries"
+    for byte in b"ABC":
+        await machine.writel(DBGUART_BASE, byte)
+    assert await machine.readl(DBGUART_BASE + 0x040) == 0x20, (
+        "TX crosses the empty threshold; three RX entries remain below one-quarter"
     )
-
-    await machine.writel(DBGUART_BASE + 0x000, 0x00000044)
-    assert (await machine.readl(DBGUART_BASE + 0x040)) == 0x00000030, (
-        "UARTDBG MIS must set RXRIS once one-quarter FIFO threshold is reached"
+    await machine.writel(DBGUART_BASE, 0x44)
+    assert await machine.readl(DBGUART_BASE + 0x040) == 0x30
+    await machine.writel(DBGUART_BASE + 0x044, 0x30)
+    assert await machine.readl(DBGUART_BASE + 0x03C) & 0x30 == 0, (
+        "ICR must not immediately relatch an unchanged FIFO level"
     )
-
-    await machine.writel(DBGUART_BASE + 0x044, 0x00000030)
-    assert (await machine.readl(DBGUART_BASE + 0x03C)) == 0x00000030, (
-        "UARTDBG RIS must reassert RXRIS while RX FIFO remains at one-quarter"
+    assert await machine.readl(DBGUART_BASE) & 0xFF == 0x41
+    assert await machine.readl(DBGUART_BASE + 0x040) == 0
+    await machine.writel(DBGUART_BASE, 0x45)
+    assert await machine.readl(DBGUART_BASE + 0x040) == 0x30, (
+        "A fresh TX empty and RX upward threshold crossing must latch again"
     )
-
-    await machine.readl(DBGUART_BASE + 0x000)
-    assert (await machine.readl(DBGUART_BASE + 0x040)) == 0x00000020, (
-        "UARTDBG MIS must clear RXRIS once RX FIFO drops below one-quarter"
-    )
-
-    await machine.writel(DBGUART_BASE + 0x034, 0x00000000)
-    await machine.writel(DBGUART_BASE + 0x044, 0x00000030)
-    await machine.writel(DBGUART_BASE + 0x000, 0x00000055)
-    assert (await machine.readl(DBGUART_BASE + 0x040)) == 0x00000030, (
-        "UARTDBG MIS must set RXRIS immediately at RXIFLSEL=NOT_EMPTY"
-    )
+    for byte in b"BCDE":
+        assert await machine.readl(DBGUART_BASE) & 0xFF == byte
+    await machine.writel(DBGUART_BASE + 0x034, 0)
+    await machine.writel(DBGUART_BASE + 0x044, 0x30)
+    await machine.writel(DBGUART_BASE, 0x55)
+    assert await machine.readl(DBGUART_BASE + 0x040) == 0x30
+    assert await machine.readl(DBGUART_BASE) & 0xFF == 0x55
 
 
 @pytest.mark.asyncio

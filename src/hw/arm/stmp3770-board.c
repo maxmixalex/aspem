@@ -975,7 +975,7 @@ static STMP3770BootResult stmp3770_boot_load_gpmi(STMP3770BoardState* s, hwaddr*
     NCBBootBlock ncb, ldlb;
     int ncb_block, ldlb_block;
     uint32_t fw_start_sector, fw_sectors;
-    uint32_t page_size, pages_per_block;
+    uint32_t page_size;
     uint8_t* fw_data;
     uint32_t fw_size;
     uint32_t page_row;
@@ -987,7 +987,6 @@ static STMP3770BootResult stmp3770_boot_load_gpmi(STMP3770BoardState* s, hwaddr*
     }
 
     page_size = gpmi->page_size;
-    pages_per_block = gpmi->pages_per_block;
 
     /* Step 1: Search for NCB in the first page of blocks 0-3. */
     ncb_block = stmp3770_boot_search_ncb(gpmi, &ncb);

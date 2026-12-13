@@ -401,7 +401,7 @@ static void usb_device_in_transfer(STMP3770USBState* s, unsigned int ep) {
     hwaddr qh_addr = usb_dqh_addr(s, ep, true);
     uint32_t dtd[8];
     uint32_t bytes_transferred = 0;
-    g_autofree uint8_t* buf = NULL;
+    uint8_t* buf;
 
     if (!(s->endptstat & (1U << (16 + ep))) || !usb_dtd_read(qh_addr + 8, dtd) ||
         !(dtd[1] & DTD_STATUS_ACTIVE)) {
@@ -410,23 +410,23 @@ static void usb_device_in_transfer(STMP3770USBState* s, unsigned int ep) {
     }
     uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
     buf = g_malloc(MAX(total, 1));
+    s->vh_in_status = VH_IN_STATUS_ERROR;
     if (!usb_dtd_buffer_read(dtd, buf, total, &bytes_transferred)) {
-        s->vh_in_status = VH_IN_STATUS_ERROR;
-        return;
+        goto out;
     }
     /* Optional, non-architectural virtual-host sink; zero preserves the old
      * inspection-only behavior. These are real bytes read by the DMA model. */
     if (s->vh_in_addr && bytes_transferred &&
         address_space_write(&address_space_memory, s->vh_in_addr, MEMTXATTRS_UNSPECIFIED, buf,
                             bytes_transferred) != MEMTX_OK) {
-        s->vh_in_status = VH_IN_STATUS_ERROR;
-        return;
+        goto out;
     }
-    if (!usb_device_complete(s, ep, true, dtd, bytes_transferred)) {
-        s->vh_in_status = VH_IN_STATUS_ERROR;
-        return;
+    if (usb_device_complete(s, ep, true, dtd, bytes_transferred)) {
+        s->vh_in_status = bytes_transferred & VH_IN_STATUS_BYTES;
     }
-    s->vh_in_status = bytes_transferred & VH_IN_STATUS_BYTES;
+
+out:
+    g_free(buf);
 }
 
 static void usb_device_out_transfer(STMP3770USBState* s, unsigned int ep) {

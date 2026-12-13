@@ -635,6 +635,8 @@ static void stmp3770_icoll_write(void* opaque, hwaddr offset, uint64_t value, un
     uint32_t* target = NULL;
     uint32_t val;
 
+    g_assert(s != NULL);
+
     /* Handle sub-word writes (byte/halfword) for bitfield access */
     if (size < 4) {
         unsigned shift = (offset & 3) * 8;
