@@ -64,7 +64,8 @@ bool aspem_machine_input(AspemMachine* machine, uint32_t base, const char* bank,
                          bool level);
 /* Matrix key: row*8+column, 10 rows by 5 columns; ON/C is code 80. */
 bool aspem_machine_key(AspemMachine* machine, unsigned key, bool pressed);
-/* One external USB host cable drives POWER VBUS, USB PHY and OTG inputs.
+/* One external PC cable drives POWER VBUS, USB PHY and OTG inputs. The
+ * HP39GII board USB ID GPIO stays high when unplugged or connected to a PC.
  * Attachment alone does not imply enumeration. */
 bool aspem_machine_set_usb_connected(AspemMachine* machine, bool connected);
 /* Virtual upstream USB host, at the descriptor transaction level. Each IN or

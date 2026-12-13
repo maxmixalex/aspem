@@ -404,6 +404,24 @@ int main() {
     check(machine != nullptr, "machine creation");
     check(aspem_machine_devices(machine.get()) == 27, "27 peripheral instances");
     std::uint32_t value = 0;
+    constexpr std::uint32_t usb_id_mask = 1u << 28;
+    const auto check_usb_id = [&] {
+        check(aspem_machine_read(machine.get(), 0x80018510, 4, &value) && (value & usb_id_mask),
+              "USB B-connector ID pad is high");
+    };
+    check_usb_id();
+    check(aspem_machine_input(machine.get(), 0x80018000, "pin", 60, false),
+          "explicit external ID pad low");
+    check(aspem_machine_read(machine.get(), 0x80018510, 4, &value) && !(value & usb_id_mask),
+          "manual pad input remains available");
+    check(aspem_machine_set_usb_connected(machine.get(), true), "attach PC cable");
+    check_usb_id();
+    check(aspem_machine_set_usb_connected(machine.get(), false), "detach PC cable");
+    check_usb_id();
+    check(aspem_machine_write(machine.get(), 0x80018004, 4, 0x80000000),
+          "PINCTRL reset with USB ID high");
+    check_usb_id();
+    check(aspem_machine_write(machine.get(), 0x80018008, 4, 0xc0000000), "release PINCTRL reset");
     check(aspem_machine_write(machine.get(), 0x1234, 4, 0x12345678), "SRAM write");
     check(aspem_machine_read(machine.get(), 0x81234, 4, &value) && value == 0x12345678,
           "SRAM alias");

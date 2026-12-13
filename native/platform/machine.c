@@ -28,6 +28,9 @@
 #include "hw/usb/stmp3770_usbphy.h"
 #define PTE_FIXED 0x80000012u
 #define PTE_MASK 0x00000de4u
+/* HP39gII external USB role-select pad (bank 1, pin 28). A normal
+ * upstream PC connection and an unplugged B connector both leave it high. */
+#define HP39GII_USB_ID_PIN 60U
 static DeviceState* device_at(NativeMachine* m, uint32_t base) {
     for (unsigned i = 0; i < m->device_count; i++)
         if (m->devices[i]->base == base)
@@ -395,6 +398,7 @@ static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
     m->vbus_wake_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, vbus_poweron, m);
     m->vbus_wake_timer->always_on = true;
     reset_machine(m);
+    qemu_set_irq(native_input(pin, "pin", HP39GII_USB_ID_PIN), 1);
     return true;
 }
 static AspemMachine* create_machine(const AspemMachineConfig* config, bool physical_ecc4) {
@@ -681,15 +685,23 @@ bool aspem_machine_set_usb_connected(AspemMachine* m, bool connected) {
         return false;
     qemu_irq power = native_input(m->power, "vbus-present", 0);
     qemu_irq phy = native_input(m->usbphy, "host-connected", 0);
-    if (!power || !phy)
+    qemu_irq id = native_input(m->pinctrl, "pin", HP39GII_USB_ID_PIN);
+    if (!power || !phy || !id)
         return false;
     native_enter(m);
     bool changed = m->usb_connected != connected;
     m->usb_connected = connected;
     if (changed)
         schedule_vbus_wake(m);
-    qemu_set_irq(power, connected);
-    qemu_set_irq(phy, connected);
+    /* ID is not VBUS: an upstream cable never grounds the ID pad. */
+    qemu_set_irq(id, 1);
+    if (connected) {
+        qemu_set_irq(power, 1);
+        qemu_set_irq(phy, 1);
+    } else {
+        qemu_set_irq(phy, 0);
+        qemu_set_irq(power, 0);
+    }
     stmp3770_usb_set_host_connected(STMP3770_USB(device_at(m, STMP3770_USB_ADDR)), connected);
     return complete(m, true);
 }

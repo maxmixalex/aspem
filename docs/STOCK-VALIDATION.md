@@ -427,3 +427,47 @@ mode. No forced mode changes, guest patches, or simulated application
 responses were introduced. Sustained normal-OS PC connectivity and file
 exchange remain unresolved. The physical NAND and power improvements do
 not qualify them.
+
+## Board USB ID input and normal-OS connectivity investigation
+
+The HP39gII PC cable API now drives the board's external USB role-select
+pad (PINCTRL bank 1, pin 28) high independently of VBUS. It initializes
+that input even before the first cable event, preserves it across PINCTRL
+reset, and uses VBUS-before-PHY on attachment and PHY-before-VBUS on
+removal. This is the board input configuration recorded in prior Aspex
+model sessions; it is not a measured schematic-level characterization
+of every physical connector variant. Explicit external pin inputs are
+still available for other experiments. The regression checks the default,
+manual input, attachment, detachment and PINCTRL soft-reset behavior.
+
+On the private original Rev 17818 physical NAND, the default pad fix
+prevents the normal OS from erroneously selecting host mode with a PC
+cable configuration. HOME hot-plug now leaves the controller inactive;
+it does not establish the normal PC device service. An earlier 45-second
+virtual HOME hot-plug experiment did not enter device mode either. A
+read-only execution trace also identified a battery MODE check (POWER_STS
+bit 13, STMP3770 datasheet v1.04 Table 1125) in the nearby PHY power-down
+path; no battery strap override was introduced as a USB workaround.
+
+A private physical 39gII USB capture and existing stock client confirmed
+the normal HID handshake, including its initial FE AA request, and a
+USB 1.10 device descriptor. The native early USB window reported USB 2.00
+at both tested speeds. Delivering the captured initial request at the
+EP0 OUT prime boundary completed the control transfer but did not return
+an application-level interrupt-IN report. Earlier Aspex main-OS HID
+success records were from a different, modified runtime image; they are
+useful for board and transport observations, not evidence of this stock
+Rev 17818 normal-OS service working. A diagnostic run of a Rev 19148 SB
+with the Rev 17818 NAND did not reach HOME and is not a matched-image
+compatibility test. No proprietary firmware, capture or user objects
+are included here.
+
+After the board ID correction, the documented 970,000,000-slot HOME
+calculation matches the prior validated HOME frame pixel-for-pixel.
+The cold USB enumeration and suspend/resume probe still passes. The
+original raw NAND digest is unchanged. Normal-OS USB connectivity and
+verified object transfer remain open; no full peripheral qualification
+or CLI-integration readiness is claimed.
+
+An isolated alternate battery-mode experiment also left the normal USB
+controller inactive. The experimental strap change was reverted.
