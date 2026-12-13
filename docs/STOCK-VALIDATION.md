@@ -229,3 +229,50 @@ patches or synthetic USB descriptors are used to bypass initialization.
 The complete unplugged HOME calculation, OFF, four-second stopped-CPU
 interval, ON/C and persisted-history regression passes after the USB
 changes. The input raw NAND hash is unchanged.
+
+
+## Original USB/HID enumeration probe (2026-12-13)
+
+The device controller now advances FRINDEX and reports SOF interrupts when
+a virtual upstream host supplies frames after releasing bus reset. High
+speed uses 125 us microframes; full speed uses 1 ms frames (eight FRINDEX
+units). Detach, reset, stopped controller and clock gating stop the host
+frame source. BURSTSIZE supports the byte lanes accessed by original code.
+Native regressions exercise those behaviors.
+
+A cold-attached, unmodified Rev 17818 NAND image enters device mode early
+in its boot sequence. A host reset, followed by standard EP0 requests,
+actually receives the device and configuration descriptors, sets address
+1, sets configuration 1, verifies it with GET_CONFIGURATION, and retrieves
+the HID report descriptor. This supersedes the earlier unsuccessful
+cold-attach attempt above. A reproducible bounded CLI probe is:
+
+```sh
+build/native/aspem-cli --nand Rev17818.bin 100000000 \
+  --nand-format stmp3770-ecc4 --nand-profile h27u1g8f2b-cs0 \
+  --chip-id 0x37b00002 --json --usb-enumerate
+```
+
+The probe completed in 34,750,000 post-boot slots, at 798,449,900 ns
+virtual time including boot. The original descriptors identify USB
+03f0:d507, one HID interface, interrupt IN endpoint 0x82, and a 64-byte
+maximum packet size. The device, configuration and report descriptors
+are 18, 34 and 42 bytes respectively. The host reads descriptor bytes via
+actual guest DMA transfers, not a substitute device implementation.
+Separate native API experiments also retrieved the manufacturer and
+product strings, accepted SET_IDLE and returned 64 bytes for GET_REPORT
+(input report 1); GET_IDLE returned STALL. The report descriptor specifies
+report ID 1 and 63-byte input/output payloads.
+
+In probe mode STEPS is a maximum execution budget; successful enumeration
+returns early. Timed key, cable and battery inputs cannot be combined with
+this mode. JSON includes the observed descriptors and enumeration status,
+including partial results on a failed probe.
+
+This is **early boot enumeration**, not sustained USB connectivity at HOME.
+In the observed cold-attach run, firmware resets the controller around
+five seconds into boot. In a separate HOME hot-plug run, the controller
+remains in host mode over six virtual seconds. Runtime mode switching,
+application-level HID protocol, Connectivity Kit interoperability, dTD
+chains and file transfer remain unqualified. No original firmware or
+private NAND data is distributed.

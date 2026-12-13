@@ -123,3 +123,17 @@ def test_cli_rejects_incomplete_raw_nand(cli: Path, tmp_path: Path) -> None:
     state = json.loads(result.stdout)
     assert not state["loaded"]
     assert "65536 pages" in state["error"]
+
+
+def test_cli_usb_probe_is_bounded(cli: Path, tmp_path: Path) -> None:
+    image = tmp_path / "loop.bin"
+    image.write_bytes(bytes.fromhex("feffffea"))
+    result = invoke(cli, "--sram", image, "1000000", "--usb-enumerate", "--json")
+    assert result.returncode == 1
+    state = json.loads(result.stdout)
+    assert state["loaded"] and not state["completed"]
+    assert state["completed_slots"] == 1000000
+    assert not state["usb"]["enumerated"]
+    assert "budget" in state["error"]
+    for flag, value in (("--usb", "0:on"), ("--key", "0:home:1"), ("--battery-adc", "0:2000")):
+        assert invoke(cli, "--sram", image, "100", "--usb-enumerate", flag, value).returncode == 2

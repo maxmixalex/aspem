@@ -23,6 +23,11 @@ static void test_usb_host(AspemMachine* m) {
     };
     check(rd(usb + 0x100) == 0x01000040, "combined host capability word");
     check(rd(usb + 0x120) == 1, "combined device capability word");
+    check(aspem_machine_write(m, usb + 0x160, 1, 8), "RX burst byte write");
+    check(aspem_machine_write(m, usb + 0x161, 1, 4), "TX burst byte write");
+    check(rd(usb + 0x160) == 0x0408, "burst lanes preserve one another");
+    uint32_t tx_burst = 0;
+    check(aspem_machine_read(m, usb + 0x161, 1, &tx_burst) && tx_burst == 4, "TX burst byte read");
     check(aspem_machine_usb_reset(m, true, false) == ASPEM_USB_DISCONNECTED,
           "no host reset on detached cable");
     check(aspem_machine_set_usb_connected(m, false), "select absent upstream cable");
@@ -54,6 +59,10 @@ static void test_usb_host(AspemMachine* m) {
           "no SETUP while reset held");
     check(aspem_machine_usb_reset(m, false, false) == ASPEM_USB_OK, "host bus reset release");
     check(!(rd(usb + 0x184) & 0x100) && (rd(usb + 0x144) & 4), "port change after reset");
+    check(aspem_machine_advance(m, 999000) && rd(usb + 0x14c) == 0,
+          "full-speed SOF waits one millisecond");
+    check(aspem_machine_advance(m, 1000) && rd(usb + 0x14c) == 8 && (rd(usb + 0x144) & 0x80),
+          "full-speed SOF raises SRI and increments frame number");
     check(aspem_machine_usb_setup(m, 1, setup.data()) == ASPEM_USB_NAK, "wrong address ignored");
     wr(qh + 0x30, 0x12345678);
     check(aspem_machine_usb_setup(m, 0, setup.data()) == ASPEM_USB_OK, "SET_ADDRESS SETUP");
@@ -110,7 +119,13 @@ static void test_usb_host(AspemMachine* m) {
           "short OUT transfer");
     check(rd(buffer) == 0x4433aa99 && rd(rx + 4) == 0x00028000,
           "short OUT preserves tail and reports remaining bytes");
+    check(aspem_machine_usb_reset(m, true, true) == ASPEM_USB_OK, "second host bus reset");
+    check(aspem_machine_advance(m, 1000000) && rd(usb + 0x14c) == 0, "no SOF during bus reset");
+    check(aspem_machine_usb_reset(m, false, true) == ASPEM_USB_OK, "high-speed reset release");
+    check(aspem_machine_advance(m, 124000) && rd(usb + 0x14c) == 0, "high-speed SOF interval");
+    check(aspem_machine_advance(m, 1000) && rd(usb + 0x14c) == 1, "high-speed microframe");
     check(aspem_machine_set_usb_connected(m, false), "detach upstream host");
+    check(aspem_machine_advance(m, 1000000) && rd(usb + 0x14c) == 1, "SOF ceases after detach");
     check(aspem_machine_usb_in(m, 7, 1, data.data(), data.size(), &actual) ==
               ASPEM_USB_DISCONNECTED,
           "no host transfer after detach");

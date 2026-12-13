@@ -57,6 +57,7 @@ struct STMP3770USBState {
     uint32_t usbsts;
     uint32_t usbintr;
     uint32_t frindex;
+    unsigned frindex_period_us;
     uint32_t device_addr;
     uint32_t device_addr_staged; /* USBADRA staged USBADR value */
     uint32_t endptlistaddr;

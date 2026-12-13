@@ -225,6 +225,7 @@
 /* Forward declarations (used by device-mode transfer helpers below). */
 static void usb_update_irq(STMP3770USBState* s);
 static bool usb_host_mode(const STMP3770USBState* s);
+static void usb_update_frindex_timer(STMP3770USBState* s);
 
 typedef struct STMP3770USBGPTimerCBInfo {
     STMP3770USBState* s;
@@ -513,6 +514,8 @@ AspemUSBResult stmp3770_usb_host_reset(STMP3770USBState* s, bool asserted, bool 
         return ASPEM_USB_NAK;
     if (asserted && !s->host_reset_active) {
         s->host_reset_active = true;
+        s->frindex = 0;
+        usb_update_frindex_timer(s);
         s->portsc1 =
             (s->portsc1 & ~(PORTSC1_PE | PORTSC1_PSPD | PORTSC1_HSP)) | PORTSC1_PR | PORTSC1_CCS;
         s->device_addr = s->device_addr_staged = 0;
@@ -526,6 +529,7 @@ AspemUSBResult stmp3770_usb_host_reset(STMP3770USBState* s, bool asserted, bool 
         if (high_speed && !(s->portsc1 & PORTSC1_PFSC))
             s->portsc1 |= PORTSC1_PSPD_HIGH | PORTSC1_HSP;
         s->usbsts |= USBSTS_PCI;
+        usb_update_frindex_timer(s);
         usb_update_irq(s);
     }
     return ASPEM_USB_OK;
@@ -689,15 +693,34 @@ void stmp3770_usb_set_host_connected(STMP3770USBState* s, bool connected) {
         }
     }
     usb_update_cable(s, true);
+    usb_update_frindex_timer(s);
 }
 
 static bool usb_host_mode(const STMP3770USBState* s) {
     return (s->usbmode & 0x3) == 0x3;
 }
 
+/* An attached upstream host transmits SOF continuously after bus reset.
+ * Unlike the downstream host schedule, device frames are received from
+ * that bus; a cable alone is not a completed reset or an active session. */
+static bool usb_device_frames(const STMP3770USBState* s) {
+    return (s->usbmode & 3U) == 2U && s->host_connected && !s->host_reset_active &&
+           (s->portsc1 & PORTSC1_PE) && !(s->portsc1 & (PORTSC1_PHCD | PORTSC1_SUSP));
+}
+
 static void usb_update_frindex_timer(STMP3770USBState* s) {
+    bool host = usb_host_mode(s);
+    bool device = usb_device_frames(s);
+    bool active = (host || device) && (s->usbcmd & USBCMD_RUN);
+    /* Full speed sends one frame per ms. FRINDEX is in microframes. */
+    unsigned period_us =
+        active ? (!host && !(s->portsc1 & PORTSC1_HSP) ? 1000 : FRINDEX_PERIOD_US) : 0;
+    if (period_us == s->frindex_period_us)
+        return;
+    s->frindex_period_us = period_us;
     ptimer_transaction_begin(s->frindex_ptimer);
-    if (usb_host_mode(s) && (s->usbcmd & USBCMD_RUN)) {
+    if (period_us) {
+        ptimer_set_limit(s->frindex_ptimer, period_us, 1);
         ptimer_run(s->frindex_ptimer, 0);
     } else {
         ptimer_stop(s->frindex_ptimer);
@@ -707,10 +730,11 @@ static void usb_update_frindex_timer(STMP3770USBState* s) {
 
 static void usb_frindex_tick(void* opaque) {
     STMP3770USBState* s = opaque;
-    uint32_t next = (s->frindex + 1) & FRINDEX_MASK;
+    unsigned increment = !usb_host_mode(s) && !(s->portsc1 & PORTSC1_HSP) ? 8 : 1;
+    uint32_t next = (s->frindex + increment) & FRINDEX_MASK;
     int64_t t0 = EMU_PROF_TIME_START();
 
-    if (next == 0) {
+    if (next < s->frindex) {
         s->usbsts |= USBSTS_FRI;
     }
     s->frindex = next;
@@ -798,6 +822,7 @@ static void usb_controller_reset(STMP3770USBState* s) {
     s->usbsts = 0;
     s->usbintr = 0;
     s->frindex = 0;
+    s->frindex_period_us = 0;
     s->device_addr = 0;
     s->device_addr_staged = 0;
     s->endptlistaddr = 0;
@@ -854,11 +879,14 @@ static void usb_controller_reset(STMP3770USBState* s) {
 static uint64_t usb_read(void* opaque, hwaddr offset, unsigned size) {
     STMP3770USBState* s = opaque;
 
-    if ((size == 1 || size == 2) && (offset & ~3ULL) == REG_ENDPTSETUPSTAT &&
-        (offset & 3) + size <= 4) {
-        unsigned shift = (offset & 3) * 8;
-        uint32_t mask = size == 1 ? 0xFFU : 0xFFFFU;
-        return (s->endptsetupstat >> shift) & mask;
+    if ((size == 1 || size == 2) && (offset & 3) + size <= 4) {
+        hwaddr base = offset & ~3ULL;
+        if (base == REG_ENDPTSETUPSTAT || base == REG_BURSTSIZE) {
+            unsigned shift = (offset & 3) * 8;
+            uint32_t mask = size == 1 ? 0xFFU : 0xFFFFU;
+            uint32_t reg = base == REG_BURSTSIZE ? s->burstsize : s->endptsetupstat;
+            return (reg >> shift) & mask;
+        }
     }
 
     switch (offset) {
@@ -1041,6 +1069,13 @@ static void usb_write(void* opaque, hwaddr offset, uint64_t value, unsigned size
         return;
     }
 
+    if ((size == 1 || size == 2) && (offset & ~3ULL) == REG_BURSTSIZE && (offset & 3) + size <= 4) {
+        unsigned shift = (offset & 3) * 8;
+        uint32_t mask = (size == 1 ? 0xFFU : 0xFFFFU) << shift;
+        s->burstsize = ((s->burstsize & ~mask) | (((uint32_t)value << shift) & mask)) &
+                       USBCTRL_BURSTSIZE_WRITABLE_MASK;
+        return;
+    }
     if (size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "stmp3770-usb: unsupported write size %u at offset " HWADDR_FMT_plx "\n",
@@ -1173,6 +1208,7 @@ static void usb_write(void* opaque, hwaddr offset, uint64_t value, unsigned size
             ptimer_stop(s->port_reset_ptimer);
             ptimer_transaction_commit(s->port_reset_ptimer);
         }
+        usb_update_frindex_timer(s);
         break;
     }
     case REG_OTGSC: {

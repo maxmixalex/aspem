@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "session.hpp"
+#include "usb_probe.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,6 +25,7 @@ void usage(std::ostream& out) {
            "  --nand-format NAME       normalized (default), stmp3770-ecc4 (raw 132 MiB)\n"
            "  --key SLOT:NAME:HOLD     Schedule a key tap; different keys may overlap\n"
            "  --usb SLOT:on|off        Connect/disconnect the virtual USB host cable\n"
+           "  --usb-enumerate          Probe cold-attached USB within STEPS (no timed inputs)\n"
            "  --battery-adc SLOT:CODE  Set raw battery ADC input (0..4095)\n"
            "  --chip-id NUMBER         Override the modeled DIGCTL chip identity\n"
            "  --entry NUMBER           SRAM entry address (bit 0 selects Thumb)\n"
@@ -107,7 +109,7 @@ struct Options {
     std::vector<InputEvent> events;
     uint64_t steps{};
     uint32_t chip_id{}, entry{};
-    bool entry_given{}, json{};
+    bool entry_given{}, json{}, usb_enumerate{};
 };
 
 Options parse(int argc, char** argv) {
@@ -136,6 +138,8 @@ Options parse(int argc, char** argv) {
         };
         if (flag == "--json")
             options.json = true;
+        else if (flag == "--usb-enumerate")
+            options.usb_enumerate = true;
         else if (flag == "--nand-image")
             options.nand = argument();
         else if (flag == "--nand-profile")
@@ -164,6 +168,8 @@ Options parse(int argc, char** argv) {
         else
             throw std::invalid_argument("Unknown or duplicate option");
     }
+    if (options.usb_enumerate && (!options.keys.empty() || !options.events.empty()))
+        throw std::invalid_argument("USB enumeration probe cannot be combined with timed inputs");
     if (options.entry_given && options.kind != aspem::ImageKind::Sram)
         throw std::invalid_argument("--entry requires --sram");
     if (!options.nand.empty() && options.kind == aspem::ImageKind::Nand)
@@ -226,7 +232,18 @@ struct Result {
     std::array<uint64_t, 2> serial_dropped{};
     unsigned frame_levels{}, keys_completed{}, input_events_completed{};
     std::string error;
+    aspem::UsbProbeResult usb;
 };
+
+std::string hex_bytes(const std::vector<uint8_t>& data) {
+    constexpr std::string_view digits = "0123456789abcdef";
+    std::string result;
+    for (auto byte : data) {
+        result += digits[byte >> 4];
+        result += digits[byte & 15];
+    }
+    return result;
+}
 
 void report(const Options& options, const Result& result) {
     const auto& s = result.state;
@@ -237,6 +254,9 @@ void report(const Options& options, const Result& result) {
         else
             std::cerr << result.error << " (PC=0x" << std::hex << s.registers[15] << std::dec
                       << ", instructions=" << s.instructions << ", stop=" << s.stop.status << ")\n";
+        if (options.usb_enumerate && result.usb.enumerated)
+            std::cout << "USB device descriptor: " << hex_bytes(result.usb.device) << '\n'
+                      << "USB configuration: " << hex_bytes(result.usb.configuration) << '\n';
         return;
     }
     std::cout << std::boolalpha
@@ -275,7 +295,20 @@ void report(const Options& options, const Result& result) {
               << ",\"app_bytes\":" << result.serial_bytes[1]
               << ",\"app_dropped\":" << result.serial_dropped[1] << "}"
               << ",\"keys_completed\":" << result.keys_completed
-              << ",\"input_events_completed\":" << result.input_events_completed << ",\"error\":";
+              << ",\"input_events_completed\":" << result.input_events_completed;
+    if (options.usb_enumerate) {
+        std::cout << ",\"usb\":{\"enumerated\":" << result.usb.enumerated
+                  << ",\"device_descriptor\":\"" << hex_bytes(result.usb.device)
+                  << "\",\"configuration_descriptor\":\"" << hex_bytes(result.usb.configuration)
+                  << "\",\"hid_report_descriptors\":[";
+        for (size_t i = 0; i < result.usb.hid_reports.size(); ++i) {
+            if (i)
+                std::cout << ',';
+            std::cout << '"' << hex_bytes(result.usb.hid_reports[i]) << '"';
+        }
+        std::cout << "]}";
+    }
+    std::cout << ",\"error\":";
     json_string(std::cout, result.error);
     std::cout << "}\n";
 }
@@ -334,6 +367,8 @@ Result execute(const Options& options) {
         machine.reset(aspem_machine_create(&config));
         if (!machine)
             throw std::runtime_error("Cannot create virtual calculator");
+        if (options.usb_enumerate && !aspem_machine_set_usb_connected(machine.get(), true))
+            throw std::runtime_error("Cannot attach virtual USB host");
         switch (options.kind) {
         case aspem::ImageKind::Sram:
             result.loaded =
@@ -368,44 +403,58 @@ Result execute(const Options& options) {
                 }
                 return true;
             };
-            std::array<bool, 81> pressed{};
-            for (const auto& event : options.events) {
-                if (!run_until(event.slot))
-                    break;
-                bool ok = false;
-                switch (event.kind) {
-                case InputKind::KeyPress:
-                case InputKind::KeyRelease: {
-                    const bool down = event.kind == InputKind::KeyPress;
-                    ok = aspem_machine_key(machine.get(), event.value, down);
-                    if (ok) {
-                        pressed[event.value] = down;
-                        if (!down)
-                            result.keys_completed++;
+            if (options.usb_enumerate) {
+                // Enumeration is a bounded probe. Return immediately at the
+                // first configured device instead of running through a later
+                // firmware disconnect; STEPS is a maximum in this mode.
+                auto usb_run = [&](uint64_t slots) {
+                    const auto remaining = options.steps - result.slots_completed;
+                    const auto used = std::min(slots, remaining);
+                    return run_until(result.slots_completed + used) && used == slots;
+                };
+                aspem::UsbProbe probe(machine.get(), usb_run);
+                probe.enumerate(result.usb);
+                result.completed = true;
+            } else {
+                std::array<bool, 81> pressed{};
+                for (const auto& event : options.events) {
+                    if (!run_until(event.slot))
+                        break;
+                    bool ok = false;
+                    switch (event.kind) {
+                    case InputKind::KeyPress:
+                    case InputKind::KeyRelease: {
+                        const bool down = event.kind == InputKind::KeyPress;
+                        ok = aspem_machine_key(machine.get(), event.value, down);
+                        if (ok) {
+                            pressed[event.value] = down;
+                            if (!down)
+                                result.keys_completed++;
+                        }
+                        break;
                     }
-                    break;
+                    case InputKind::Usb:
+                        ok = aspem_machine_set_usb_connected(machine.get(), event.value != 0);
+                        break;
+                    case InputKind::BatteryAdc:
+                        ok = aspem_machine_set_battery_adc(machine.get(), event.value);
+                        break;
+                    }
+                    if (!ok) {
+                        result.error = "External input event failed";
+                        break;
+                    }
+                    result.input_events_completed++;
                 }
-                case InputKind::Usb:
-                    ok = aspem_machine_set_usb_connected(machine.get(), event.value != 0);
-                    break;
-                case InputKind::BatteryAdc:
-                    ok = aspem_machine_set_battery_adc(machine.get(), event.value);
-                    break;
-                }
-                if (!ok) {
-                    result.error = "External input event failed";
-                    break;
-                }
-                result.input_events_completed++;
+                // A diagnostic stop may interrupt a chord. Release every held key
+                // without counting it as a successfully completed scheduled tap.
+                for (unsigned code = 0; code < pressed.size(); code++)
+                    if (pressed[code])
+                        aspem_machine_key(machine.get(), code, false);
+                if (result.error.empty())
+                    run_until(options.steps);
+                result.completed = result.slots_completed == options.steps && result.error.empty();
             }
-            // A diagnostic stop may interrupt a chord. Release every held key
-            // without counting it as a successfully completed scheduled tap.
-            for (unsigned code = 0; code < pressed.size(); code++)
-                if (pressed[code])
-                    aspem_machine_key(machine.get(), code, false);
-            if (result.error.empty())
-                run_until(options.steps);
-            result.completed = result.slots_completed == options.steps && result.error.empty();
         }
         Frame frame{};
         if (aspem_machine_frame(machine.get(), frame.data(), frame.size())) {
