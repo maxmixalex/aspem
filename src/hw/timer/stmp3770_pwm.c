@@ -80,7 +80,6 @@ static bool pwm_channel_enabled(const STMP3770PWMState* s, unsigned ch) {
 static void pwm_update_output(STMP3770PWMState* s, unsigned ch) {
     STMP3770PWMChannel* channel = &s->channel[ch];
     uint32_t active;
-    uint32_t period;
     uint32_t state;
     uint8_t level = STMP3770_PINCTRL_PWM_HI_Z;
 
@@ -97,7 +96,6 @@ static void pwm_update_output(STMP3770PWMState* s, unsigned ch) {
              * within the active window (0 .. active, inclusive).
              */
             active = channel->latched_active >> 16;
-            period = channel->latched_period & 0xffff;
 
             if (channel->counter <= active) {
                 state = channel->latched_period >> PERIOD_ACTIVE_STATE_SHIFT;

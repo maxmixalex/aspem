@@ -190,9 +190,48 @@ def configure(args: argparse.Namespace) -> None:
     marker.write_text(desired)
 
 
+def compile_entries(
+    database: Path, allowed: set[Path]
+) -> list[dict[str, str]]:
+    entries: list[dict[str, str]] = json.loads(database.read_text())
+    return [
+        row
+        for row in entries
+        if (Path(row["directory"]) / row["file"]).resolve() in allowed
+    ]
+
+
+def maintained_entries() -> list[dict[str, str]]:
+    allowed = {
+        (SOURCE / path.relative_to(ROOT / "src")).resolve()
+        for path in overlays()
+        if path.suffix in {".c", ".cc", ".cpp", ".cxx"}
+    }
+    entries = compile_entries(OBJECTS / "compile_commands.json", allowed)
+    if not entries:
+        raise RuntimeError("No maintained translation units in QEMU compile database")
+    return entries
+
+
+def object_targets(entries: list[dict[str, str]], directory: Path) -> list[str]:
+    targets: set[str] = set()
+    for entry in entries:
+        output = entry.get("output")
+        if not output:
+            command = shlex.split(entry["command"], posix=not WINDOWS)
+            output = command[command.index("-o") + 1].strip('"')
+        target = (Path(entry["directory"]) / output).resolve().relative_to(directory.resolve())
+        targets.add(target.as_posix())
+    return sorted(targets)
+
+
 def build(args: argparse.Namespace) -> None:
     configure(args)
-    shell_run(["ninja", "-j", str(args.jobs), BINARY.name], OBJECTS)
+    command = ["ninja", "-j", str(args.jobs), "-k", "0"]
+    # Compile our maintained devices first, collecting independent diagnostics
+    # without waiting for all unrelated QEMU objects.
+    shell_run([*command, *object_targets(maintained_entries(), OBJECTS)], OBJECTS)
+    shell_run([*command, BINARY.name], OBJECTS)
     if not BINARY.is_file():
         raise RuntimeError(f"Expected emulator binary: {BINARY}")
 
@@ -235,20 +274,20 @@ def lint() -> None:
 
 def tidy(args: argparse.Namespace) -> None:
     configure(args)
-    database = OBJECTS / "compile_commands.json"
-    # Only real translation units from the maintained overlay, not the whole QEMU tree.
-    allowed = {
-        (SOURCE / path.relative_to(ROOT / "src")).resolve()
-        for path in overlays()
-        if path.suffix in {".c", ".cc", ".cpp", ".cxx"}
-    }
-    entries = json.loads(database.read_text())
-    units = sorted({(Path(row["directory"]) / row["file"]).resolve() for row in entries} & allowed)
-    if not units:
-        raise RuntimeError("No maintained translation units in QEMU compile database")
+    units = sorted(
+        {(Path(row["directory"]) / row["file"]).resolve() for row in maintained_entries()}
+    )
     checker = tool("clang-tidy-18", "clang-tidy")
-    for unit in units:
-        run([checker, "-p", OBJECTS, "--config-file=" + str(ROOT / ".clang-tidy"), unit])
+    results = [
+        subprocess.run(
+            [checker, "-p", str(OBJECTS), "--config-file=" + str(ROOT / ".clang-tidy"), str(unit)],
+            cwd=ROOT,
+            check=False,
+        ).returncode
+        for unit in units
+    ]
+    if any(results):
+        raise SystemExit(1)
 
 
 def package(args: argparse.Namespace) -> None:

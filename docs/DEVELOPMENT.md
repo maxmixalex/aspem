@@ -23,7 +23,8 @@ Native formatting and clang-tidy rules follow Emu98: LLVM, four spaces, 100
 columns, analyzer, selected bugprone and performance checks, warnings as errors.
 The pinned QEMU source, generated sources and patch files are excluded from
 blanket formatting. The actual maintained overlay is analyzed using QEMU's
-compile database. The Windows launcher and bare-metal files are formatted and
+compile database. Native builds compile maintained overlay objects first, collecting
+all independent errors before linking the full emulator. The Windows launcher and bare-metal files are formatted and
 their own compilers enforce warnings as errors.
 
 Python follows Emu98's Ruff rules. Strict mypy currently gates the developer
