@@ -1,64 +1,41 @@
-# 构建输出
-build/
+# Generated output and native binaries
+/build/
 *.o
 *.a
 *.so
 *.dll
 *.exe
+*.pdb
+*.dylib
+*.elf
+*.bin
+*.img
+*.qcow2
+*.sb
+*.nand
+*.rom
+*.log
+/firmware/
+/roms/
+/private/
+/References/
+/DevDocs/
 
-# SCons 相关
+# Build and Python caches
 .sconsign.dblite
 .sconf_temp/
 config.log
-
-# Python
 __pycache__/
 .pytest_cache/
 *.py[cod]
-*$py.class
 *.egg-info/
 .venv/
 venv/
 
-# 编辑器
+# Local development
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
 .DS_Store
-.claude
-
-# QEMU 相关
-*.qcow2
-*.img
-
-# 日志
-*.log
-
-# 项目特定
-/References
-/DevDocs
-.opencode
-.omo
-CLAUDE.md
-.devin
-
-# 临时/一次性脚本与 QEMU 配置产物
-/.gdbinit
-config-host.mak
-config-meson.cross
-/config.log
-/config-temp/
-/Makefile
-/Makefile.prereqs
-/test_raw*.py
-/unimp.log
-/pc-bios/
-/python/
-/pyvenv/
-/scripts/
-/docs/
-/.codegraph/
-AGENTS.md
-temp

@@ -4,7 +4,7 @@ import struct
 import pytest
 
 from framework.machine import with_machine
-from helpers.images import build_existos_sb_image, build_sb_fill_image, build_sb_image
+from helpers.images import build_plaintext_header_sb_image, build_sb_fill_image, build_sb_image
 
 
 @pytest.mark.asyncio
@@ -61,11 +61,11 @@ async def test_sb_image_fill_command(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_sb_image_exist_os_format(tmp_path):
-    """SB image ExistOS format contract"""
-    sb_path = tmp_path / "sb_existos.sb"
+async def test_sb_image_plaintext_header_format(tmp_path):
+    """SB image plaintext header format contract"""
+    sb_path = tmp_path / "sb_plaintext_header.sb"
     payload = struct.pack("<I", 0xDEADBEEF)
-    image = build_existos_sb_image(
+    image = build_plaintext_header_sb_image(
         payload,
         load_addr=0x00001000,
         jump_addr=0x00002000,
@@ -76,17 +76,17 @@ async def test_sb_image_exist_os_format(tmp_path):
         async with with_machine(["-M", f"stmp3770,sb-image={sb_path}"]) as machine:
             loaded = await machine.readl(0x00001000)
             assert loaded == 0xDEADBEEF, (
-                f"ExistOS SB LOAD did not write payload: got 0x{loaded:x}"
+                f"Plaintext-header SB LOAD did not write payload: got 0x{loaded:x}"
             )
             assert re.search(
                 r"STMP3770 SB: JUMP to 0x00002000",
                 machine.stderr,
                 re.IGNORECASE,
-            ), f"ExistOS SB JUMP not logged: {machine.stderr}"
+            ), f"Plaintext-header SB JUMP not logged: {machine.stderr}"
             assert re.search(
                 r"r0=0xcafebabe",
                 machine.stderr,
                 re.IGNORECASE,
-            ), f"ExistOS SB JUMP r0 arg not logged: {machine.stderr}"
+            ), f"Plaintext-header SB JUMP r0 arg not logged: {machine.stderr}"
     finally:
         sb_path.unlink(missing_ok=True)

@@ -45,8 +45,8 @@ DCP_PKT_ALL_SWAPS = 0x00FC0000
 
 # Environment-aware defaults
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-QEMU_CWD = os.environ.get("EMUGII_QEMU_CWD", os.path.join(REPO_ROOT, "build", "qemu", "build"))
+QEMU_CWD = os.environ.get("ASPEM_QEMU_CWD", os.path.join(REPO_ROOT, "build", "qemu", "build"))
 QEMU_BINARY = os.environ.get(
-    "EMUGII_QEMU_BINARY",
+    "ASPEM_QEMU_BINARY",
     os.path.join(QEMU_CWD, "qemu-system-arm.exe" if os.name == "nt" else "qemu-system-arm"),
 )

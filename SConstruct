@@ -1,4 +1,4 @@
-# EmuGII SCons 构建系统
+# Aspem SCons 构建系统
 # 用于构建 STMP3770 QEMU 模拟器
 
 import os
@@ -33,12 +33,11 @@ IS_WINDOWS_BUILD = (
     _MSYSTEM.upper().startswith(('MINGW', 'UCRT', 'CLANG'))
 )
 
-RELEASE_DIR = os.path.join(BUILD_DIR, 'EmuGii')
-RELEASE_BINARY = 'EmuGii.exe' if IS_WINDOWS_BUILD else 'EmuGii'
+RELEASE_DIR = os.path.join(BUILD_DIR, 'Aspem')
+RELEASE_BINARY = 'Aspem.exe' if IS_WINDOWS_BUILD else 'Aspem'
 RELEASE_RUNTIME_DIR = 'bin' if IS_WINDOWS_BUILD else ''
-RELEASE_FIRMWARE_DIR = 'firmware'
 RELEASE_RUNTIME_BINARY = (
-    os.path.join(RELEASE_RUNTIME_DIR, 'EmuGii-runtime.exe')
+    os.path.join(RELEASE_RUNTIME_DIR, 'Aspem-runtime.exe')
     if IS_WINDOWS_BUILD else RELEASE_BINARY
 )
 PATCHES_DIR = os.path.join(PROJECT_ROOT, 'patches')
@@ -49,8 +48,8 @@ SRC_SCONSOURCES = Glob('src/**/*', strings=True) + Glob('src/**/**/*', strings=T
 # SCons 环境
 env = Environment(ENV=os.environ)
 
-# 构建类型：默认 release；通过 scons debug=1 或 EMUGII_DEBUG=1 启用 debug
-DEBUG_BUILD = ARGUMENTS.get('debug', os.environ.get('EMUGII_DEBUG', '0')).lower() in (
+# 构建类型：默认 release；通过 scons debug=1 或 ASPEM_DEBUG=1 启用 debug
+DEBUG_BUILD = ARGUMENTS.get('debug', os.environ.get('ASPEM_DEBUG', '0')).lower() in (
     '1', 'yes', 'true', 'on')
 QEMU_BUILD_TYPE = 'debug' if DEBUG_BUILD else 'release'
 QEMU_DEBUG_FLAG = '--enable-debug' if DEBUG_BUILD else ''
@@ -59,6 +58,9 @@ QEMU_DEBUG_FLAG = '--enable-debug' if DEBUG_BUILD else ''
 def prepare_bash_env(base_env):
     """Return an env dict and a compatible bash with runtime PATH entries."""
     env_vars = dict(base_env)
+    if not IS_WINDOWS_BUILD:
+        bash = find_executable('bash', env_vars.get('PATH', ''))
+        return env_vars, bash
     bash = resolve_bash(env_vars)
     runtime_entries = runtime_path_entries_for_bash(bash)
 
@@ -71,48 +73,32 @@ def prepare_bash_env(base_env):
     )
     return env_vars, bash
 
-# 辅助函数：复制目录
+# Prepare a disposable independent checkout, never mutate the pinned submodule.
 def copy_tree(src, dst):
-    """复制整个目录树"""
-    import platform
-
     if os.path.exists(dst):
-        print(f"清理现有目录: {dst}")
-        # 在 Git Bash/MSYS2 下使用 rm -rf 更可靠
-        if platform.system() != 'Windows' or os.environ.get('MSYSTEM'):
-            result = subprocess.run(['rm', '-rf', dst], capture_output=True)
-            if result.returncode != 0:
-                print(f"  警告: rm 失败，尝试 Python 方法")
-                try:
-                    shutil.rmtree(dst)
-                except Exception as e:
-                    print(f"  错误: 无法清理目录: {e}")
-                    return False
-        else:
-            try:
-                shutil.rmtree(dst)
-            except Exception as e:
-                print(f"  错误: 无法清理目录: {e}")
-                return False
-
-    print(f"复制 {src} -> {dst} ...")
-
-    # 优先使用 cp 命令 (在 MSYS2/Git Bash 下更快更可靠)
-    if platform.system() != 'Windows' or os.environ.get('MSYSTEM'):
-        result = subprocess.run(['cp', '-r', src, dst], capture_output=True)
-        if result.returncode == 0:
-            print(f"  复制完成")
-            return True
-        else:
-            print(f"  cp 失败，尝试 Python 方法: {result.stderr.decode()}")
-
-    # 回退到 Python 方法
+        shutil.rmtree(dst)
     try:
-        shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
-        print(f"  复制完成")
+        pin = subprocess.check_output(
+            ['git', '-C', PROJECT_ROOT, 'rev-parse', 'HEAD:ThirdParty/qemu'],
+            text=True,
+        ).strip()
+        actual = subprocess.check_output(
+            ['git', '-C', src, 'rev-parse', 'HEAD'], text=True,
+        ).strip()
+        if actual != pin:
+            raise RuntimeError('Initialize the pinned QEMU submodule before building')
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        subprocess.run(
+            ['git', '-c', 'core.autocrlf=false', 'clone', '--local',
+             '--no-hardlinks', '--no-checkout', src, dst], check=True,
+        )
+        subprocess.run(
+            ['git', '-C', dst, '-c', 'core.autocrlf=false', 'checkout', '--detach', pin],
+            check=True,
+        )
         return True
-    except Exception as e:
-        print(f"错误: 复制失败: {e}")
+    except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+        print(f'Cannot prepare independent QEMU checkout: {exc}')
         return False
 
 # 辅助函数：应用补丁
@@ -180,6 +166,10 @@ def apply_patches(target, source, env):
         ('src/contrib/plugins/mmio_profile.c', 'contrib/plugins/mmio_profile.c'),
     ]
 
+    # A copied submodule .git pointer could refer to the upstream worktree.
+    if not os.path.isdir(os.path.join(qemu_dir, '.git')):
+        raise RuntimeError('QEMU build tree is not an independent Git checkout; clean build/ and retry')
+
     # 将 QEMU 工作树统一归一化为 LF，避免 Windows 下的 CRLF 导致补丁/编译异常
     print(">>> 归一化 QEMU 源码行尾到 LF...")
     subprocess.run(
@@ -192,8 +182,9 @@ def apply_patches(target, source, env):
         capture_output=True, text=True, env=tool_env
     )
     if result.returncode != 0:
-        print("  警告: QEMU 行尾归一化失败，继续尝试应用补丁:")
+        print("QEMU checkout reset failed:")
         print(result.stderr)
+        return 1
 
     # 应用尚未应用过的 patches/ 下补丁
     print(">>> 应用构建系统补丁...")
@@ -293,7 +284,8 @@ def build_qemu(target, source, env):
 
     # 获取 CPU 核心数
     import multiprocessing
-    nproc = multiprocessing.cpu_count()
+    nproc = int(ARGUMENTS.get('jobs', multiprocessing.cpu_count()))
+    binary_name = 'qemu-system-arm.exe' if IS_WINDOWS_BUILD else 'qemu-system-arm'
 
     build_dir_unix = to_msys_path(os.path.abspath(build_dir))
     tool_env, bash = prepare_bash_env(env['ENV'])
@@ -301,7 +293,7 @@ def build_qemu(target, source, env):
     result = subprocess.run(
         [
             bash, '-lc',
-            f'cd {shlex.quote(build_dir_unix)} && ninja qemu-system-arm.exe -j{nproc}'
+            f'cd {shlex.quote(build_dir_unix)} && ninja {binary_name} -j{nproc}'
         ],
         env=tool_env
     )
@@ -321,21 +313,17 @@ def build_qemu(target, source, env):
         return 1
 
 def package_release(target, source, env):
-    """Copy the runnable QEMU binary and runtime files to build/EmuGii."""
+    """Copy the runnable QEMU binary and runtime files to build/Aspem."""
     build_dir = os.path.dirname(str(source[0]))
     release_dir = os.path.dirname(str(target[0]))
-    launcher_src = os.path.join(SRC_DIR, 'tools', 'emugii-launcher.c')
+    launcher_src = os.path.join(SRC_DIR, 'tools', 'aspem-launcher.c')
     launcher_path = os.path.join(release_dir, RELEASE_BINARY)
-    root_rom = os.path.join(PROJECT_ROOT, 'rom.bin')
-    root_flash = os.path.join(PROJECT_ROOT, 'flash.bin')
-    fixture_rom = os.path.join(PROJECT_ROOT, 'tests', 'ExistOS', 'hypervisor-rom.bin')
-    fixture_flash = os.path.join(PROJECT_ROOT, 'tests', 'ExistOS', 'flash.initial.bin')
-    runtime_files = [
-        root_rom if os.path.exists(root_rom) else fixture_rom,
-        root_flash if os.path.exists(root_flash) else fixture_flash,
-    ]
+    # Never copy local firmware or NAND images into release packages.
     binary_name = 'qemu-system-arm.exe' if IS_WINDOWS_BUILD else 'qemu-system-arm'
     binary_path = os.path.join(build_dir, binary_name)
+    if not os.path.isfile(binary_path):
+        print(f'QEMU binary missing: {binary_path}')
+        return 1
     dependency_names = []
     tool_env, bash = prepare_bash_env(env['ENV'])
     dependency_path = tool_env.get('PATH', os.environ.get('PATH', ''))
@@ -390,22 +378,14 @@ def package_release(target, source, env):
     copied = 0
     for src, rel_dst in collect_release_files(
         build_dir,
-        runtime_files=runtime_files,
         dependency_names=dependency_names,
         path_env=dependency_path,
         import_reader=dependency_reader,
         os_name='nt' if IS_WINDOWS_BUILD else 'posix',
         binary_dest_name=RELEASE_RUNTIME_BINARY,
         dependency_dest_dir=RELEASE_RUNTIME_DIR or None,
-        runtime_dest_dir=RELEASE_FIRMWARE_DIR,
     ):
-        dst_path = rel_dst
-        if os.path.basename(os.fspath(src)) == 'hypervisor-rom.bin':
-            dst_path = os.path.join(os.path.dirname(os.fspath(rel_dst)), 'rom.bin')
-        elif os.path.basename(os.fspath(src)) == 'flash.initial.bin':
-            dst_path = os.path.join(os.path.dirname(os.fspath(rel_dst)), 'flash.bin')
-
-        dst_name = os.fspath(dst_path)
+        dst_name = os.fspath(rel_dst)
         dst = os.path.join(release_dir, dst_name)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(src, dst)
@@ -432,10 +412,10 @@ def package_release(target, source, env):
                 env=tool_env,
             )
         except FileNotFoundError:
-            print("错误: 未找到 gcc，无法生成 EmuGii.exe 启动器")
+            print("错误: 未找到 gcc，无法生成 Aspem.exe 启动器")
             return 1
         if result.returncode != 0:
-            print("错误: EmuGii.exe 启动器编译失败")
+            print("错误: Aspem.exe 启动器编译失败")
             if result.stdout:
                 print(result.stdout)
             if result.stderr:
@@ -444,6 +424,9 @@ def package_release(target, source, env):
         print(f"  已生成: {RELEASE_BINARY}")
         copied += 1
 
+    for name in ('LICENSE', 'LICENSES.md', 'README.md'):
+        shutil.copy2(os.path.join(PROJECT_ROOT, name), os.path.join(release_dir, name))
+    shutil.copy2(os.path.join(QEMU_SOURCE, 'COPYING'), os.path.join(release_dir, 'QEMU-COPYING'))
     if copied == 0:
         print("错误: 没有可复制的运行产物")
         return 1
@@ -460,15 +443,15 @@ def run_stmp3770_qtest(target, source, env):
     qemu_build_dir = os.path.abspath(os.path.dirname(str(source[0])))
     env_vars, _ = prepare_bash_env(env['ENV'])
 
-    env_vars['EMUGII_QEMU_BINARY'] = os.path.join(
+    env_vars['ASPEM_QEMU_BINARY'] = os.path.join(
         qemu_build_dir,
         'qemu-system-arm.exe' if IS_WINDOWS_BUILD else 'qemu-system-arm',
     )
-    env_vars['EMUGII_QEMU_CWD'] = qemu_build_dir
+    env_vars['ASPEM_QEMU_CWD'] = qemu_build_dir
 
-    qtest_filter = os.environ.get('EMUGII_QTEST_FILTER')
+    qtest_filter = os.environ.get('ASPEM_QTEST_FILTER')
     if qtest_filter:
-        env_vars['EMUGII_QTEST_FILTER'] = qtest_filter
+        env_vars['ASPEM_QTEST_FILTER'] = qtest_filter
 
     # Prefer running pytest through uv; fall back to the active python interpreter.
     uv_exe = shutil.which('uv', path=env_vars.get('PATH'))
@@ -534,7 +517,8 @@ built_qemu = env.Command(
 
 packaged_qemu = env.Command(
     os.path.join(RELEASE_DIR, '.packaged'),
-    [built_qemu, os.path.join(SRC_DIR, 'tools', 'emugii-launcher.c')],
+    [built_qemu, os.path.join(SRC_DIR, 'tools', 'aspem-launcher.c'),
+     'LICENSE', 'LICENSES.md', 'README.md', os.path.join(QEMU_SOURCE, 'COPYING')],
     package_release
 )
 
@@ -646,17 +630,16 @@ arm_env.Alias('test', baremetal_bins + [pyunit])
 
 # 帮助信息
 Help("""
-EmuGII 构建系统
+Aspem 构建系统
 ================
 
 目标:
   scons              - 构建 QEMU (默认)
   scons qemu         - 构建 QEMU
-  scons package      - 复制二进制、依赖库和默认镜像到 build/EmuGii
+  scons package      - 复制二进制、依赖库和许可说明到 build/Aspem（不含固件）
   scons qtest        - 构建 QEMU 并运行 STMP3770 qtest 契约回归
   scons baremetal    - 编译 tests/baremetal 下所有裸机测试程序
   scons test         - 编译裸机测试并运行 Python unit tests
-  scons qtest        - 构建 QEMU 并运行 STMP3770 qtest 契约回归
   scons -c           - 清理构建目录
 
 构建过程:
@@ -665,7 +648,7 @@ EmuGII 构建系统
   3. 应用 patches/ 下的补丁(如果有)
   4. 配置 QEMU
   5. 编译 QEMU
-  6. 复制运行产物到 build/EmuGii
+  6. 复制运行产物到 build/Aspem
 
 测试程序:
   scons baremetal    - 编译 tests/baremetal/*/*.c 到 build/tests/baremetal/*/*.bin
@@ -673,17 +656,17 @@ EmuGII 构建系统
   scons qtest        - 运行 host-side qtest 契约回归 (pytest)
 
 环境变量:
-  EMUGII_QTEST_FILTER - 只运行名称/描述匹配子串的 qtest 契约
+  ASPEM_QTEST_FILTER - 只运行名称/描述匹配子串的 qtest 契约
 
 生成的二进制文件:
   build/qemu/build/qemu-system-arm       - QEMU 模拟器
-  build/EmuGii/EmuGii                    - 可运行发布目录中的 EmuGII 模拟器
+  build/Aspem/Aspem                    - 可运行发布目录中的 Aspem 模拟器
   build/tests/baremetal/*/*.bin          - 裸机测试程序
 
 运行测试:
   uv run pytest tests/unit -q
   uv run pytest tests/stmp3770_contract -q
-  $env:EMUGII_QTEST_FILTER='RTC'; uv run pytest tests/stmp3770_contract -q
+  $env:ASPEM_QTEST_FILTER='RTC'; uv run pytest tests/stmp3770_contract -q
   build/qemu/build/qemu-system-arm -M stmp3770 -kernel build/tests/baremetal/hello/hello.bin -nographic
-  build/EmuGii/EmuGii
+  build/Aspem/Aspem -M stmp3770 -bios <firmware.bin> -display none
 """)

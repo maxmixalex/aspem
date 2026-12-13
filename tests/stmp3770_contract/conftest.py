@@ -13,7 +13,7 @@ async def machine():
 
 
 def pytest_collection_modifyitems(config, items):
-    flt = os.environ.get("EMUGII_QTEST_FILTER")
+    flt = os.environ.get("ASPEM_QTEST_FILTER")
     if not flt:
         return
     kept = []

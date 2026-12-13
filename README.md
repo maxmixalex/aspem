@@ -1,189 +1,68 @@
-# EmuGII
+# Aspem
 
-EmuGII 是基于 QEMU 的 SigmaTel STMP3770 SoC 模拟器，当前目标硬件是
-HP 39gII 计算器。
+Aspem is an independent, open-source full-system emulator for the HP 39gII graphing calculator, derived from [EmuGII](https://github.com/ExistOS-Team/EmuGII) and powered by [QEMU](https://github.com/qemu/qemu).
 
-当前 machine model 对齐 HP 39gII：ARM926EJ-S、512 KiB 片上 SRAM、默认无外部
-DRAM、通过 GPMI 挂载 NAND Flash、LCDIF 前面板显示与键盘输入，并已用于启动
-ExistOS Hypervisor 和 System。
+Aspem 是面向 HP 39gII 图形计算器的独立整机模拟器。当前处于上游迁移后的早期开发阶段，目标是准确模拟真实硬件并运行用户合法持有的原厂固件。当前源码不代表已完成原厂 OS 启动或实体机刷写验证。
 
-## 当前状态
+## Scope / 范围
 
-- Machine 类型：`stmp3770`
-- CPU：ARM926EJ-S
-- 板级内存：`0x00000000` 起 512 KiB SRAM；只有显式提供 QEMU RAM 时才映射外部 DRAM
-- 启动输入：显式 `-bios` 或 `-kernel` 时加载对应镜像；否则自动读取可执行文件同目录的 `rom.bin`
-- NAND 输入：显式第一个 `-drive if=none` 后端优先；否则自动读取可执行文件同目录的 `flash.bin`
-- 固件验证：`tests/ExistOS` 可启动 ExistOS Hypervisor 并进入 System
-- UI：LCDIF 图形前面板包含 LCD、按键输入和状态指示；也支持纯串口 headless 运行
+- SigmaTel STMP3770, ARM926EJ-S, 512 KiB SRAM; LCD, keypad, DMA, interrupt controller, NAND, RTC and other peripherals.
+- QEMU machine identifier remains `stmp3770` for compatibility with research tooling.
+- No guest OS, boot ROM, private NAND dump or prebuilt firmware is shipped. All guest media must be explicitly supplied.
+- The original EmuGII history and hardware-model provenance are retained. The upstream source baseline is `c1d2400d5bf5b6b5868792f61bdf2fe25be5dc99`; QEMU is pinned by the gitlink. Unrelated guest fixtures and duplicated QEMU test assets have been removed from the current tree.
+- Original-OS support, full cold boot, physical ECC, USB interoperability, and a dedicated desktop UI are development goals, not release claims.
 
-## 仓库结构
+## Build / 构建
 
-```text
-EmuGII/
-|-- src/                  STMP3770 SoC、board 和外设实现
-|   |-- hw/arm/           SoC 容器与 stmp3770 machine
-|   |-- hw/block/         GPMI NAND 与 BCH/ECC
-|   |-- hw/display/       LCDIF 与 HP39GII 前面板
-|   |-- hw/dma/           APBH/APBX DMA
-|   |-- hw/gpio/          PINCTRL/GPIO 与键盘矩阵
-|   |-- hw/misc/          CLKCTRL、DIGCTL、LRADC、OCOTP、POWER
-|   |-- hw/rtc/           RTC/watchdog
-|   |-- hw/timer/         TIMROT 与 PWM
-|   |-- hw/usb/           USB PHY 与 OTG 寄存器模型
-|   `-- include/hw/       复制进 QEMU 的设备头文件
-|-- patches/              QEMU Kconfig/Meson 集成补丁
-|-- tests/                STMP3770 裸机测试与 ExistOS fixture
-|-- ThirdParty/qemu/      QEMU 子模块；按只读处理
-|-- build/                生成的 QEMU 副本、构建产物和运行时文件
-`-- SConstruct            顶层构建编排
+```sh
+git clone https://github.com/maxmixalex/aspem.git
+cd aspem
+git submodule update --init ThirdParty/qemu
+python -m pip install -r requirements-dev.txt
+scons qemu
+scons package
 ```
 
-构建采用非侵入式集成：
+QEMU's build dependencies are described in its [build documentation](https://www.qemu.org/docs/master/devel/build-system.html). Install a C/C++ compiler, Git, patch, Ninja, pkg-config, GLib and Pixman. On Windows use MSYS2/MINGW64 and its matching compiler/runtime; set `ASPEM_BASH` (or `MSYS2_BASH`) if automatic shell detection fails. Linux uses native bash. macOS and Windows packaging still require dedicated validation. Optional `jobs=N` limits Ninja parallelism; `debug=1` selects a debug build.
 
-1. 复制 `ThirdParty/qemu` 到 `build/qemu`。
-2. 将 `src/` 下的 STMP3770 源文件复制到生成的 QEMU 树。
-3. 应用 `patches/*.patch`，完成 Kconfig/Meson 集成。
-4. 配置并构建 `arm-softmmu`。
+The build uses an independent checkout in `build/qemu`, overlays `src/`, applies `patches/`, and builds the ARM system target. Do not edit the pinned submodule or generated sources. Packaging produces `build/Aspem/Aspem` (Windows: `Aspem.exe` plus `bin/` runtime and DLLs), without guest media.
 
-不要把 `ThirdParty/qemu` 或 `build/qemu` 当成源码修改入口。源码修改应落在
-`src/`、`patches/` 和 `SConstruct`。
+## Run / 运行
 
-## 构建
+Use an explicitly supplied raw SRAM firmware or bare-metal test, or an SB image where supported:
 
-当前 `SConstruct` 面向 Windows/MSYS2 环境，QEMU configure/build 阶段需要通过
-MSYS2 bash 执行 QEMU 的 POSIX shell 构建脚本。默认会从 `PATH` 查找 `bash`；
-如果 VSCode/终端没有继承 MSYS2 环境，可以设置 `EMUGII_BASH` 指向本机
-`bash.exe`，或使用兼容的 `MSYS2_BASH`。WSL bash 不支持这里使用的 MSYS2
-路径和 Mingw 工具链，会被构建脚本拒绝。
-
-MSYS2 依赖：
-
-```bash
-pacman -S base-devel mingw-w64-x86_64-toolchain \
-          mingw-w64-x86_64-glib2 mingw-w64-x86_64-pixman \
-          mingw-w64-x86_64-ninja mingw-w64-x86_64-meson \
-          python python-pip git
-pip install scons
+```sh
+build/qemu/build/qemu-system-arm -M stmp3770 -bios /path/to/firmware.bin -nographic
 ```
 
-如果要构建 `scons test` 的裸机测试，还需要 ARM bare-metal 工具链：
+For NAND, create a disposable working copy of your own image before use. The model can modify and extend the attached NAND file. It does not automatically search for ROM or Flash files beside the executable.
 
-```bash
-pacman -S mingw-w64-x86_64-arm-none-eabi-gcc
+```sh
+cp /path/to/owned-nand.bin working-nand.bin
+build/qemu/build/qemu-system-arm -M stmp3770 \
+  -drive if=none,format=raw,file=working-nand.bin -nographic
 ```
 
-构建 QEMU：
+These are development interfaces, not an original-firmware import wizard. Real NAND dump layouts may require conversion and are not assumed compatible with the model.
 
-```powershell
-scons
+## Development / 开发
+
+- `src/`: STMP3770 devices, headers and Windows launcher.
+- `patches/`: QEMU build-system and integration patches.
+- `tests/baremetal/`: synthetic ARM test programs.
+- `tests/stmp3770_contract/`: register, interrupt, and hardware-contract qtests.
+- `tests/unit/`: host build and packaging tests.
+- `tools/`: ROM analysis tools (use only with authorized input).
+- `ThirdParty/qemu/`: pinned upstream dependency, maintained separately.
+
+```sh
+python -m pytest tests/unit -q
+python -m pytest tests/stmp3770_contract --collect-only
+scons baremetal       # requires arm-none-eabi-gcc
+scons qtest           # builds QEMU and executes peripheral contracts
 ```
 
-构建最小 UART 裸机测试：
-
-```powershell
-scons test
-```
-
-清理构建输出：
-
-```powershell
-scons -c
-```
-
-Windows 下主要产物：
-
-```text
-build\EmuGii\EmuGii.exe
-```
-
-`build\EmuGii` 是可直接运行的发布目录。根目录包含入口 `EmuGii.exe`；真正的 QEMU
-运行时和非系统 DLL 依赖位于 `build\EmuGii\bin`；默认启动用的 `rom.bin` 和
-`flash.bin` 位于 `build\EmuGii\firmware`。如果仓库根目录存在 `rom.bin` /
-`flash.bin`，构建时优先复制它们；否则回退复制 `tests\ExistOS` 中的已验证 fixture。
-
-## 运行
-
-运行最小裸机测试：
-
-```powershell
-.\build\qemu\build\qemu-system-arm.exe `
-  -M stmp3770 `
-  -kernel .\build\tests\hello.bin `
-  -nographic
-```
-
-运行 SRAM 链接的固件：
-
-```powershell
-.\build\qemu\build\qemu-system-arm.exe `
-  -M stmp3770 `
-  -bios <firmware.bin> `
-  -serial stdio
-```
-
-挂载 raw NAND 镜像到 GPMI：
-
-```powershell
-.\build\qemu\build\qemu-system-arm.exe `
-  -M stmp3770 `
-  -bios <firmware.bin> `
-  -drive file=<flash.bin>,if=none,format=raw `
-  -serial stdio
-```
-
-从发布目录使用默认 ROM 和 Flash 启动：
-
-```powershell
-.\build\EmuGii\EmuGii.exe
-```
-
-默认启动会从 `build\EmuGii\firmware\rom.bin` 加载 SRAM 固件，并把
-`build\EmuGii\firmware\flash.bin` 挂到 GPMI，并默认进入 `stmp3770` machine。图形
-LCD/前面板默认保持启用；串口 console 连接到 debug UART，并在当前控制台显示输出。
-
-图形输出依赖当前 QEMU build 中可用的显示后端，例如 `-display gtk`。需要纯串口
-headless 验证时，可以显式传入 `-display none`；`tests/ExistOS` 启动脚本也是这种
-用途。
-
-## ExistOS Fixture
-
-`tests/ExistOS` 包含启动已验证 ExistOS 镜像所需的输入：
-
-- `hypervisor-rom.bin`：通过 `-bios` 加载的 Hypervisor ROM
-- `flash.initial.bin`：只读 128 MiB 初始 NAND 镜像，包含 System/FTL 内容
-- `run-existos.ps1`：面向本地 QEMU build 的前台启动脚本
-- `MANIFEST.txt`：二进制输入的来源路径、大小和 SHA256
-
-从仓库根目录运行：
-
-```powershell
-.\tests\ExistOS\run-existos.ps1
-```
-
-脚本会将 `tests\ExistOS\flash.initial.bin` 复制为
-`build\ExistOS\flash.bin`，并从这个可写运行时副本启动。GPMI 可能会在运行时镜像末尾追加
-OOB metadata，用于跨 QEMU 重启持久化 NAND 元数据。
-
-重置运行时 NAND 副本：
-
-```powershell
-.\tests\ExistOS\run-existos.ps1 -ResetFlash
-```
-
-运行但不持久化写入：
-
-```powershell
-.\tests\ExistOS\run-existos.ps1 -Snapshot
-```
-
-预期串口启动标记：
-
-```text
-Booting...
-System Booting...
-=============SYSTEM STATUS=================
-```
+See [tests/README.md](tests/README.md) for test details.
 
 ## 硬件模型
 
@@ -192,7 +71,7 @@ System Booting...
 | CPU/board | ARM926EJ-S，HP 39gII machine，Boot ROM 风格 UART 初始化 |
 | Memory | 512 KiB SRAM，16 KiB DFLPT RAM，可选外部 DRAM 映射 |
 | ICOLL | 64 路中断输入，IRQ/FIQ 输出到 ARM CPU |
-| CLKCTRL | ExistOS clock init 所需的 PLL、分频、门控复位行为 |
+| CLKCTRL | 固件使用的 PLL、分频、门控复位行为 |
 | DIGCTL | Chip ID、版本/复位相关寄存器、HCLK 风格计数器 |
 | POWER | 电池/VDD/Core voltage 状态与 power-speed 寄存器 |
 | PINCTRL/GPIO | GPIO bank 与 HP39GII 键盘矩阵注入 |
@@ -244,32 +123,9 @@ System Booting...
 
 权威常量见 `src/include/hw/arm/stmp3770.h`。
 
-## 测试
 
-`scons test` 当前只构建 `tests/hello.c`，输出为 `build\tests\hello.bin`。
+## License / 许可证
 
-更多 STMP3770 裸机测试源码直接放在 `tests/` 下，覆盖 NAND/GPMI、DMA、LCDIF、
-keyboard、PWM、USB、audio 等路径。这些是手动或定向验证 fixture，尚未全部接入
-SCons `test` alias。
+Aspem's own code is licensed under GPL-2.0-or-later, subject to existing file-level notices. The QEMU dependency and incorporated third-party code retain their original licenses. The combined executable is distributed subject to all applicable licenses, including QEMU's GPLv2 terms. See [LICENSE](LICENSE) and [LICENSES.md](LICENSES.md).
 
-`tests\data`、`tests\qemu-iotests` 和 `tests\tcg` 来自 QEMU 树，不是当前
-STMP3770 验证主路径。
-
-## 开发约束
-
-- `ThirdParty/qemu` 按只读处理。
-- 生成代码和运行时镜像放在 `build/`。
-- 新增 emulated device 时，先在 `src/` 添加实现，再更新 `SConstruct` copy 规则，并在
-  `patches/` 添加 Kconfig/Meson 补丁。
-- 修改 QEMU build system 时，可在生成的 `build/qemu` 树里验证，再导出补丁到
-  `patches/`，然后从干净构建树重建。
-- 本地编辑器配置、`.clangd`、`.vscode/` 和生成的 `compile_commands.json` 不属于项目源码。
-
-## 许可证
-
-GNU GPL v2 or later, matching QEMU.
-
-## 参考
-
-- QEMU documentation: <https://www.qemu.org/docs/master/>
-- ExistOS-For-HP39GII: <https://github.com/ExistOS-Team/ExistOS-For-HP39GII>
+Aspem is not affiliated with or endorsed by HP, ExistOS-Team or the QEMU project.

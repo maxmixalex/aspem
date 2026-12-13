@@ -234,13 +234,13 @@ def _sb_command_checksum(cmd: bytearray):
     cmd[0] = cksum
 
 
-def build_existos_sb_image(
+def build_plaintext_header_sb_image(
     payload: bytes,
     load_addr: int,
     jump_addr: int,
     jump_arg: int = 0xCAFEBABE,
 ):
-    """Build an ExistOS-format SB image (plaintext header + real_key section)."""
+    """Build a plaintext-header SB image (plaintext header + real_key section)."""
     payload_blocks = math.ceil(len(payload) / SB_BLOCK_SIZE)
     load_padded = _pad_to_block(payload)
 

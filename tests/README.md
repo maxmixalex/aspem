@@ -51,11 +51,11 @@ scons qemu test
 scons qtest
 
 # 方式 1: 直接运行 pytest（从仓库根目录）
-uv run pytest tests/unit -q
-uv run pytest tests/stmp3770_contract -q
+python -m pytest tests/unit -q
+python -m pytest tests/stmp3770_contract -q
 
-# 方式 2: 使用 EMUGII_QTEST_FILTER 过滤 qtest 契约
-EMUGII_QTEST_FILTER='RTC' uv run pytest tests/stmp3770_contract -q
+# 方式 2: 使用 ASPEM_QTEST_FILTER 过滤 qtest 契约
+ASPEM_QTEST_FILTER='RTC' python -m pytest tests/stmp3770_contract -q
 
 # 方式 3: 使用构建的 QEMU 运行单个裸机测试
 build/qemu/build/qemu-system-arm -M stmp3770 \
@@ -73,9 +73,9 @@ qemu-system-arm -M stmp3770 \
 
 ## 环境变量
 
-- `EMUGII_QEMU_BINARY` - QEMU 可执行文件路径
-- `EMUGII_QEMU_CWD` - QEMU 工作目录
-- `EMUGII_QTEST_FILTER` - 只运行契约名称/描述包含该子串的测试
+- `ASPEM_QEMU_BINARY` - QEMU 可执行文件路径
+- `ASPEM_QEMU_CWD` - QEMU 工作目录
+- `ASPEM_QTEST_FILTER` - 只运行契约名称/描述包含该子串的测试
 
 ## 程序说明
 
@@ -111,7 +111,7 @@ pacman -S mingw-w64-x86_64-arm-none-eabi-gcc
 
 - `uv`（Python 包管理器）
 - 可运行 QEMU 构建的 MSYS2/MINGW `bash`
-  - 可通过 `EMUGII_BASH` 或 `MSYS2_BASH` 指定
+  - 可通过 `ASPEM_BASH` 或 `MSYS2_BASH` 指定
   - 否则构建系统会从 `PATH` 自动探测
 
 ## 自定义程序

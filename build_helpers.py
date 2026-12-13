@@ -349,7 +349,7 @@ def resolve_bash(env=None, is_compatible=None, has_mingw_compiler=None):
     if has_mingw_compiler is None:
         has_mingw_compiler = _has_mingw_compiler
 
-    for name in ("EMUGII_BASH", "MSYS2_BASH"):
+    for name in ("ASPEM_BASH", "MSYS2_BASH"):
         value = env.get(name)
         if value:
             bash = Path(value)
@@ -369,5 +369,5 @@ def resolve_bash(env=None, is_compatible=None, has_mingw_compiler=None):
         return fallback
 
     raise FileNotFoundError(
-        "MSYS2/MINGW bash was not found. Add it to PATH or set EMUGII_BASH."
+        "MSYS2/MINGW bash was not found. Add it to PATH or set ASPEM_BASH."
     )

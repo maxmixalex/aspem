@@ -13,9 +13,7 @@
  *
  * Memory architecture:
  * - Physical SRAM: 512KB @ 0x00000000
- * - Virtual memory: ExistOS uses NAND Flash as swap space
- *   - VM ROM: 0x00100000-0x006FFFFF (6MB virtual, mapped to Flash)
- *   - VM RAM: 0x02000000-0x022FFFFF (3MB virtual, mapped to Flash)
+ * - Guest virtual memory is managed by the guest OS/MMU.
  *
  * Copyright (C) 2024
  *
@@ -42,7 +40,6 @@
 #include "system/blockdev.h"
 #include "system/block-backend-global-state.h"
 #include "block/block-common.h"
-#include "qobject/qdict.h"
 #include "qemu/cutils.h"
 #include "target/arm/cpu.h"
 #include "exec/cputlb.h"
@@ -55,8 +52,6 @@ uint64_t emu_profile_times_ns[EMU_PROF_NUM_EVENTS];
 EmuSvcHistEntry emu_svc_histogram[EMU_SVC_HIST_SIZE];
 
 #define STMP3770_BOARD_RAM_DEFAULT  (0)
-#define STMP3770_DEFAULT_ROM_NAME   "rom.bin"
-#define STMP3770_DEFAULT_FLASH_NAME "flash.bin"
 
 #define TYPE_STMP3770_BOARD MACHINE_TYPE_NAME("stmp3770")
 OBJECT_DECLARE_SIMPLE_TYPE(STMP3770BoardState, STMP3770_BOARD)
@@ -81,37 +76,6 @@ struct STMP3770BoardState {
     int64_t prof_last_real;
     int64_t prof_last_virt;
 };
-
-static char *stmp3770_exec_dir_file(const char *name)
-{
-    g_autofree char *dir = get_relocated_path(".");
-
-    return g_build_filename(dir, name, NULL);
-}
-
-static char *stmp3770_default_file(const char *name)
-{
-    g_autofree char *direct = stmp3770_exec_dir_file(name);
-
-    if (g_file_test(direct, G_FILE_TEST_IS_REGULAR)) {
-        return g_steal_pointer(&direct);
-    }
-
-    g_autofree char *parent = stmp3770_exec_dir_file("..");
-    g_autofree char *parent_firmware =
-        g_build_filename(parent, "firmware", name, NULL);
-
-    if (g_file_test(parent_firmware, G_FILE_TEST_IS_REGULAR)) {
-        return g_steal_pointer(&parent_firmware);
-    }
-
-    return g_build_filename(parent, name, NULL);
-}
-
-static bool stmp3770_file_exists(const char *path)
-{
-    return g_file_test(path, G_FILE_TEST_IS_REGULAR);
-}
 
 /* ------------------------------------------------------------------------- */
 /* SB (Safe Boot) image parser — STMP3770 boot image format v1.x             */
@@ -902,25 +866,6 @@ static void stmp3770_rom_boot_init(void *opaque)
     }
 }
 
-static BlockBackend *stmp3770_open_default_flash(const char *path)
-{
-    Error *local_err = NULL;
-    QDict *options = qdict_new();
-    BlockBackend *blk;
-
-    qdict_put_str(options, "driver", "raw");
-    blk = blk_new_open(path, NULL, options, BDRV_O_RDWR | BDRV_O_RESIZE,
-                       &local_err);
-    if (!blk) {
-        warn_report("Could not open default flash '%s': %s",
-                    path, error_get_pretty(local_err));
-        error_free(local_err);
-        return NULL;
-    }
-
-    return blk;
-}
-
 typedef enum {
     STMP3770_BOOT_RESULT_WAIT,
     STMP3770_BOOT_RESULT_LOADED,
@@ -1421,11 +1366,7 @@ static void stmp3770_board_init(MachineState *machine)
     STMP3770BoardState *s = STMP3770_BOARD(machine);
     MemoryRegion *sysmem = get_system_memory();
     Chardev *chr;
-    g_autofree char *default_rom = stmp3770_default_file(STMP3770_DEFAULT_ROM_NAME);
-    g_autofree char *default_flash =
-        stmp3770_default_file(STMP3770_DEFAULT_FLASH_NAME);
     const char *firmware = machine->firmware;
-    BlockBackend *default_flash_blk = NULL;
 
     /* Initialize the SoC */
     object_initialize_child(OBJECT(machine), "soc", &s->soc, TYPE_STMP3770);
@@ -1452,14 +1393,6 @@ static void stmp3770_board_init(MachineState *machine)
         if (dinfo) {
             qdev_prop_set_drive(DEVICE(s->soc.gpmi), "drive",
                                 blk_by_legacy_dinfo(dinfo));
-        } else if (stmp3770_file_exists(default_flash)) {
-            default_flash_blk = stmp3770_open_default_flash(default_flash);
-            if (default_flash_blk) {
-                qdev_prop_set_drive(DEVICE(s->soc.gpmi), "drive",
-                                    default_flash_blk);
-                fprintf(stderr, "stmp3770: using default flash %s\n",
-                        default_flash);
-            }
         }
     }
 
@@ -1504,12 +1437,7 @@ static void stmp3770_board_init(MachineState *machine)
      *   - CLKCTRL_PLLCTRL0.POWER = 0 (PLL disabled)
      *   - CLKCTRL_FRAC.CLKGATECPU = 1 (CPU clock gated by default)
      *
-     * ExistOS Clk::init() sequence:
-     *   1. Enable PLL (PLLCTRL0.POWER=1)
-     *   2. Ungate CPU clock (FRAC.CLKGATECPU=0)
-     *   3. Set temporary dividers (CPU=5, HBUS=4 → 96MHz/24MHz)
-     *   4. Switch to PLL domain (CLKSEQ.BYPASS_CPU=0)
-     *   5. Set final dividers (CPU frac=22, HBUS=2 → 392.7MHz/240MHz)
+     * Guest firmware configures the clock dividers and PLL after reset.
      *
      * Note: CLKCTRL reset() should handle these values. This comment documents
      * expected Boot ROM / reset state for reference.
@@ -1536,9 +1464,7 @@ static void stmp3770_board_init(MachineState *machine)
      * HP 39gII has NO external DRAM - only 512KB on-chip SRAM.
      * STMP3770 SoC has a DRAM controller (EMI) but it's unused on this board.
      *
-     * ExistOS virtual memory (VM_RAM_BASE @ 0x02000000, 3MB) is mapped to
-     * NAND Flash via MMU, not to physical DRAM. The DRAM address range
-     * (0x40000000+) is unmapped and will cause data abort if accessed.
+     * Guest virtual memory is independent of the physical DRAM map.
      *
      * For generic firmware that expects DRAM, machine->ram can be optionally
      * provided and mapped to 0x40000000, but this doesn't match HP 39gII
@@ -1549,19 +1475,9 @@ static void stmp3770_board_init(MachineState *machine)
         memory_region_add_subregion(sysmem, STMP3770_DRAM_ADDR, machine->ram);
     }
 
-    if (!firmware && !machine->kernel_filename) {
-        if (stmp3770_file_exists(default_rom)) {
-            firmware = default_rom;
-            fprintf(stderr, "stmp3770: using default ROM %s\n", default_rom);
-        } else {
-            warn_report("No kernel specified and default ROM '%s' was not found",
-                        default_rom);
-        }
-    }
-
     /* Load kernel or firmware if provided */
     if (firmware) {
-        /* Firmware (e.g. HP39GII Hypervisor rom.bin) is linked to run from SRAM */
+        /* Explicit raw SRAM firmware input */
         if (load_image_targphys(firmware,
                                 STMP3770_SRAM_ADDR,
                                 STMP3770_SRAM_SIZE) < 0) {

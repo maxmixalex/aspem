@@ -19,6 +19,25 @@ from build_helpers import (
 
 
 class BuildHelperTests(unittest.TestCase):
+    def test_packages_do_not_include_guest_firmware(self):
+        repo = Path(__file__).resolve().parents[2]
+        sconstruct = (repo / "SConstruct").read_text(encoding="utf-8")
+        package = sconstruct.split("def package_release(", 1)[1].split(
+            "def run_stmp3770_qtest(", 1
+        )[0]
+        self.assertNotIn("runtime_files=", package)
+        self.assertNotIn("rom.bin", package)
+        self.assertNotIn("flash.bin", package)
+        self.assertFalse((repo / "tests" / "ExistOS").exists())
+
+    def test_board_requires_explicit_guest_media(self):
+        repo = Path(__file__).resolve().parents[2]
+        board = (repo / "src/hw/arm/stmp3770-board.c").read_text(encoding="utf-8")
+        self.assertNotIn("stmp3770_open_default_flash", board)
+        self.assertNotIn("stmp3770_default_file", board)
+        self.assertIn("drive_get(IF_NONE, 0, 0)", board)
+        self.assertIn("machine->firmware", board)
+
     def test_qtest_alias_is_always_built(self):
         sconstruct = Path(__file__).resolve().parents[2] / "SConstruct"
 
@@ -61,7 +80,7 @@ class BuildHelperTests(unittest.TestCase):
             bash.write_text("", encoding="utf-8")
 
             resolved = resolve_bash(
-                {"EMUGII_BASH": str(bash), "PATH": ""},
+                {"ASPEM_BASH": str(bash), "PATH": ""},
                 is_compatible=lambda path: path == str(bash),
             )
 
@@ -139,20 +158,20 @@ class BuildHelperTests(unittest.TestCase):
 
             with self.assertRaisesRegex(FileNotFoundError, "not MSYS2/MINGW"):
                 resolve_bash(
-                    {"EMUGII_BASH": str(bash), "PATH": ""},
+                    {"ASPEM_BASH": str(bash), "PATH": ""},
                     is_compatible=lambda path: False,
                 )
 
     def test_windows_drive_path_converts_to_msys_path_without_lowercasing_rest(self):
-        windows_path = "D:" + "\\Projects\\EmuGII\\build\\qemu"
+        windows_path = "D:" + "\\Projects\\Aspem\\build\\qemu"
 
         self.assertEqual(
             to_msys_path(windows_path),
-            "/d/Projects/EmuGII/build/qemu",
+            "/d/Projects/Aspem/build/qemu",
         )
 
     def test_posix_path_is_left_as_posix_path(self):
-        self.assertEqual(to_msys_path("/d/Projects/EmuGII"), "/d/Projects/EmuGII")
+        self.assertEqual(to_msys_path("/d/Projects/Aspem"), "/d/Projects/Aspem")
 
     def test_tracked_project_files_do_not_embed_windows_absolute_paths(self):
         repo_root = Path(__file__).resolve().parents[2]
@@ -230,11 +249,11 @@ class BuildHelperTests(unittest.TestCase):
 
             files = collect_release_files(
                 build_dir,
-                binary_dest_name="EmuGii.exe",
+                binary_dest_name="Aspem.exe",
                 os_name="nt",
             )
 
-            self.assertEqual(files, [(binary, Path("EmuGii.exe"))])
+            self.assertEqual(files, [(binary, Path("Aspem.exe"))])
 
     def test_collect_release_files_can_place_runtime_and_firmware_files_under_subdirectories(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -261,14 +280,14 @@ class BuildHelperTests(unittest.TestCase):
                 dependency_names=[path_dll.name],
                 path_env=str(dep_dir),
                 os_name="nt",
-                binary_dest_name=Path("bin") / "EmuGii-runtime.exe",
+                binary_dest_name=Path("bin") / "Aspem-runtime.exe",
                 dependency_dest_dir="bin",
                 runtime_dest_dir="firmware",
             )
 
             relpaths = {dest for _, dest in files}
 
-            self.assertIn(Path("bin") / "EmuGii-runtime.exe", relpaths)
+            self.assertIn(Path("bin") / "Aspem-runtime.exe", relpaths)
             self.assertIn(Path("bin") / local_dll.name, relpaths)
             self.assertIn(Path("bin") / path_dll.name, relpaths)
             self.assertIn(Path("firmware") / "rom.bin", relpaths)
