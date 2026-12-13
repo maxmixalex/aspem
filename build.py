@@ -132,7 +132,17 @@ def prepare() -> None:
             with tarfile.open(archive) as stream:
                 stream.extractall(SOURCE, filter="data")
             for patch in patches:
-                shell_run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", patch], SOURCE)
+                # The inherited QEMU integration diffs use GNU patch context semantics.
+                # The source is the exact pinned commit; rejects remain fatal.
+                shell_run(["patch", "--batch", "--forward", "-p1", "-i", patch], SOURCE)
+            expected = {
+                "system/vl.c": "ac6e9a5ff863b9507427eb61769d28488fef0b784ce6dcbb2dd7227ac581fd8c",
+                "target/arm/helper.c": "d305f6efce65aa26935adac640c5a95b0d7f53caecbea68f121cc5df90e7e0af",
+            }
+            for relative, digest in expected.items():
+                actual = hashlib.sha256((SOURCE / relative).read_bytes()).hexdigest()
+                if actual != digest:
+                    raise RuntimeError(f"QEMU integration source hash mismatch: {relative}")
         finally:
             archive.unlink(missing_ok=True)
         stamp.write_text(desired)
@@ -214,8 +224,13 @@ def format_code(check: bool) -> None:
 
 
 def lint() -> None:
-    python("-m", "ruff", "check", *PYTHON_PATHS)
-    python("-m", "mypy")
+    commands = [
+        [sys.executable, "-m", "ruff", "check", *PYTHON_PATHS],
+        [sys.executable, "-m", "mypy"],
+    ]
+    results = [subprocess.run(command, cwd=ROOT, check=False).returncode for command in commands]
+    if any(results):
+        raise SystemExit(1)
 
 
 def tidy(args: argparse.Namespace) -> None:

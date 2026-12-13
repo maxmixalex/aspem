@@ -2,7 +2,9 @@
 
 One Python CLI owns the build, native and Python checks, tests, staging and clean
 operations. QEMU remains the pinned upstream submodule; generated QEMU files are
-never a source editing location.
+never a source editing location. The inherited QEMU integration patches use GNU
+patch semantics on the exact pinned tree; rejects are fatal and the two
+modified QEMU runtime/CPU files are checked against the Aspex source lock.
 
 | Command | Purpose |
 | --- | --- |
