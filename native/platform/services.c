@@ -136,10 +136,10 @@ void native_device_destroy(DeviceState* d) {
     free(d);
 }
 
-static void refresh_deadline(NativeMachine* m) {
+void native_refresh_deadline(NativeMachine* m) {
     m->next_deadline = UINT64_MAX;
     for (QEMUTimer* t = m->timers; t; t = t->next)
-        if (t->armed && t->deadline < m->next_deadline)
+        if (t->armed && (!m->powered_off || t->always_on) && t->deadline < m->next_deadline)
             m->next_deadline = t->deadline;
 }
 int64_t qemu_clock_get_ns(int clock) {
@@ -163,7 +163,7 @@ void timer_mod(QEMUTimer* t, int64_t when) {
         return;
     t->deadline = when < 0 ? 0 : (uint64_t)when;
     t->armed = true;
-    refresh_deadline(t->owner);
+    native_refresh_deadline(t->owner);
 }
 int64_t native_timer_deadline(const QEMUTimer* t) {
     return t && t->armed ? (int64_t)t->deadline : -1;
@@ -171,7 +171,7 @@ int64_t native_timer_deadline(const QEMUTimer* t) {
 void timer_del(QEMUTimer* t) {
     if (t) {
         t->armed = false;
-        refresh_deadline(t->owner);
+        native_refresh_deadline(t->owner);
     }
 }
 void timer_free(QEMUTimer* t) {
@@ -184,7 +184,7 @@ void timer_free(QEMUTimer* t) {
     *p = t->next;
     NativeMachine* m = t->owner;
     free(t);
-    refresh_deadline(m);
+    native_refresh_deadline(m);
 }
 void native_advance(NativeMachine* m, uint64_t target) {
     if (target < m->now)
@@ -197,18 +197,18 @@ void native_advance(NativeMachine* m, uint64_t target) {
         }
         QEMUTimer* selected = NULL;
         for (QEMUTimer* t = m->timers; t; t = t->next)
-            if (t->armed && t->deadline == m->next_deadline) {
+            if (t->armed && (!m->powered_off || t->always_on) && t->deadline == m->next_deadline) {
                 selected = t;
                 break;
             }
         if (!selected) {
-            refresh_deadline(m);
+            native_refresh_deadline(m);
             continue;
         }
         if (selected->deadline > m->now)
             m->now = selected->deadline;
         selected->armed = false;
-        refresh_deadline(m);
+        native_refresh_deadline(m);
         selected->callback(selected->opaque);
         if (m->now > target)
             target = m->now;
@@ -219,6 +219,10 @@ void qemu_clock_advance_virtual_time(int64_t t) {
     g_assert(current);
     if (t >= 0)
         native_advance(current, (uint64_t)t);
+}
+void native_request_poweroff(void) {
+    g_assert(current);
+    current->power_off_pending = true;
 }
 void qemu_system_reset_request(int cause) {
     (void)cause;

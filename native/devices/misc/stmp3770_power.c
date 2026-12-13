@@ -99,6 +99,7 @@ struct STMP3770PowerState {
 
     uint32_t regs[NUM_SLOTS];
     bool vbus_present;
+    uint16_t reset_unlock;
     qemu_irq irq;
     uint32_t previous_vbus_status;
 };
@@ -191,6 +192,9 @@ static uint64_t stmp3770_power_read(void* opaque, hwaddr offset, unsigned size) 
     case REG_VERSION:
         return VERSION_VALUE;
 
+    case REG_RESET:
+        return s->regs[slot] >> ((offset & 3u) * 8u);
+
     default:
         return s->regs[slot];
     }
@@ -235,18 +239,34 @@ static void stmp3770_power_write(void* opaque, hwaddr offset, uint64_t value, un
         return;
 
     case REG_RESET:
-        if (!is_set && !is_clr && !is_tog) {
-            if ((val & RESET_UNLOCK_MASK) == RESET_UNLOCK_VALUE) {
-                *target = val & RESET_WRITABLE_MASK;
-            }
-        } else if ((val & RESET_UNLOCK_MASK) == RESET_UNLOCK_VALUE) {
-            uint32_t bits = val & RESET_WRITABLE_MASK;
-            if (is_set) {
-                *target |= bits;
-            } else if (is_clr) {
-                *target &= ~bits;
-            }
+        /* The upper halfword is the unlock field, not the low control
+         * bits. The original firmware uses separate 16-bit bus writes.
+         * The split transaction also permits subsequent word writes of
+         * low control bits. A nonzero word key replaces the authorization. */
+        if (size == 2 && offset == REG_RESET + 2) {
+            s->reset_unlock = (uint16_t)val;
+            return;
         }
+        if (offset == REG_RESET && (size == 2 || (size == 4 && !(val & RESET_UNLOCK_MASK)))) {
+            if (s->reset_unlock != (RESET_UNLOCK_VALUE >> 16))
+                return;
+        } else if (size == 4 && !(offset & 3u)) {
+            s->reset_unlock = 0;
+            if ((val & RESET_UNLOCK_MASK) != RESET_UNLOCK_VALUE)
+                return;
+        } else {
+            return;
+        }
+        if (is_tog)
+            return;
+        if (is_set)
+            *target |= val & RESET_WRITABLE_MASK;
+        else if (is_clr)
+            *target &= ~(val & RESET_WRITABLE_MASK);
+        else
+            *target = val & RESET_WRITABLE_MASK;
+        if (*target & 1u)
+            native_request_poweroff();
         return;
 
     default:
@@ -284,6 +304,7 @@ static void stmp3770_power_reset(DeviceState* dev) {
     STMP3770PowerState* s = STMP3770_POWER(dev);
 
     memset(s->regs, 0, sizeof(s->regs));
+    s->reset_unlock = 0;
 
     s->regs[slot_from_offset(REG_CTRL)] = CTRL_RESET;
     s->regs[slot_from_offset(REG_5VCTRL)] = V5CTRL_RESET;

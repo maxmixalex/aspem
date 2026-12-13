@@ -49,6 +49,8 @@ typedef struct {
     bool display_on;
 } AspemActivity;
 void aspem_machine_activity(const AspemMachine* machine, AspemActivity* activity);
+/* Functional PMU shutdown, distinct from ordinary CPU WFI. */
+bool aspem_machine_powered_off(const AspemMachine* machine);
 /* Channel 0: debug UART; channel 1: application UART. Captures completed TX bytes.
  * Return retained length, optionally copy at most capacity bytes. */
 size_t aspem_machine_serial(const AspemMachine* machine, unsigned channel, uint8_t* data,

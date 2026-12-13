@@ -203,6 +203,8 @@ static void digital_reset(void* opaque) {
     reset_dflpt(m);
 }
 static void reset_machine(NativeMachine* m) {
+    m->powered_off = false;
+    m->power_off_pending = false;
     m->irq = m->fiq = false;
     m->clock_permitted = true;
     m->icoll_busy = false;
@@ -226,6 +228,7 @@ static void reset_machine(NativeMachine* m) {
         uart->lcr = 0x70;
         uart->cr = 0x301;
     }
+    native_refresh_deadline(m);
 }
 static void connect(NativeMachine* m, DeviceState* d, unsigned out, unsigned irq) {
     native_connect(d, out, native_input(m->icoll, NULL, irq));
@@ -369,6 +372,9 @@ static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
     stmp3770_ssp_set_dma(STMP3770_SSP(ssp1), ahb, 1);
     stmp3770_ssp_set_dma(STMP3770_SSP(ssp2), ahb, 2);
     stmp3770_uartapp_set_dma(STMP3770_UARTAPP(app), apb, 7, 6);
+    STMP3770RTCState* clock = STMP3770_RTC(m->rtc);
+    clock->tick->timer->always_on = true;
+    clock->copy_timer->always_on = true;
     reset_machine(m);
     return true;
 }
@@ -447,6 +453,7 @@ bool aspem_machine_load_sram(AspemMachine* m, const uint8_t* data, size_t length
     m->boot_thumb = entry & 1u;
     m->boot_high = false;
     m->boot_loaded = true;
+    m->boot_from_nand = false;
     native_enter(m);
     reset_machine(m);
     native_leave(m);
@@ -461,12 +468,23 @@ bool aspem_machine_load_rom(AspemMachine* m, const uint8_t* data, size_t length)
     m->boot_high = true;
     m->boot_thumb = false;
     m->boot_loaded = true;
+    m->boot_from_nand = false;
     native_enter(m);
     reset_machine(m);
     native_leave(m);
     return true;
 }
+static void finish_power_off(NativeMachine* m) {
+    if (!m->power_off_pending)
+        return;
+    m->power_off_pending = false;
+    m->powered_off = true;
+    stmp3770_rtc_power_off(STMP3770_RTC(m->rtc));
+    m->irq = m->fiq = false;
+    native_refresh_deadline(m);
+}
 static bool complete(NativeMachine* m, bool ok) {
+    finish_power_off(m);
     if (m->reset_pending)
         reset_machine(m);
     bool success = ok && !m->timer_fault;
@@ -504,7 +522,18 @@ bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
         return false;
     native_enter(m);
     bool ok = true;
-    while (steps-- && !m->timer_fault) {
+    while (steps && !m->timer_fault) {
+        if (m->powered_off) {
+            if (steps > (INT64_MAX - m->now) / 20) {
+                ok = false;
+                break;
+            }
+            native_advance(m, m->now + steps * 20);
+            m->ticks += steps;
+            m->gated_slots += steps;
+            break;
+        }
+        --steps;
         /* STMP3770 RM 1.04, 5.2.4: INTERRUPT_WAIT permits gating only
          * after the ARM executes its CP15 wait-for-interrupt instruction.
          * An enabled ICOLL request wakes the core; losing that request
@@ -521,6 +550,7 @@ bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
             ok = false;
             break;
         }
+        finish_power_off(m);
         native_advance(m, m->now + 20);
         ++m->ticks;
         if (m->reset_pending)
@@ -532,8 +562,12 @@ void aspem_machine_activity(const AspemMachine* m, AspemActivity* activity) {
     if (!m || !activity)
         return;
     const STMP3770LCDIFState* lcd = (const STMP3770LCDIFState*)m->lcdif;
-    *activity = (AspemActivity){m->gated_slots, m->clock_permitted || !aspem_arm_waiting(m->cpu),
-                                m->irq, m->fiq, lcd->display_on};
+    *activity = (AspemActivity){
+        m->gated_slots, !m->powered_off && (m->clock_permitted || !aspem_arm_waiting(m->cpu)),
+        m->irq, m->fiq, !m->powered_off && lcd->display_on && !lcd->panel_sleep};
+}
+bool aspem_machine_powered_off(const AspemMachine* m) {
+    return m && m->powered_off;
 }
 size_t aspem_machine_serial(const AspemMachine* m, unsigned channel, uint8_t* data, size_t capacity,
                             uint64_t* dropped) {
@@ -572,6 +606,21 @@ bool aspem_machine_input(AspemMachine* m, uint32_t base, const char* bank, unsig
 bool aspem_machine_key(AspemMachine* m, unsigned key, bool pressed) {
     if (!m || (key != 80 && (key / 8 >= 10 || key % 8 >= 5)))
         return false;
+    if (key == 80) {
+        bool wake = pressed && !m->on_pressed && m->powered_off;
+        m->on_pressed = pressed;
+        if (wake && m->boot_from_nand) {
+            /* Reboot from the in-memory, guest-modified NAND, never from
+             * the original host file. This is the same functional loader
+             * used for initial NAND boot, not an OS-specific resume hook. */
+            if (!aspem_machine_boot_nand(m, NULL))
+                return false;
+        } else if (wake && m->rom_size) {
+            native_enter(m);
+            reset_machine(m);
+            native_leave(m);
+        }
+    }
     native_enter(m);
     stmp3770_pinctrl_set_key(STMP3770_PINCTRL(m->pinctrl), key, pressed);
     return complete(m, true);
@@ -602,7 +651,7 @@ bool aspem_machine_frame(const AspemMachine* m, uint8_t* pixels, size_t length) 
     if (!m || !pixels || length != ASPEM_LCD_WIDTH * ASPEM_LCD_HEIGHT)
         return false;
     const STMP3770LCDIFState* s = (const STMP3770LCDIFState*)m->lcdif;
-    if (!s->display_on) {
+    if (m->powered_off || !s->display_on || s->panel_sleep) {
         memset(pixels, 255, length);
         return true;
     }

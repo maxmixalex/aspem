@@ -47,6 +47,8 @@ def library():
         "input": (ct.c_bool, P, U32, ct.c_char_p, ct.c_uint, ct.c_bool),
         "load_sb": (ct.c_bool, P, P, SIZE, ct.POINTER(BootInfo)),
         "boot_nand": (ct.c_bool, P, ct.POINTER(BootInfo)),
+        "key": (ct.c_bool, P, ct.c_uint, ct.c_bool),
+        "powered_off": (ct.c_bool, P),
         "nand_size": (SIZE, P),
         "read_nand": (ct.c_bool, P, SIZE, P, SIZE),
     }

@@ -216,7 +216,7 @@ void json_string(std::ostream& out, std::string_view text) {
 }
 
 struct Result {
-    bool loaded{}, completed{};
+    bool loaded{}, completed{}, powered_off{};
     uint64_t slots_requested{}, slots_completed{}, time_ns{};
     AspemBootInfo boot{};
     AspemBootProgress progress{};
@@ -268,7 +268,8 @@ void report(const Options& options, const Result& result) {
               << ",\"activity\":{\"gated_slots\":" << result.activity.gated_slots
               << ",\"clock_running\":" << result.activity.clock_running
               << ",\"irq\":" << result.activity.irq << ",\"fiq\":" << result.activity.fiq
-              << ",\"display_on\":" << result.activity.display_on << "}"
+              << ",\"display_on\":" << result.activity.display_on
+              << ",\"powered_off\":" << result.powered_off << "}"
               << ",\"serial\":{\"debug_bytes\":" << result.serial_bytes[0]
               << ",\"debug_dropped\":" << result.serial_dropped[0]
               << ",\"app_bytes\":" << result.serial_bytes[1]
@@ -428,6 +429,7 @@ Result execute(const Options& options) {
         aspem_machine_boot_progress(machine.get(), &result.progress);
         result.time_ns = aspem_machine_time(machine.get());
         aspem_machine_activity(machine.get(), &result.activity);
+        result.powered_off = aspem_machine_powered_off(machine.get());
         for (unsigned i = 0; i < result.serial_bytes.size(); i++)
             result.serial_bytes[i] =
                 aspem_machine_serial(machine.get(), i, nullptr, 0, &result.serial_dropped[i]);

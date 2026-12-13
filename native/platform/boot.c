@@ -445,6 +445,7 @@ bool aspem_machine_boot_nand(AspemMachine* m, AspemBootInfo* info) {
                 result.ldlb_block = (int)ldlb_block;
                 *info = result;
             }
+            m->boot_from_nand = true;
             return true;
         }
         /* Never retry after a guest routine has been started. */

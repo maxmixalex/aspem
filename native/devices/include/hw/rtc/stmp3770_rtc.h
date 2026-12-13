@@ -54,4 +54,6 @@ struct STMP3770RTCState {
     QEMUTimer* copy_timer;
 };
 
+void stmp3770_rtc_power_off(STMP3770RTCState* s);
+
 #endif /* STMP3770_RTC_H */

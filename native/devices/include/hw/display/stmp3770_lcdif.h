@@ -74,7 +74,7 @@ struct STMP3770LCDIFState {
     bool first_read_dummy_pending;
     uint8_t panel_vram[STMP3770_LCDIF_PANEL_SIZE];
     bool panel_dirty;
-    bool display_on;
+    bool display_on, panel_sleep;
 
     STMP3770PINCTRLState* pinctrl;
     uint64_t frontpanel_key_state[2];

@@ -141,5 +141,58 @@ Private Rev 17818 observations using the unmodified physical backup:
   and the combined board event.
 
 All experiments used virtual copies. No stock firmware or private NAND
-contents are distributed. Physical ECC correction, full USB host protocol,
-normal OFF/wake and saved HOME history are still unqualified.
+contents are distributed. Physical ECC correction and full USB host protocol remain unqualified.
+The subsequent power-cycle experiment below supersedes the earlier OFF/save
+limitation for the tested sequence.
+
+
+## Original-system power-cycle validation (2026-12-13)
+
+A trace of the original guest established a five-page change in the normalized
+virtual NAND during the longer Shift/OFF sequence. Cold booting that exported
+image independently restored the new `2+3 = 5` entry. The earlier unsuccessful
+short tap sequence must not be used to conclude that persistence is broken.
+
+Two independent device-level fixes complete the tested power cycle:
+
+- The ST7586S panel implements sleep-in/out (0x10/0x11), independently of
+  display on/off (0x29/0x28). Sleep preserves DDRAM. Software reset (0x01)
+  restores the modeled panel command state; frame capture honors sleep.
+- The POWER reset register accepts the observed upper-halfword unlock
+  (0x3e77) followed by direct low-halfword or zero-upper-word control writes.
+  A separate explicit unlock is required for these unkeyed writes; a nonzero
+  word key supersedes it. PWD_OFF alone does not shut the machine down.
+  A valid software PWD request stops guest execution and digital timers.
+  The RTC analog domain continues advancing. A fresh ON/C edge restarts
+  a NAND-booted machine from its **current** virtual NAND, not its input file;
+  a held ON/C from the OFF sequence does not immediately power it back on.
+  This is a functional board power model, not an analog power-rail simulation.
+
+Observed in one uninterrupted native machine instance: HOME calculation,
+normal Shift then ON/C, display blank and POWER_RESET=3, no instructions
+executed over another four virtual seconds (616665160 instructions before
+and after), fresh ON/C, successful original-system startup and restored
+HOME calculation history. Exactly five 2112-byte NAND pages changed between
+pre-OFF and post-OFF snapshots. The raw source hash remained unchanged.
+No firmware or private NAND contents are included in this repository.
+
+A matching schedule for a private compatible raw dump is:
+
+```sh
+build/native/aspem-cli --nand Rev17818.bin 2110000000 \
+  --nand-format stmp3770-ecc4 --nand-profile h27u1g8f2b-cs0 \
+  --chip-id 0x37b00002 --json --frame power-cycle.pgm \
+  --export-nand power-cycle.bin \
+  --key 700000000:home:10000000 --key 740000000:2:15000000 \
+  --key 775000000:+:15000000 --key 810000000:3:15000000 \
+  --key 845000000:enter:15000000 --key 930000000:shift:50000000 \
+  --key 1010000000:on:50000000 --key 1410000000:on:10000000 \
+  --key 1950000000:home:10000000
+```
+
+The CLI exposes `activity.powered_off` separately from CPU sleep and LCD
+visibility. Firmware boot time spent inside the ON/C event is additional
+virtual time, not part of the requested post-boot slot budget. The tested
+OFF and ON behavior applies to the functional NAND boot path. RTC alarm and
+USB power-on events, arbitrary interrupted flash transactions, power-rail
+sequencing, physical ECC and USB transfer remain outside this validation.

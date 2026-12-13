@@ -8,7 +8,7 @@ struct NativeTimer {
     void (*callback)(void*);
     void* opaque;
     uint64_t deadline;
-    bool armed;
+    bool armed, always_on;
     struct NativeTimer* next;
 };
 struct NativePTimer {
@@ -43,6 +43,7 @@ struct NativeMachine {
     uint64_t now, next_deadline, ticks, gated_slots;
     NativeSerial serial[2];
     bool irq, fiq, reset_pending, timer_fault;
+    bool power_off_pending, powered_off, boot_from_nand, on_pressed;
     unsigned unknown_mmio;
     struct NativeIrq cpu_inputs[4], or_inputs[4];
     bool clock_permitted, icoll_busy, or_levels[4];

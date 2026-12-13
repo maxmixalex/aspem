@@ -131,5 +131,63 @@ int main() {
     check(aspem_machine_serial(machine.get(), 0, &byte, 1, &dropped) == 1 && byte == 'A' &&
               dropped == 0,
           "debug UART capture");
+    // Display enable and panel sleep are independent. DDRAM survives sleep.
+    auto command = [&](uint8_t cmd) {
+        check(aspem_machine_write(machine.get(), 0x80030000, 4, 0x00030001), "panel command mode");
+        check(aspem_machine_write(machine.get(), 0x800300b0, 1, cmd), "panel command");
+    };
+    check(aspem_machine_write(machine.get(), 0x80030008, 4, 0xc0000000), "ungate LCDIF");
+    command(0x29);
+    aspem_machine_activity(machine.get(), &activity);
+    check(!activity.display_on, "display enable alone must not exit sleep");
+    command(0x11);
+    aspem_machine_activity(machine.get(), &activity);
+    check(activity.display_on, "sleep out reveals enabled display");
+    check(aspem_machine_frame(machine.get(), frame.data(), frame.size()) && frame[0] == 0,
+          "visible panel contents");
+    command(0x10);
+    check(aspem_machine_frame(machine.get(), frame.data(), frame.size()) && frame[0] == 255,
+          "sleep blanks panel");
+    command(0x11);
+    check(aspem_machine_frame(machine.get(), frame.data(), frame.size()) && frame[0] == 0,
+          "sleep retains DDRAM");
+    command(0x28);
+    command(0x11);
+    aspem_machine_activity(machine.get(), &activity);
+    check(!activity.display_on, "sleep out does not override display off");
+    command(0x29);
+    command(0x01);
+    aspem_machine_activity(machine.get(), &activity);
+    check(!activity.display_on, "panel software reset enters sleep");
+    // Split unlock followed by two 32-bit control writes is the stock PMU
+    // shutdown transaction. An ordinary unkeyed write still has no effect.
+    constexpr uint32_t reset = 0x800440e0;
+    check(aspem_machine_write(machine.get(), reset, 4, 1), "unkeyed reset write");
+    check(!aspem_machine_powered_off(machine.get()), "reject unkeyed shutdown");
+    check(aspem_machine_write(machine.get(), reset + 2, 2, 0x3e76), "wrong key");
+    check(aspem_machine_write(machine.get(), reset, 2, 1), "unkeyed halfword");
+    check(!aspem_machine_powered_off(machine.get()), "reject wrong halfword key");
+    check(aspem_machine_write(machine.get(), reset + 2, 2, 0x3e77), "unlock upper lane");
+    check(aspem_machine_read(machine.get(), reset + 2, 2, &value) && value == 0,
+          "unlock lane is write-only");
+    check(aspem_machine_write(machine.get(), reset, 4, 2), "set PWD_OFF");
+    check(!aspem_machine_powered_off(machine.get()), "PWD_OFF alone is not software shutdown");
+    check(aspem_machine_key(machine.get(), 80, true), "hold ON/C during poweroff");
+    check(aspem_machine_write(machine.get(), reset, 4, 3), "request software shutdown");
+    check(aspem_machine_powered_off(machine.get()), "poweroff is not WFI");
+    aspem_machine_state(machine.get(), &state);
+    const auto stopped = state.instructions;
+    const auto time_before_off = aspem_machine_time(machine.get());
+    check(aspem_machine_run(machine.get(), 50000000), "advance one second while off");
+    aspem_machine_state(machine.get(), &state);
+    check(state.instructions == stopped, "powered off CPU executes no instructions");
+    check(aspem_machine_time(machine.get()) == time_before_off + 1000000000,
+          "virtual wall time advances while off");
+    check(aspem_machine_key(machine.get(), 80, true), "held ON/C is not a wake edge");
+    check(aspem_machine_powered_off(machine.get()), "held ON/C does not reboot");
+    check(aspem_machine_key(machine.get(), 80, false), "release ON/C after shutdown");
+    check(aspem_machine_load_sram(machine.get(), program.data(), program.size(), 0),
+          "explicit boot restarts SRAM machine");
+    check(!aspem_machine_powered_off(machine.get()), "explicit boot clears poweroff");
     std::puts("PASS: native SoC, SRAM mirror, DFLPT, ROM protection, ARM926, timer, LCD and input");
 }

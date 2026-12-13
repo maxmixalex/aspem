@@ -71,3 +71,40 @@ async def test_nand_spaced_metadata_and_verified_fallback(tmp_path):
         assert machine.boot_info.ldlb_block == 8
         assert machine.boot_info.entry == 0x1000
         assert await machine.readl(0x1000) == 0xE1A00000
+
+
+@pytest.mark.asyncio
+async def test_nand_poweroff_and_on_edge(tmp_path):
+    """Power-on reloads NAND rather than resuming stale SRAM; RTC stays alive."""
+    path = tmp_path / "power-cycle.bin"
+    payload = struct.pack("<I", 0xEAFFFFFE)
+    original = build_nand_boot_image(
+        build_sb_image(payload, load_addr=0x1000, jump_addr=0x1000, jump_arg=0)
+    )
+    path.write_bytes(original)
+    args = [
+        "-M",
+        "stmp3770,boot-lcd-rs=1,boot-lcd-data=0xC",
+        "-drive",
+        f"if=none,format=raw,file={path}",
+    ]
+    async with with_machine(args) as machine:
+        await machine.clock_step(10_000_000)
+        seconds = await machine.readl(0x8005C030)
+        await machine.writel(0x1000, 0)
+        assert machine.lib.aspem_machine_key(machine.handle, 80, True)
+        await machine.writew(0x800440E2, 0x3E77)
+        await machine.writel(0x800440E0, 2)
+        await machine.writel(0x800440E0, 3)
+        assert machine.lib.aspem_machine_powered_off(machine.handle)
+        assert machine.lib.aspem_machine_key(machine.handle, 80, True)
+        assert machine.lib.aspem_machine_powered_off(machine.handle)
+        await machine.clock_step(2_000_000_000)
+        assert machine.lib.aspem_machine_key(machine.handle, 80, False)
+        assert machine.lib.aspem_machine_key(machine.handle, 80, True)
+        assert not machine.lib.aspem_machine_powered_off(machine.handle)
+        assert await machine.readl(0x1000) == 0xEAFFFFFE
+        await machine.clock_step(10_000_000)
+        assert await machine.readl(0x8005C030) == seconds + 2
+        assert machine.lib.aspem_machine_key(machine.handle, 80, False)
+        assert path.read_bytes() == original

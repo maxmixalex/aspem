@@ -192,6 +192,13 @@ static void stmp3770_rtc_update_irq(STMP3770RTCState* s) {
     qemu_set_irq(s->onemsec_irq, msec);
 }
 
+/* Only the analog RTC domain remains active during functional power off. */
+void stmp3770_rtc_power_off(STMP3770RTCState* s) {
+    s->ctrl |= CTRL_CLKGATE;
+    qemu_set_irq(s->alarm_irq, 0);
+    qemu_set_irq(s->onemsec_irq, 0);
+}
+
 static void stmp3770_rtc_check_alarm(STMP3770RTCState* s) {
     if ((s->persistent[0] & PERSISTENT0_ALARM_EN) && s->seconds == s->alarm) {
         s->ctrl |= CTRL_ALARM_IRQ;

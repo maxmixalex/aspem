@@ -250,6 +250,23 @@ static void lcdif_panel_command_byte(STMP3770LCDIFState* s, uint8_t value) {
     s->panel_cmd = value;
 
     switch (value) {
+    case 0x01: /* Software reset: reset panel commands, retain DDRAM. */
+        s->display_on = false;
+        s->panel_sleep = true;
+        s->panel_interface = 0;
+        s->first_read_dummy_pending = false;
+        lcdif_panel_reset_window(s);
+        s->panel_dirty = true;
+        s->panel_param_cmd = 0;
+        s->panel_param_len = 0;
+        break;
+    case 0x10: /* Sleep in: stop scanning without clearing DDRAM. */
+    case 0x11: /* Sleep out: display enable is independent. */
+        s->panel_sleep = value == 0x10;
+        s->panel_dirty = true;
+        s->panel_param_cmd = 0;
+        s->panel_param_len = 0;
+        break;
     case 0x2A: /* Column address set. */
     case 0x2B: /* Page/row address set. */
         s->panel_param_cmd = value;
@@ -893,6 +910,7 @@ static void lcdif_reset(DeviceState* dev) {
     s->frontpanel_mouse_y = 0;
     s->frontpanel_mouse_key = -1;
     s->display_on = false;
+    s->panel_sleep = true;
     s->panel_dirty = true;
     lcdif_panel_reset_window(s);
 }
