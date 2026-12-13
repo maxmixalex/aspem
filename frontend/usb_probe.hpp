@@ -13,7 +13,7 @@
 
 namespace aspem {
 struct UsbProbeResult {
-    bool enumerated{};
+    bool enumerated{}, resumed{};
     std::vector<uint8_t> device, configuration;
     std::vector<std::vector<uint8_t>> hid_reports;
 };
@@ -55,6 +55,24 @@ template <typename Run> class UsbProbe {
             throw std::runtime_error("USB device did not confirm configuration");
         read_hid_reports(result);
         result.enumerated = true;
+    }
+
+    void suspend_resume(UsbProbeResult& result) {
+        if (!result.enumerated)
+            throw std::runtime_error("USB suspend probe requires enumeration");
+        retry([&] { return aspem_machine_usb_idle(machine_, true); }, "suspend");
+        step(1150000); // 23 ms with no SOF, including suspend detection.
+        retry([&] { return aspem_machine_usb_idle(machine_, false); }, "resume");
+        step(1250000); // 20 ms resume and 5 ms recovery.
+        const auto configured = control_in(0x80, 8, 0, 0, 1);
+        if (configured.size() != 1 || configured[0] != result.configuration[5])
+            throw std::runtime_error("USB configuration changed after resume");
+        UsbProbeResult after;
+        after.configuration = result.configuration;
+        read_hid_reports(after);
+        if (after.hid_reports != result.hid_reports)
+            throw std::runtime_error("HID report descriptors changed after resume");
+        result.resumed = true;
     }
 
   private:

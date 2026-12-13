@@ -301,3 +301,57 @@ after SET_CONFIGURATION and GET_CONFIGURATION received 4,432 NAKs
 controller. HOME hot-plug still does not enter running device mode
 within six virtual seconds. No guest patches were made. These negative
 results do not qualify sustained HID traffic or file transfer.
+
+## Upstream USB suspend and resume (2026-12-13)
+
+The native upstream host can now explicitly stop bus traffic with
+`aspem_machine_usb_idle(machine, true)`. SOF ceases immediately; after
+3 ms without traffic the device port reports SUSP and USBSTS.SLI. Clearing
+idle before that deadline cancels the transition. After suspend, clearing
+idle starts a timed 20 ms host resume with FPR, a port-change event and
+PHY resume detection. Normal frames and transactions resume afterward.
+Reset during suspend also signals the armed PHY detector; detach and
+controller reset cancel pending bus transitions. The logical line states
+are FS idle J, HS idle SE0, suspended J and resume K. These are event-level
+bus semantics, not an electrical PHY simulation or device-initiated
+remote-wakeup implementation.
+
+PHY DEVPLUGIN_IRQ, RESUME_IRQ and HOSTDISCONDETECT_IRQ remain latched
+across general register writes, with SCT CLR acknowledging them, following
+the STMP3770 datasheet (version 1.04, Tables 329 and 331). The resume
+interrupt works with the UTMI clock gated. Native regressions cover
+transition boundaries, cancellation, IRQ delivery through ICOLL, transfer
+rejection while suspended, reset wake and detach.
+
+The original Rev 17818 cold-attached device now completes the following
+bounded probe with the original raw NAND input:
+
+```sh
+build/native/aspem-cli --nand Rev17818.bin 100000000 \
+  --nand-format stmp3770-ecc4 --nand-profile h27u1g8f2b-cs0 \
+  --chip-id 0x37b00002 --json --usb-suspend-resume
+```
+
+The probe enumerates, waits 23 ms with no SOF, drives a 20 ms resume,
+waits 5 ms for recovery, then verifies GET_CONFIGURATION and re-reads
+all HID report descriptors. It returned `suspend_resume_verified: true`
+at 881,449,900 ns (38,900,000 post-boot slots), with the same 42-byte HID
+report descriptor. In separate instrumented host-side observations, the
+unmodified firmware enabled PHY resume detection while suspended, serviced
+the wake IRQ and acknowledged it without guest register writes by the
+host. The original raw NAND SHA-256 is unchanged.
+
+A full-speed cold enumeration and poll experiment still received 4,436
+NAKs before the controller stopped around five seconds after boot. A
+separate standard HID SET_REPORT control request with report ID 1 and a
+zero-filled 63-byte payload completed its 64-byte OUT data stage and
+zero-length IN status stage; subsequent 4,409 IN polls were NAKed before
+controller shutdown. These were disposable virtual NAND sessions, not HP
+application-protocol exchanges. Sustained HOME connectivity, the cause
+of the later controller shutdown, hot-plug role switching and file
+transfer remain unresolved.
+
+A separate long-suspend trial kept the upstream bus idle for 6.003 s.
+The original firmware still reset its controller before that interval
+ended, so short suspend/resume success does not explain or resolve the
+later shutdown.

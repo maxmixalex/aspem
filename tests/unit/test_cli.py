@@ -137,3 +137,17 @@ def test_cli_usb_probe_is_bounded(cli: Path, tmp_path: Path) -> None:
     assert "budget" in state["error"]
     for flag, value in (("--usb", "0:on"), ("--key", "0:home:1"), ("--battery-adc", "0:2000")):
         assert invoke(cli, "--sram", image, "100", "--usb-enumerate", flag, value).returncode == 2
+
+
+def test_cli_usb_suspend_resume_requires_working_device(cli: Path, tmp_path: Path) -> None:
+    image = tmp_path / "loop.bin"
+    image.write_bytes(bytes.fromhex("feffffea"))
+    result = invoke(cli, "--sram", image, "1000000", "--usb-suspend-resume", "--json")
+    assert result.returncode == 1
+    state = json.loads(result.stdout)
+    assert state["completed_slots"] == 1000000
+    assert not state["usb"]["enumerated"]
+    assert not state["usb"]["suspend_resume_verified"]
+    assert (
+        invoke(cli, "--sram", image, "100", "--usb-suspend-resume", "--usb", "0:on").returncode == 2
+    )

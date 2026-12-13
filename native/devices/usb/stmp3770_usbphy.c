@@ -31,6 +31,9 @@
 #define CTRL_SFTRST (1U << 31)
 #define CTRL_CLKGATE (1U << 30)
 #define CTRL_UTMI_SUSPENDM (1U << 29)
+#define CTRL_RESUME_IRQ (1U << 10)
+#define CTRL_RESUME_ENABLE (1U << 9)
+#define CTRL_IRQ_FLAGS ((1U << 12) | CTRL_RESUME_IRQ | (1U << 3))
 #define CTRL_WRITABLE_MASK 0xD0003EBFU
 #define DEBUG_WRITABLE_MASK 0x7F1F1F3FU
 #define DEBUG1_WRITABLE_MASK 0x0000700FU
@@ -75,7 +78,14 @@ static void usbphy_update_plugin(STMP3770USBPHYState* s) {
         s->ctrl |= 1U << 12;
     }
     s->plugin_condition = condition;
-    qemu_set_irq(s->irq, (s->ctrl & ((1U << 11) | (1U << 12))) == ((1U << 11) | (1U << 12)));
+    qemu_set_irq(s->irq, (s->ctrl & (s->ctrl << 1) & CTRL_IRQ_FLAGS) != 0);
+}
+
+void stmp3770_usbphy_signal_resume(STMP3770USBPHYState* s) {
+    if (s && !(s->ctrl & CTRL_SFTRST) && (s->ctrl & CTRL_RESUME_ENABLE)) {
+        s->ctrl |= CTRL_RESUME_IRQ;
+        usbphy_update_plugin(s);
+    }
 }
 
 static void usbphy_host_input(void* opaque, int n, int level) {
@@ -145,8 +155,8 @@ static uint64_t usbphy_read(void* opaque, hwaddr offset, unsigned size) {
     case REG_STATUS:
         /* Physical cable detection is separate from guest-programmed
          * polarity. The guest handles the event and flips polarity itself. */
-        return (s->status & ~((1U << 6) | STATUS_OTGID_STATUS)) |
-               (s->cable_configured ? STATUS_OTGID_STATUS : 0) |
+        return (s->status & ~((1U << 6) | STATUS_OTGID_STATUS | CTRL_RESUME_IRQ)) |
+               (s->ctrl & CTRL_RESUME_IRQ) | (s->cable_configured ? STATUS_OTGID_STATUS : 0) |
                ((s->host_connected && (s->ctrl & (1U << 4))) ? (1U << 6) : 0);
     case REG_DEBUG:
         return s->debug;
@@ -195,7 +205,11 @@ static void usbphy_write(void* opaque, hwaddr offset, uint64_t value, unsigned s
     }
 
     if ((offset & ~0xC) == REG_CTRL) {
+        uint32_t pending = s->ctrl & CTRL_IRQ_FLAGS;
         usbphy_apply_sct(&s->ctrl, (uint32_t)value & CTRL_WRITABLE_MASK, sct);
+        /* A general write or TOG must not acknowledge latched PHY IRQs. */
+        if (sct != 2)
+            s->ctrl |= pending;
         if (s->ctrl & CTRL_SFTRST) {
             usbphy_reset_registers(s);
         }

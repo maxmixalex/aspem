@@ -72,7 +72,8 @@ struct STMP3770USBState {
     uint32_t usbmode;
     bool usbmode_written;
     bool host_connected, cable_configured, host_reset_active;
-    const struct STMP3770USBPHYState* phy;
+    bool host_idle, host_resuming;
+    struct STMP3770USBPHYState* phy;
     const struct STMP3770PowerState* power;
     uint32_t otg_candidate;
     int64_t otg_candidate_since;
@@ -91,6 +92,7 @@ struct STMP3770USBState {
     ptimer_state* port_reset_ptimer;
     ptimer_state* otgsc_1ms_ptimer;
     ptimer_state* frindex_ptimer;
+    ptimer_state* bus_transition_ptimer;
 
     /* Virtual USB host test-injection state (non-architectural). */
     uint32_t vh_setup_lo;
@@ -103,6 +105,7 @@ struct STMP3770USBState {
 
 void stmp3770_usb_set_host_connected(STMP3770USBState* s, bool connected);
 AspemUSBResult stmp3770_usb_host_reset(STMP3770USBState* s, bool asserted, bool high_speed);
+AspemUSBResult stmp3770_usb_host_idle(STMP3770USBState* s, bool idle);
 AspemUSBResult stmp3770_usb_host_setup(STMP3770USBState* s, unsigned address,
                                        const uint8_t setup[8]);
 AspemUSBResult stmp3770_usb_host_in(STMP3770USBState* s, unsigned address, unsigned endpoint,

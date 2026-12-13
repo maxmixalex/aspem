@@ -39,4 +39,7 @@ struct STMP3770USBPHYState {
 /* Logical D+/D- sample while the resistive detector is enabled. */
 unsigned stmp3770_usbphy_detect_lines(const STMP3770USBPHYState* s, bool* active);
 
+/* Upstream resume or reset while the device was suspended. */
+void stmp3770_usbphy_signal_resume(STMP3770USBPHYState* s);
+
 #endif /* STMP3770_USBPHY_H */

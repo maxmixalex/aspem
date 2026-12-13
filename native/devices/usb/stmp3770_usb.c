@@ -90,6 +90,9 @@
 #define USBSTS_AAI (1U << 5)
 #define USBSTS_URI (1U << 6)
 #define USBSTS_SRI (1U << 7)
+#define USBSTS_SLI (1U << 8)
+#define USB_SUSPEND_US 3000
+#define USB_RESUME_US 20000
 #define USBSTS_FRI (1U << 3)
 #define USBSTS_HCH (1U << 12)
 #define USBSTS_NAKI (1U << 16)
@@ -515,12 +518,75 @@ static AspemUSBResult usb_host_ready(const STMP3770USBState* s) {
     return ASPEM_USB_OK;
 }
 
+/* Upstream idle and resume are timed logical bus events, not wire packets. */
+static void usb_cancel_idle(STMP3770USBState* s) {
+    s->host_idle = s->host_resuming = false;
+    s->portsc1 &= ~(PORTSC1_SUSP | PORTSC1_FPR);
+    ptimer_transaction_begin(s->bus_transition_ptimer);
+    ptimer_stop(s->bus_transition_ptimer);
+    ptimer_transaction_commit(s->bus_transition_ptimer);
+}
+
+static void usb_schedule_bus_transition(STMP3770USBState* s, unsigned delay_us) {
+    ptimer_transaction_begin(s->bus_transition_ptimer);
+    ptimer_set_limit(s->bus_transition_ptimer, delay_us, 1);
+    ptimer_run(s->bus_transition_ptimer, 1);
+    ptimer_transaction_commit(s->bus_transition_ptimer);
+}
+
+static void usb_bus_transition(void* opaque) {
+    STMP3770USBState* s = opaque;
+    if (usb_host_ready(s) != ASPEM_USB_OK || s->host_reset_active || !(s->portsc1 & PORTSC1_PE)) {
+        usb_cancel_idle(s);
+    } else if (s->host_resuming) {
+        s->host_resuming = false;
+        s->portsc1 &= ~(PORTSC1_SUSP | PORTSC1_FPR);
+        s->usbsts |= USBSTS_PCI;
+    } else if (s->host_idle) {
+        s->portsc1 |= PORTSC1_SUSP;
+        s->usbsts |= USBSTS_SLI;
+    }
+    usb_update_frindex_timer(s);
+    usb_update_irq(s);
+}
+
+AspemUSBResult stmp3770_usb_host_idle(STMP3770USBState* s, bool idle) {
+    AspemUSBResult result = usb_host_ready(s);
+    if (result != ASPEM_USB_OK)
+        return result;
+    if (s->host_reset_active || !(s->portsc1 & PORTSC1_PE))
+        return ASPEM_USB_NAK;
+    if (s->host_resuming)
+        return idle ? ASPEM_USB_NAK : ASPEM_USB_OK;
+    if (idle == s->host_idle)
+        return ASPEM_USB_OK;
+    if (idle) {
+        s->host_idle = true;
+        usb_schedule_bus_transition(s, USB_SUSPEND_US);
+    } else if (s->portsc1 & PORTSC1_SUSP) {
+        s->host_idle = false;
+        s->host_resuming = true;
+        s->portsc1 |= PORTSC1_FPR;
+        s->usbsts |= USBSTS_PCI;
+        stmp3770_usbphy_signal_resume(s->phy);
+        usb_schedule_bus_transition(s, USB_RESUME_US);
+    } else {
+        usb_cancel_idle(s);
+    }
+    usb_update_frindex_timer(s);
+    usb_update_irq(s);
+    return ASPEM_USB_OK;
+}
+
 AspemUSBResult stmp3770_usb_host_reset(STMP3770USBState* s, bool asserted, bool high_speed) {
     if (!s->host_connected)
         return ASPEM_USB_DISCONNECTED;
     if (asserted && usb_host_ready(s) != ASPEM_USB_OK)
         return ASPEM_USB_NAK;
     if (asserted && !s->host_reset_active) {
+        if (s->portsc1 & PORTSC1_SUSP)
+            stmp3770_usbphy_signal_resume(s->phy);
+        usb_cancel_idle(s);
         s->host_reset_active = true;
         s->frindex = 0;
         usb_update_frindex_timer(s);
@@ -549,7 +615,8 @@ static AspemUSBResult usb_host_address(const STMP3770USBState* s, unsigned addre
         return result;
     if (address > 127)
         return ASPEM_USB_ERROR;
-    if (s->host_reset_active || address != (s->device_addr >> 25))
+    if (s->host_reset_active || s->host_idle || s->host_resuming || !(s->portsc1 & PORTSC1_PE) ||
+        address != (s->device_addr >> 25))
         return ASPEM_USB_NAK;
     return ASPEM_USB_OK;
 }
@@ -718,6 +785,8 @@ void stmp3770_usb_set_host_connected(STMP3770USBState* s, bool connected) {
     s->cable_configured = true;
     s->host_connected = connected;
     if (!connected) {
+        if (!usb_host_mode(s))
+            usb_cancel_idle(s);
         s->host_reset_active = false;
         if (!usb_host_mode(s)) {
             s->portsc1 &= ~(PORTSC1_PR | PORTSC1_PE | PORTSC1_CCS | PORTSC1_PSPD | PORTSC1_HSP);
@@ -737,8 +806,9 @@ static bool usb_host_mode(const STMP3770USBState* s) {
  * Unlike the downstream host schedule, device frames are received from
  * that bus; a cable alone is not a completed reset or an active session. */
 static bool usb_device_frames(const STMP3770USBState* s) {
-    return (s->usbmode & 3U) == 2U && s->host_connected && !s->host_reset_active &&
-           (s->portsc1 & PORTSC1_PE) && !(s->portsc1 & (PORTSC1_PHCD | PORTSC1_SUSP));
+    return (s->usbmode & 3U) == 2U && s->host_connected && !s->host_reset_active && !s->host_idle &&
+           !s->host_resuming && (s->portsc1 & PORTSC1_PE) &&
+           !(s->portsc1 & (PORTSC1_PHCD | PORTSC1_SUSP));
 }
 
 static void usb_update_frindex_timer(STMP3770USBState* s) {
@@ -873,6 +943,7 @@ static void usb_controller_reset(STMP3770USBState* s) {
     s->usbmode = 0;
     s->usbmode_written = false;
     s->host_reset_active = false;
+    usb_cancel_idle(s);
     s->endptsetupstat = 0;
     s->endptprime = 0;
     s->endptflush = 0;
@@ -1050,9 +1121,15 @@ static uint64_t usb_read(void* opaque, hwaddr offset, unsigned size) {
             unsigned lines = stmp3770_usbphy_detect_lines(s->phy, &detect);
             if (detect || s->host_reset_active || s->cable_configured) {
                 v &= ~PORTSC1_LS;
-                if (!detect && !s->host_reset_active && s->host_connected &&
-                    (s->usbmode & 3U) == 2U && (s->usbcmd & USBCMD_RUN))
-                    lines = 2; /* full-speed idle J, abstract bus */
+                if (s->host_reset_active)
+                    lines = 0;
+                else if (s->host_resuming)
+                    lines = 1; /* upstream resume drives full-speed K */
+                else if (v & PORTSC1_SUSP)
+                    lines = 2; /* suspended bus returns to full-speed J */
+                else if (!detect && s->host_connected && (s->usbmode & 3U) == 2U &&
+                         (s->usbcmd & USBCMD_RUN))
+                    lines = (v & PORTSC1_HSP) ? 0 : 2;
                 v |= (lines & 3U) << 10;
             }
         }
@@ -1137,6 +1214,8 @@ static void usb_write(void* opaque, hwaddr offset, uint64_t value, unsigned size
                 s->usbsts |= USBSTS_AAI;
             }
         }
+        if (!(s->usbcmd & USBCMD_RUN) && (s->host_idle || s->host_resuming))
+            usb_cancel_idle(s);
         usb_update_frindex_timer(s);
         usb_update_irq(s);
         break;
@@ -1215,6 +1294,10 @@ static void usb_write(void* opaque, hwaddr offset, uint64_t value, unsigned size
             /* Host mode: PP/PR/SUSP/PE are writable. */
             writable |= PORTSC1_HOST_RW;
         }
+
+        /* The upstream resume sequence cannot be ended by a guest write. */
+        if (s->host_resuming)
+            writable &= ~PORTSC1_FPR;
 
         /* Update all writable, non-W1C fields. */
         s->portsc1 &= ~writable;
@@ -1393,6 +1476,7 @@ static void usb_finalize(Object* obj) {
     ptimer_free(s->port_reset_ptimer);
     ptimer_free(s->otgsc_1ms_ptimer);
     ptimer_free(s->frindex_ptimer);
+    ptimer_free(s->bus_transition_ptimer);
 }
 
 static void usb_init(Object* obj) {
@@ -1434,6 +1518,13 @@ static void usb_init(Object* obj) {
     ptimer_set_freq(s->frindex_ptimer, 1000000);
     ptimer_set_limit(s->frindex_ptimer, FRINDEX_PERIOD_US, 1);
     ptimer_transaction_commit(s->frindex_ptimer);
+
+    s->bus_transition_ptimer =
+        ptimer_init(usb_bus_transition, s,
+                    PTIMER_POLICY_NO_COUNTER_ROUND_DOWN | PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT);
+    ptimer_transaction_begin(s->bus_transition_ptimer);
+    ptimer_set_freq(s->bus_transition_ptimer, 1000000);
+    ptimer_transaction_commit(s->bus_transition_ptimer);
 
     usb_controller_reset(s);
 }

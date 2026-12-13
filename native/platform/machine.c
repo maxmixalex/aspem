@@ -648,6 +648,14 @@ AspemUSBResult aspem_machine_usb_reset(AspemMachine* m, bool asserted, bool high
                                                     asserted, high_speed);
     return complete(m, true) ? result : ASPEM_USB_ERROR;
 }
+AspemUSBResult aspem_machine_usb_idle(AspemMachine* m, bool idle) {
+    if (!m || m->powered_off)
+        return ASPEM_USB_DISCONNECTED;
+    native_enter(m);
+    AspemUSBResult result =
+        stmp3770_usb_host_idle(STMP3770_USB(device_at(m, STMP3770_USB_ADDR)), idle);
+    return complete(m, true) ? result : ASPEM_USB_ERROR;
+}
 AspemUSBResult aspem_machine_usb_setup(AspemMachine* m, unsigned address, const uint8_t setup[8]) {
     if (!m || m->powered_off)
         return ASPEM_USB_DISCONNECTED;

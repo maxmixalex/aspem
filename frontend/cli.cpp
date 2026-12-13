@@ -26,6 +26,7 @@ void usage(std::ostream& out) {
            "  --key SLOT:NAME:HOLD     Schedule a key tap; different keys may overlap\n"
            "  --usb SLOT:on|off        Connect/disconnect the virtual USB host cable\n"
            "  --usb-enumerate          Probe cold-attached USB within STEPS (no timed inputs)\n"
+           "  --usb-suspend-resume     Enumerate, suspend, resume and verify EP0/HID\n"
            "  --battery-adc SLOT:CODE  Set raw battery ADC input (0..4095)\n"
            "  --chip-id NUMBER         Override the modeled DIGCTL chip identity\n"
            "  --entry NUMBER           SRAM entry address (bit 0 selects Thumb)\n"
@@ -109,7 +110,7 @@ struct Options {
     std::vector<InputEvent> events;
     uint64_t steps{};
     uint32_t chip_id{}, entry{};
-    bool entry_given{}, json{}, usb_enumerate{};
+    bool entry_given{}, json{}, usb_enumerate{}, usb_suspend_resume{};
 };
 
 Options parse(int argc, char** argv) {
@@ -140,6 +141,8 @@ Options parse(int argc, char** argv) {
             options.json = true;
         else if (flag == "--usb-enumerate")
             options.usb_enumerate = true;
+        else if (flag == "--usb-suspend-resume")
+            options.usb_enumerate = options.usb_suspend_resume = true;
         else if (flag == "--nand-image")
             options.nand = argument();
         else if (flag == "--nand-profile")
@@ -257,6 +260,8 @@ void report(const Options& options, const Result& result) {
         if (options.usb_enumerate && result.usb.enumerated)
             std::cout << "USB device descriptor: " << hex_bytes(result.usb.device) << '\n'
                       << "USB configuration: " << hex_bytes(result.usb.configuration) << '\n';
+        if (options.usb_suspend_resume && result.usb.resumed)
+            std::cout << "USB suspend/resume verified\n";
         return;
     }
     std::cout << std::boolalpha
@@ -306,7 +311,10 @@ void report(const Options& options, const Result& result) {
                 std::cout << ',';
             std::cout << '"' << hex_bytes(result.usb.hid_reports[i]) << '"';
         }
-        std::cout << "]}";
+        std::cout << ']';
+        if (options.usb_suspend_resume)
+            std::cout << ",\"suspend_resume_verified\":" << result.usb.resumed;
+        std::cout << '}';
     }
     std::cout << ",\"error\":";
     json_string(std::cout, result.error);
@@ -414,6 +422,8 @@ Result execute(const Options& options) {
                 };
                 aspem::UsbProbe probe(machine.get(), usb_run);
                 probe.enumerate(result.usb);
+                if (options.usb_suspend_resume)
+                    probe.suspend_resume(result.usb);
                 result.completed = true;
             } else {
                 std::array<bool, 81> pressed{};

@@ -73,6 +73,7 @@ static void test_usb_host(AspemMachine* m) {
           "no SETUP while reset held");
     check(aspem_machine_usb_reset(m, false, false) == ASPEM_USB_OK, "host bus reset release");
     check(!(rd(usb + 0x184) & 0x100) && (rd(usb + 0x144) & 4), "port change after reset");
+    check((rd(usb + 0x184) & 0xc00) == 0x800, "full-speed idle J");
     check(aspem_machine_advance(m, 999000) && rd(usb + 0x14c) == 0,
           "full-speed SOF waits one millisecond");
     check(aspem_machine_advance(m, 1000) && rd(usb + 0x14c) == 8 && (rd(usb + 0x144) & 0x80),
@@ -190,8 +191,50 @@ static void test_usb_host(AspemMachine* m) {
     check(aspem_machine_usb_reset(m, false, true) == ASPEM_USB_OK, "high-speed reset release");
     check(aspem_machine_advance(m, 124000) && rd(usb + 0x14c) == 0, "high-speed SOF interval");
     check(aspem_machine_advance(m, 1000) && rd(usb + 0x14c) == 1, "high-speed microframe");
+    check((rd(usb + 0x184) & 0xc00) == 0, "high-speed idle SE0");
+    wr(usb + 0x144, 0xffffffff);
+    wr(usb + 0x148, 0x104);
+    check(aspem_machine_usb_idle(m, true) == ASPEM_USB_OK, "stop upstream traffic");
+    check(aspem_machine_advance(m, 2999000) && !(rd(usb + 0x184) & 0x80) && rd(usb + 0x14c) == 1,
+          "no premature suspend or SOF");
+    check(aspem_machine_usb_idle(m, false) == ASPEM_USB_OK, "cancel pending suspend");
+    check(aspem_machine_advance(m, 1000) && !(rd(usb + 0x184) & 0x80), "idle timer canceled");
+    check(aspem_machine_usb_idle(m, true) == ASPEM_USB_OK, "stop upstream traffic again");
+    check(aspem_machine_advance(m, 3000000) && (rd(usb + 0x184) & 0xc80) == 0x880 &&
+              (rd(usb + 0x144) & 0x100),
+          "three ms suspend and full-speed J");
+    check(aspem_machine_usb_setup(m, 0, setup.data()) == ASPEM_USB_NAK, "no SETUP during suspend");
+    wr(0x8007c034, 0x210); // arm PHY resume and resistive detection
+    check((rd(usb + 0x184) & 0xc00) == 0x800, "detector does not override suspended J");
+    wr(0x8007c034, 0x40000000); // gate UTMI clock
+    check(aspem_machine_usb_idle(m, false) == ASPEM_USB_OK, "host resume begins");
+    check((rd(usb + 0x184) & 0xcc0) == 0x4c0 && (rd(usb + 0x144) & 4),
+          "resume K and FPR, port change");
+    check((rd(0x8007c030) & 0x400) && (rd(0x8007c040) & 0x400) && (rd(0x80000040) & (1U << 12)),
+          "PHY wake while gated reaches ICOLL");
+    wr(0x8007c030, 0x201);
+    check((rd(0x8007c030) & 0x400) != 0, "general CTRL write preserves resume IRQ");
+    wr(0x8007c03c, 0x400);
+    check((rd(0x8007c030) & 0x400) != 0, "TOG cannot acknowledge resume IRQ");
+    wr(0x8007c038, 0x400);
+    check(!(rd(0x8007c030) & 0x400) && !(rd(0x8007c040) & 0x400) && !(rd(0x80000040) & (1U << 12)),
+          "CLR acknowledges resume and releases IRQ");
+    wr(usb + 0x184, 0);
+    check(aspem_machine_advance(m, 19999000) && (rd(usb + 0x184) & 0xc0) == 0xc0,
+          "host resume lasts twenty ms");
+    check(aspem_machine_advance(m, 1000) && !(rd(usb + 0x184) & 0xc0), "resume completed");
+    check(aspem_machine_advance(m, 125000) && rd(usb + 0x14c) == 2, "SOF resumes");
+    check(aspem_machine_usb_idle(m, true) == ASPEM_USB_OK && aspem_machine_advance(m, 3000000),
+          "suspend before reset");
+    check(aspem_machine_usb_reset(m, true, true) == ASPEM_USB_OK && (rd(0x8007c030) & 0x400) &&
+              !(rd(usb + 0x184) & 0xc0),
+          "reset while suspended wakes PHY and cancels idle");
+    check(aspem_machine_usb_reset(m, false, true) == ASPEM_USB_OK, "release wake reset");
+    check(aspem_machine_usb_idle(m, true) == ASPEM_USB_OK, "idle before detach");
     check(aspem_machine_set_usb_connected(m, false), "detach upstream host");
-    check(aspem_machine_advance(m, 1000000) && rd(usb + 0x14c) == 1, "SOF ceases after detach");
+    check(aspem_machine_advance(m, 4000000) && rd(usb + 0x14c) == 0 && !(rd(usb + 0x184) & 0xc0),
+          "detach cancels idle and SOF");
+    check(aspem_machine_usb_idle(m, false) == ASPEM_USB_DISCONNECTED, "no resume after detach");
     check(aspem_machine_usb_in(m, 7, 1, data.data(), data.size(), &actual) ==
               ASPEM_USB_DISCONNECTED,
           "no host transfer after detach");

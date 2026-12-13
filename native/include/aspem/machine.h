@@ -75,6 +75,9 @@ typedef enum { // NOLINT(performance-enum-size)
     ASPEM_USB_ERROR
 } AspemUSBResult;
 AspemUSBResult aspem_machine_usb_reset(AspemMachine* machine, bool asserted, bool high_speed);
+/* Stop upstream SOF and traffic; after 3 ms signal suspend. Clear idle to
+ * cancel pending suspend or initiate a 20 ms host resume sequence. */
+AspemUSBResult aspem_machine_usb_idle(AspemMachine* machine, bool idle);
 AspemUSBResult aspem_machine_usb_setup(AspemMachine* machine, unsigned address,
                                        const uint8_t setup[8]);
 AspemUSBResult aspem_machine_usb_in(AspemMachine* machine, unsigned address, unsigned endpoint,
