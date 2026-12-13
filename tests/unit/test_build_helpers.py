@@ -322,9 +322,9 @@ The Import Tables (interpreted .idata section contents)
             )
 
     def test_prepend_path_entries_deduplicates_and_preserves_existing_order(self):
-        existing = os.path.join("tools", "existing")
-        shared = os.path.join("tools", "shared")
-        new = os.path.join("tools", "new")
+        existing = str(Path("tools") / "existing")
+        shared = str(Path("tools") / "shared")
+        new = str(Path("tools") / "new")
         original = os.pathsep.join([existing, shared, existing])
         combined = prepend_path_entries(original, [shared, new, existing])
         self.assertEqual(combined.split(os.pathsep), [shared, new, existing])

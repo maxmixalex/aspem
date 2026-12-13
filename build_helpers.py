@@ -130,7 +130,7 @@ def resolve_windows_dll_dependencies(
         if not path:
             continue
 
-        path_key = os.path.normcase(os.path.abspath(path))
+        path_key = os.path.normcase(str(Path(path).resolve()))
         if path_key not in resolved_paths:
             resolved.append(path)
             resolved_paths.add(path_key)
@@ -156,7 +156,7 @@ def runtime_path_entries_for_bash(bash: PathLike) -> list[str]:
     entries = []
     seen_entries = set()
     for root in roots:
-        root_key = os.path.normcase(os.path.abspath(root))
+        root_key = os.path.normcase(str(Path(root).resolve()))
         if root_key in seen_roots:
             continue
         seen_roots.add(root_key)
@@ -173,7 +173,7 @@ def runtime_path_entries_for_bash(bash: PathLike) -> list[str]:
             if not candidate.is_dir():
                 continue
 
-            key = os.path.normcase(os.path.abspath(candidate))
+            key = os.path.normcase(str(Path(candidate).resolve()))
             if key in seen_entries:
                 continue
 
@@ -192,7 +192,7 @@ def prepend_path_entries(path_env: str, entries: Iterable[str]) -> str:
         if not entry:
             continue
 
-        key = os.path.normcase(os.path.abspath(entry))
+        key = os.path.normcase(str(Path(entry).resolve()))
         if key in seen:
             continue
 
@@ -263,7 +263,7 @@ def _path_bash_candidates(path: str) -> Iterator[str]:
     seen: set[str] = set()
 
     def emit(candidate: Path) -> str | None:
-        key = os.path.normcase(os.path.abspath(candidate))
+        key = os.path.normcase(str(Path(candidate).resolve()))
         if key in seen:
             return None
         seen.add(key)
@@ -284,11 +284,11 @@ def _path_bash_candidates(path: str) -> Iterator[str]:
                 yield emitted
 
         # MSYS shells can also be reached from POSIX Python in MSYS2.
-        derived = []
+        derived: list[Path] = []
         if base.name.lower() == "cmd":
             derived.extend(base.parent / "bin" / name for name in names)
 
-        ancestors = [base] + list(base.parents[:3])
+        ancestors = [base, *base.parents[:3]]
         for ancestor in ancestors:
             derived.extend([ancestor / "msys64" / "usr" / "bin" / name for name in names])
             derived.extend([ancestor / "Git" / "bin" / name for name in names])
@@ -353,10 +353,10 @@ def resolve_bash(
     for name in ("ASPEM_BASH", "MSYS2_BASH"):
         value = env.get(name)
         if value:
-            bash = Path(value)
-            if not bash.exists():
+            override = Path(value)
+            if not override.exists():
                 raise FileNotFoundError(f"{name} points to a missing bash: {value}")
-            return _check_compatible_bash(str(bash), is_compatible)
+            return _check_compatible_bash(str(override), is_compatible)
 
     fallback = None
     for bash in _path_bash_candidates(env.get("PATH", "")):

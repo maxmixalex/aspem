@@ -177,11 +177,11 @@ async def test_usb_device_control_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_portsc1_and_otgsc_contract(machine):
     """USBCTRL PORTSC1 and OTGSC contract"""
-    PORTSC1_PE = 0x00000004
-    PORTSC1_PEC = 0x00000008
-    PORTSC1_CCS = 0x00000001
-    PORTSC1_CSC = 0x00000002
-    PORTSC1_OCC = 0x00000020
+    portsc1_pe = 0x00000004
+    portsc1_pec = 0x00000008
+    portsc1_ccs = 0x00000001
+    portsc1_csc = 0x00000002
+    portsc1_occ = 0x00000020
 
     await machine.writel(USB_BASE + 0x140, 0x00000002)
     assert await machine.readl(USB_BASE + 0x140) == 0x00080000
@@ -208,30 +208,30 @@ async def test_usb_portsc1_and_otgsc_contract(machine):
 
     portsc1 = await machine.readl(USB_BASE + 0x184)
 
-    await machine.writel(USB_BASE + 0x184, portsc1 | PORTSC1_PEC)
-    assert ((await machine.readl(USB_BASE + 0x184)) & PORTSC1_PEC) == 0, (
+    await machine.writel(USB_BASE + 0x184, portsc1 | portsc1_pec)
+    assert ((await machine.readl(USB_BASE + 0x184)) & portsc1_pec) == 0, (
         "USBCTRL PORTSC1 PEC must be W1C"
     )
 
     portsc1 = await machine.readl(USB_BASE + 0x184)
-    await machine.writel(USB_BASE + 0x184, portsc1 & ~PORTSC1_PE & ~PORTSC1_PEC)
+    await machine.writel(USB_BASE + 0x184, portsc1 & ~portsc1_pe & ~portsc1_pec)
     assert await machine.readl(USB_BASE + 0x184) == 0x00FFD1C8, (
         "USBCTRL PORTSC1 PEC must be set when PE transitions 1->0"
     )
 
     portsc1 = await machine.readl(USB_BASE + 0x184)
-    await machine.writel(USB_BASE + 0x184, (portsc1 & ~PORTSC1_PEC) | PORTSC1_PE)
+    await machine.writel(USB_BASE + 0x184, (portsc1 & ~portsc1_pec) | portsc1_pe)
     assert await machine.readl(USB_BASE + 0x184) == 0x00FFD1CC, (
         "USBCTRL PORTSC1 PEC must be set when PE transitions 0->1"
     )
 
     portsc1 = await machine.readl(USB_BASE + 0x184)
-    await machine.writel(USB_BASE + 0x184, portsc1 & ~PORTSC1_PE & ~PORTSC1_PEC)
+    await machine.writel(USB_BASE + 0x184, portsc1 & ~portsc1_pe & ~portsc1_pec)
     assert await machine.readl(USB_BASE + 0x184) == 0x00FFD1C8, (
         "USBCTRL PORTSC1 PEC must be set when PE transitions 1->0"
     )
     portsc1 = await machine.readl(USB_BASE + 0x184)
-    await machine.writel(USB_BASE + 0x184, portsc1 | PORTSC1_PEC)
+    await machine.writel(USB_BASE + 0x184, portsc1 | portsc1_pec)
     assert await machine.readl(USB_BASE + 0x184) == 0x00FFD1C0, (
         "USBCTRL PORTSC1 PEC must be W1C when PE is 0"
     )
@@ -239,7 +239,7 @@ async def test_usb_portsc1_and_otgsc_contract(machine):
     portsc1 = await machine.readl(USB_BASE + 0x184)
     await machine.writel(
         USB_BASE + 0x184,
-        portsc1 | PORTSC1_CCS | PORTSC1_CSC | PORTSC1_OCC,
+        portsc1 | portsc1_ccs | portsc1_csc | portsc1_occ,
     )
     assert await machine.readl(USB_BASE + 0x184) == 0x00FFD1C0, (
         "USBCTRL PORTSC1 must ignore CCS writes and W1C-clear CSC/OCC when not pending"
@@ -447,126 +447,126 @@ async def test_usb_gptimer_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_frindex_and_status_contract(machine):
     """USBCTRL FRINDEX and host status contract"""
-    USBCMD = USB_BASE + 0x140
-    USBSTS = USB_BASE + 0x144
-    USBINTR = USB_BASE + 0x148
-    FRINDEX = USB_BASE + 0x14C
-    USBMODE = USB_BASE + 0x1A8
+    usbcmd = USB_BASE + 0x140
+    usbsts = USB_BASE + 0x144
+    usbintr = USB_BASE + 0x148
+    frindex = USB_BASE + 0x14C
+    usbmode = USB_BASE + 0x1A8
 
-    await machine.writel(USBCMD, 0x00000002)
-    assert await machine.readl(USBCMD) == 0x00080000
-    await machine.writel(USBMODE, 0x00000003)
-    assert await machine.readl(USBMODE) == 0x00000003
+    await machine.writel(usbcmd, 0x00000002)
+    assert await machine.readl(usbcmd) == 0x00080000
+    await machine.writel(usbmode, 0x00000003)
+    assert await machine.readl(usbmode) == 0x00000003
 
-    assert await machine.readl(USBSTS) == 0x00001000
+    assert await machine.readl(usbsts) == 0x00001000
 
-    await machine.writel(FRINDEX, 0x00001234)
-    assert await machine.readl(FRINDEX) == 0x00001234
+    await machine.writel(frindex, 0x00001234)
+    assert await machine.readl(frindex) == 0x00001234
     await machine.clock_step(125_000)
-    assert await machine.readl(FRINDEX) == 0x00001234
+    assert await machine.readl(frindex) == 0x00001234
 
-    await machine.writel(USBINTR, 0x00000088)
-    await machine.writel(USBCMD, 0x00080001)
-    assert await machine.readl(USBSTS) == 0x00000000
+    await machine.writel(usbintr, 0x00000088)
+    await machine.writel(usbcmd, 0x00080001)
+    assert await machine.readl(usbsts) == 0x00000000
 
     await machine.clock_step(125_000)
-    assert await machine.readl(FRINDEX) == 0x00001235
-    assert await machine.readl(USBSTS) == 0x00000080
+    assert await machine.readl(frindex) == 0x00001235
+    assert await machine.readl(usbsts) == 0x00000080
     assert ((await machine.readl(ICOLL_BASE + 0x040)) & (1 << 11)) != 0
 
-    await machine.writel(USBSTS, 0x00000080)
-    assert await machine.readl(USBSTS) == 0x00000000
+    await machine.writel(usbsts, 0x00000080)
+    assert await machine.readl(usbsts) == 0x00000000
     assert ((await machine.readl(ICOLL_BASE + 0x040)) & (1 << 11)) == 0
 
     await machine.clock_step(125_000)
-    assert await machine.readl(FRINDEX) == 0x00001236
-    assert await machine.readl(USBSTS) == 0x00000080
+    assert await machine.readl(frindex) == 0x00001236
+    assert await machine.readl(usbsts) == 0x00000080
 
-    await machine.writel(FRINDEX, 0x00003FFF)
-    await machine.writel(USBSTS, 0x00000088)
+    await machine.writel(frindex, 0x00003FFF)
+    await machine.writel(usbsts, 0x00000088)
     await machine.clock_step(125_000)
-    assert await machine.readl(FRINDEX) == 0x00000000
-    assert await machine.readl(USBSTS) == 0x00000088
+    assert await machine.readl(frindex) == 0x00000000
+    assert await machine.readl(usbsts) == 0x00000088
 
-    await machine.writel(USBSTS, 0x00000088)
-    await machine.writel(USBCMD, 0x00080031)
-    assert await machine.readl(USBSTS) == 0x0000C000
-    await machine.writel(USBCMD, 0x00000000)
-    assert await machine.readl(USBSTS) == 0x00001000
+    await machine.writel(usbsts, 0x00000088)
+    await machine.writel(usbcmd, 0x00080031)
+    assert await machine.readl(usbsts) == 0x0000C000
+    await machine.writel(usbcmd, 0x00000000)
+    assert await machine.readl(usbsts) == 0x00001000
 
-    await machine.writel(USBCMD, 0x00000002)
-    await machine.writel(USBMODE, 0x00000002)
-    await machine.writel(FRINDEX, 0x00001234)
-    assert await machine.readl(FRINDEX) == 0x00000000
+    await machine.writel(usbcmd, 0x00000002)
+    await machine.writel(usbmode, 0x00000002)
+    await machine.writel(frindex, 0x00001234)
+    assert await machine.readl(frindex) == 0x00000000
 
 
 @pytest.mark.asyncio
 async def test_usb_addr_sched_and_iaa_contract(machine):
     """USBCTRL addr/sched and IAA contract"""
-    USBCMD = USB_BASE + 0x140
-    USBSTS = USB_BASE + 0x144
-    USBMODE = USB_BASE + 0x1A8
-    DEVICEADDR = USB_BASE + 0x154
-    ENDPTLISTADDR = USB_BASE + 0x158
+    usbcmd = USB_BASE + 0x140
+    usbsts = USB_BASE + 0x144
+    usbmode = USB_BASE + 0x1A8
+    deviceaddr = USB_BASE + 0x154
+    endptlistaddr = USB_BASE + 0x158
 
-    await machine.writel(USBCMD, 0x00000002)
-    assert await machine.readl(USBCMD) == 0x00080000
+    await machine.writel(usbcmd, 0x00000002)
+    assert await machine.readl(usbcmd) == 0x00080000
 
-    await machine.writel(DEVICEADDR, 0x12000000)
-    assert await machine.readl(DEVICEADDR) == 0x12000000, (
+    await machine.writel(deviceaddr, 0x12000000)
+    assert await machine.readl(deviceaddr) == 0x12000000, (
         "USBCTRL DEVICEADDR with USBADRA=0 must update USBADR immediately"
     )
 
-    await machine.writel(DEVICEADDR, 0x23000000 | (1 << 24))
-    assert ((await machine.readl(DEVICEADDR)) & (1 << 24)) == (1 << 24), (
+    await machine.writel(deviceaddr, 0x23000000 | (1 << 24))
+    assert ((await machine.readl(deviceaddr)) & (1 << 24)) == (1 << 24), (
         "USBCTRL DEVICEADDR.USBADRA must read back 1 while staged"
     )
-    assert ((await machine.readl(DEVICEADDR)) & 0xFE000000) == 0x12000000, (
+    assert ((await machine.readl(deviceaddr)) & 0xFE000000) == 0x12000000, (
         "USBCTRL DEVICEADDR.USBADR must keep the old value while staged"
     )
 
-    await machine.writel(USBCMD, 0x00000002)
-    assert await machine.readl(USBCMD) == 0x00080000
-    assert await machine.readl(DEVICEADDR) == 0, (
+    await machine.writel(usbcmd, 0x00000002)
+    assert await machine.readl(usbcmd) == 0x00080000
+    assert await machine.readl(deviceaddr) == 0, (
         "USBCTRL controller reset must clear DEVICEADDR and USBADRA"
     )
 
-    await machine.writel(ENDPTLISTADDR, 0xFFFFFFFF)
-    assert await machine.readl(ENDPTLISTADDR) == 0xFFFFF800, (
+    await machine.writel(endptlistaddr, 0xFFFFFFFF)
+    assert await machine.readl(endptlistaddr) == 0xFFFFF800, (
         "USBCTRL ENDPTLISTADDR in device mode must keep EPBASE[31:11]"
     )
 
-    await machine.writel(USBMODE, 0x00000003)
-    assert await machine.readl(USBMODE) == 0x00000003
+    await machine.writel(usbmode, 0x00000003)
+    assert await machine.readl(usbmode) == 0x00000003
 
-    await machine.writel(DEVICEADDR, 0xFFFFFFFF)
-    assert await machine.readl(DEVICEADDR) == 0xFFFFF000, (
+    await machine.writel(deviceaddr, 0xFFFFFFFF)
+    assert await machine.readl(deviceaddr) == 0xFFFFF000, (
         "USBCTRL PERIODICLISTBASE in host mode must keep PERBASE[31:12]"
     )
 
-    await machine.writel(ENDPTLISTADDR, 0xFFFFFFFF)
-    assert await machine.readl(ENDPTLISTADDR) == 0xFFFFFFE0, (
+    await machine.writel(endptlistaddr, 0xFFFFFFFF)
+    assert await machine.readl(endptlistaddr) == 0xFFFFFFE0, (
         "USBCTRL ASYNCLISTADDR in host mode must keep ASYBASE[31:5]"
     )
 
-    await machine.writel(USBSTS, 0xFFFFFFFF & 0x030C01FF)
-    assert ((await machine.readl(USBSTS)) & 0x20) == 0
-    await machine.writel(USBCMD, 0x00080040)
-    assert ((await machine.readl(USBCMD)) & 0x40) == 0, (
+    await machine.writel(usbsts, 0xFFFFFFFF & 0x030C01FF)
+    assert ((await machine.readl(usbsts)) & 0x20) == 0
+    await machine.writel(usbcmd, 0x00080040)
+    assert ((await machine.readl(usbcmd)) & 0x40) == 0, (
         "USBCTRL USBCMD.IAA must self-clear after doorbell write"
     )
-    assert ((await machine.readl(USBSTS)) & 0x20) == 0x20, (
+    assert ((await machine.readl(usbsts)) & 0x20) == 0x20, (
         "USBCTRL USBSTS.AAI must be set after IAA doorbell in host mode"
     )
 
-    await machine.writel(USBSTS, 0x00000020)
-    assert ((await machine.readl(USBSTS)) & 0x20) == 0
+    await machine.writel(usbsts, 0x00000020)
+    assert ((await machine.readl(usbsts)) & 0x20) == 0
 
-    await machine.writel(USBCMD, 0x00000002)
-    await machine.writel(USBMODE, 0x00000002)
-    await machine.writel(USBSTS, 0xFFFFFFFF & 0x030C01FF)
-    await machine.writel(USBCMD, 0x00080040)
-    assert ((await machine.readl(USBSTS)) & 0x20) == 0, (
+    await machine.writel(usbcmd, 0x00000002)
+    await machine.writel(usbmode, 0x00000002)
+    await machine.writel(usbsts, 0xFFFFFFFF & 0x030C01FF)
+    await machine.writel(usbcmd, 0x00080040)
+    assert ((await machine.readl(usbsts)) & 0x20) == 0, (
         "USBCTRL USBSTS.AAI must remain clear in device mode"
     )
 
@@ -574,147 +574,146 @@ async def test_usb_addr_sched_and_iaa_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_device_transfer_contract(machine):
     """USBCTRL device transfer contract"""
-    USBCMD = USB_BASE + 0x140
-    USBSTS = USB_BASE + 0x144
-    USBINTR = USB_BASE + 0x148
-    USBMODE = USB_BASE + 0x1A8
-    ENDPTLISTADDR = USB_BASE + 0x158
-    ENDPTSETUPSTAT = USB_BASE + 0x1AC
-    ENDPTPRIME = USB_BASE + 0x1B0
-    ENDPTSTAT = USB_BASE + 0x1B8
-    ENDPTCOMPLETE = USB_BASE + 0x1BC
-    ENDPTCTRL0 = USB_BASE + 0x1C0
+    usbcmd = USB_BASE + 0x140
+    usbsts = USB_BASE + 0x144
+    usbintr = USB_BASE + 0x148
+    usbmode = USB_BASE + 0x1A8
+    endptlistaddr = USB_BASE + 0x158
+    endptsetupstat = USB_BASE + 0x1AC
+    endptprime = USB_BASE + 0x1B0
+    endptstat = USB_BASE + 0x1B8
+    endptcomplete = USB_BASE + 0x1BC
 
-    VH_ACTION = USB_BASE + 0x800
-    VH_SETUP_LO = USB_BASE + 0x804
-    VH_SETUP_HI = USB_BASE + 0x808
-    VH_OUT_ADDR = USB_BASE + 0x80C
-    VH_OUT_LEN = USB_BASE + 0x810
-    VH_IN_STATUS = USB_BASE + 0x814
+    vh_action = USB_BASE + 0x800
+    vh_setup_lo = USB_BASE + 0x804
+    vh_setup_hi = USB_BASE + 0x808
+    vh_out_addr = USB_BASE + 0x80C
+    vh_out_len = USB_BASE + 0x810
+    vh_in_status = USB_BASE + 0x814
 
-    DQH_SIZE = 64
-    DTD_ACTIVE = 1
-    DTD_IOC = 1 << 15
-    DTD_TERMINATE = 1
+    dqh_size = 64
+    dtd_active = 1
+    dtd_ioc = 1 << 15
+    dtd_terminate = 1
 
-    QH_BASE = 0x00010000
-    EP0_RX_QH = QH_BASE + 0 * DQH_SIZE
-    EP0_TX_QH = QH_BASE + 1 * DQH_SIZE
-    IN_DATA_BUF = 0x00010400
-    OUT_DATA_BUF = 0x00010800
+    qh_base = 0x00010000
+    ep0_rx_qh = qh_base + 0 * dqh_size
+    ep0_tx_qh = qh_base + 1 * dqh_size
+    in_data_buf = 0x00010400
+    out_data_buf = 0x00010800
 
-    await machine.writel(USBCMD, 0x00000002)
-    assert await machine.readl(USBCMD) == 0x00080000
-    await machine.writel(USBMODE, 0x00000002)
-    assert await machine.readl(USBMODE) == 0x00000002
+    await machine.writel(usbcmd, 0x00000002)
+    assert await machine.readl(usbcmd) == 0x00080000
+    await machine.writel(usbmode, 0x00000002)
+    assert await machine.readl(usbmode) == 0x00000002
 
-    await machine.writel(ENDPTLISTADDR, QH_BASE)
-    assert await machine.readl(ENDPTLISTADDR) == QH_BASE, (
+    await machine.writel(endptlistaddr, qh_base)
+    assert await machine.readl(endptlistaddr) == qh_base, (
         "USBCTRL ENDPTLISTADDR must accept the dQH base address"
     )
 
-    await machine.writel(USBINTR, 0x00000001)
+    await machine.writel(usbintr, 0x00000001)
 
-    tx_qh_overlay = EP0_TX_QH + 0x08
-    await machine.writel(tx_qh_overlay + 0x00, DTD_TERMINATE)
-    await machine.writel(tx_qh_overlay + 0x04, DTD_ACTIVE | DTD_IOC | (8 << 16))
-    await machine.writel(tx_qh_overlay + 0x08, IN_DATA_BUF)
+    tx_qh_overlay = ep0_tx_qh + 0x08
+    await machine.writel(tx_qh_overlay + 0x00, dtd_terminate)
+    await machine.writel(tx_qh_overlay + 0x04, dtd_active | dtd_ioc | (8 << 16))
+    await machine.writel(tx_qh_overlay + 0x08, in_data_buf)
 
-    await machine.writel(IN_DATA_BUF, 0x44332211)
-    await machine.writel(IN_DATA_BUF + 4, 0x88776655)
+    await machine.writel(in_data_buf, 0x44332211)
+    await machine.writel(in_data_buf + 4, 0x88776655)
 
-    await machine.writel(ENDPTPRIME, 1 << 16)
-    assert ((await machine.readl(ENDPTSTAT)) & (1 << 16)) == (1 << 16), (
+    await machine.writel(endptprime, 1 << 16)
+    assert ((await machine.readl(endptstat)) & (1 << 16)) == (1 << 16), (
         "USBCTRL ENDPTPRIME for EP0 TX must set ENDPTSTAT bit 16"
     )
 
-    await machine.writel(VH_ACTION, ((1 << 5) | 0 | (1 << 31)) & 0xFFFFFFFF)
+    await machine.writel(vh_action, ((1 << 5) | 0 | (1 << 31)) & 0xFFFFFFFF)
 
-    assert ((await machine.readl(ENDPTCOMPLETE)) & (1 << 16)) == (1 << 16), (
+    assert ((await machine.readl(endptcomplete)) & (1 << 16)) == (1 << 16), (
         "USBCTRL IN transfer must set ENDPTCOMPLETE TX bit for EP0"
     )
-    assert ((await machine.readl(ENDPTSTAT)) & (1 << 16)) == 0, (
+    assert ((await machine.readl(endptstat)) & (1 << 16)) == 0, (
         "USBCTRL ENDPTSTAT must clear after IN transfer completes"
     )
-    assert ((await machine.readl(USBSTS)) & 0x01) == 0x01, "USBCTRL IN transfer must set USBSTS.UI"
+    assert ((await machine.readl(usbsts)) & 0x01) == 0x01, "USBCTRL IN transfer must set USBSTS.UI"
     assert ((await machine.readl(ICOLL_BASE + 0x040)) & (1 << 11)) != 0, (
         "USBCTRL UI interrupt must assert ICOLL source 11"
     )
 
     tx_token = await machine.readl(tx_qh_overlay + 0x04)
-    assert (tx_token & DTD_ACTIVE) == 0, "USBCTRL IN transfer must clear dTD active bit"
+    assert (tx_token & dtd_active) == 0, "USBCTRL IN transfer must clear dTD active bit"
     assert ((tx_token >> 16) & 0x7FFF) == 8, (
         "USBCTRL IN transfer must record 8 bytes transferred in dTD"
     )
 
-    assert await machine.readl(VH_IN_STATUS) == 8, (
+    assert await machine.readl(vh_in_status) == 8, (
         "USBCTRL virtual host IN status must report 8 bytes transferred"
     )
 
-    await machine.writel(ENDPTCOMPLETE, 1 << 16)
-    await machine.writel(USBSTS, 0x01)
-    assert (await machine.readl(USBSTS) & 0x01) == 0
+    await machine.writel(endptcomplete, 1 << 16)
+    await machine.writel(usbsts, 0x01)
+    assert (await machine.readl(usbsts) & 0x01) == 0
 
-    OUT_RECV_BUF = IN_DATA_BUF + 0x200
-    rx_qh_overlay = EP0_RX_QH + 0x08
-    await machine.writel(rx_qh_overlay + 0x00, DTD_TERMINATE)
-    await machine.writel(rx_qh_overlay + 0x04, DTD_ACTIVE | DTD_IOC | (16 << 16))
-    await machine.writel(rx_qh_overlay + 0x08, OUT_RECV_BUF)
+    out_recv_buf = in_data_buf + 0x200
+    rx_qh_overlay = ep0_rx_qh + 0x08
+    await machine.writel(rx_qh_overlay + 0x00, dtd_terminate)
+    await machine.writel(rx_qh_overlay + 0x04, dtd_active | dtd_ioc | (16 << 16))
+    await machine.writel(rx_qh_overlay + 0x08, out_recv_buf)
 
     for i in range(4):
         await machine.writel(
-            OUT_DATA_BUF + i * 4,
+            out_data_buf + i * 4,
             (0xAABBCCDD ^ (i << 24)) & 0xFFFFFFFF,
         )
 
-    await machine.writel(ENDPTPRIME, 1 << 0)
-    assert ((await machine.readl(ENDPTSTAT)) & (1 << 0)) == (1 << 0), (
+    await machine.writel(endptprime, 1 << 0)
+    assert ((await machine.readl(endptstat)) & (1 << 0)) == (1 << 0), (
         "USBCTRL ENDPTPRIME for EP0 RX must set ENDPTSTAT bit 0"
     )
 
-    await machine.writel(VH_OUT_ADDR, OUT_DATA_BUF)
-    await machine.writel(VH_OUT_LEN, 16)
-    await machine.writel(VH_ACTION, ((2 << 5) | 0 | (1 << 31)) & 0xFFFFFFFF)
+    await machine.writel(vh_out_addr, out_data_buf)
+    await machine.writel(vh_out_len, 16)
+    await machine.writel(vh_action, ((2 << 5) | 0 | (1 << 31)) & 0xFFFFFFFF)
 
-    assert ((await machine.readl(ENDPTCOMPLETE)) & (1 << 0)) == (1 << 0), (
+    assert ((await machine.readl(endptcomplete)) & (1 << 0)) == (1 << 0), (
         "USBCTRL OUT transfer must set ENDPTCOMPLETE RX bit for EP0"
     )
-    assert ((await machine.readl(USBSTS)) & 0x01) == 0x01, "USBCTRL OUT transfer must set USBSTS.UI"
+    assert ((await machine.readl(usbsts)) & 0x01) == 0x01, "USBCTRL OUT transfer must set USBSTS.UI"
 
     rx_token = await machine.readl(rx_qh_overlay + 0x04)
-    assert (rx_token & DTD_ACTIVE) == 0, "USBCTRL OUT transfer must clear dTD active bit"
+    assert (rx_token & dtd_active) == 0, "USBCTRL OUT transfer must clear dTD active bit"
     assert ((rx_token >> 16) & 0x7FFF) == 16, (
         "USBCTRL OUT transfer must record 16 bytes transferred in dTD"
     )
 
     for i in range(4):
-        assert await machine.readl(OUT_RECV_BUF + i * 4) == (
+        assert await machine.readl(out_recv_buf + i * 4) == (
             (0xAABBCCDD ^ (i << 24)) & 0xFFFFFFFF
         ), f"USBCTRL OUT transfer must write correct data to dTD buffer word {i}"
 
-    await machine.writel(ENDPTCOMPLETE, 1 << 0)
-    await machine.writel(USBSTS, 0x01)
+    await machine.writel(endptcomplete, 1 << 0)
+    await machine.writel(usbsts, 0x01)
 
     setup_lo = 0x01234567
     setup_hi = 0x89ABCDEF & 0xFFFFFFFF
-    await machine.writel(VH_SETUP_LO, setup_lo)
-    await machine.writel(VH_SETUP_HI, setup_hi)
-    await machine.writel(VH_ACTION, ((0 << 5) | 0 | (1 << 31)) & 0xFFFFFFFF)
+    await machine.writel(vh_setup_lo, setup_lo)
+    await machine.writel(vh_setup_hi, setup_hi)
+    await machine.writel(vh_action, ((0 << 5) | 0 | (1 << 31)) & 0xFFFFFFFF)
 
-    assert ((await machine.readl(ENDPTSETUPSTAT)) & 0x01) == 0x01, (
+    assert ((await machine.readl(endptsetupstat)) & 0x01) == 0x01, (
         "USBCTRL SETUP injection must set ENDPTSETUPSTAT for EP0"
     )
-    assert ((await machine.readl(USBSTS)) & 0x01) == 0x01, (
+    assert ((await machine.readl(usbsts)) & 0x01) == 0x01, (
         "USBCTRL SETUP injection must set USBSTS.UI"
     )
-    assert await machine.readl(EP0_RX_QH + 0x2C) == setup_lo, (
+    assert await machine.readl(ep0_rx_qh + 0x2C) == setup_lo, (
         "USBCTRL SETUP injection must write SETUP bytes 0-3 to dQH setup buffer"
     )
-    assert await machine.readl(EP0_RX_QH + 0x30) == setup_hi, (
+    assert await machine.readl(ep0_rx_qh + 0x30) == setup_hi, (
         "USBCTRL SETUP injection must write SETUP bytes 4-7 to dQH setup buffer"
     )
 
-    await machine.writel(ENDPTSETUPSTAT, 0x01)
-    await machine.writel(USBSTS, 0x01)
-    assert await machine.readl(ENDPTSETUPSTAT) == 0
-    assert (await machine.readl(USBSTS) & 0x01) == 0
+    await machine.writel(endptsetupstat, 0x01)
+    await machine.writel(usbsts, 0x01)
+    assert await machine.readl(endptsetupstat) == 0
+    assert (await machine.readl(usbsts) & 0x01) == 0

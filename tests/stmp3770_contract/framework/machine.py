@@ -2,17 +2,10 @@ import asyncio
 import os
 import re
 import socket
-import sys
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
-from framework.constants import QEMU_BINARY, QEMU_CWD
-
-_repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-)
-if _repo_root not in sys.path:
-    sys.path.insert(0, _repo_root)
 import build_helpers
+from framework.constants import QEMU_BINARY, QEMU_CWD
 
 
 def _qemu_env():
@@ -174,10 +167,8 @@ class QTestMachine:
     async def close(self):
         if self._writer:
             self._writer.close()
-            try:
+            with suppress(Exception):
                 await self._writer.wait_closed()
-            except Exception:
-                pass
         if self._proc and self._proc.returncode is None:
             self._proc.kill()
             await self._proc.wait()

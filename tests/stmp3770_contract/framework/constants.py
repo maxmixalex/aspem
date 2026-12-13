@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 # Register base addresses
 ICOLL_BASE = 0x80000000
@@ -44,11 +45,11 @@ DCP_PKT_CHECK_HASH = 0x00004000
 DCP_PKT_ALL_SWAPS = 0x00FC0000
 
 # Environment-aware defaults
-REPO_ROOT = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-)
-QEMU_CWD = os.environ.get("ASPEM_QEMU_CWD", os.path.join(REPO_ROOT, "build", "qemu", "build"))
-QEMU_BINARY = os.environ.get(
-    "ASPEM_QEMU_BINARY",
-    os.path.join(QEMU_CWD, "qemu-system-arm.exe" if os.name == "nt" else "qemu-system-arm"),
+REPO_ROOT = Path(__file__).resolve().parents[3]
+QEMU_CWD = Path(os.environ.get("ASPEM_QEMU_CWD", str(REPO_ROOT / "build/qemu/build")))
+QEMU_BINARY = Path(
+    os.environ.get(
+        "ASPEM_QEMU_BINARY",
+        str(QEMU_CWD / ("qemu-system-arm.exe" if os.name == "nt" else "qemu-system-arm")),
+    )
 )

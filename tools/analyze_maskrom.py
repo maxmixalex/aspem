@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Analyze STMP3770 mask ROM content for boot loader logic extraction."""
 
-import os
+import argparse
 import struct
-import sys
+from pathlib import Path
 
 from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
 
@@ -11,9 +11,8 @@ ROM_SIZE = 0x10000
 ROM_BASE = 0xFFFF0000
 
 
-def load_rom(path):
-    with open(path, "rb") as f:
-        return f.read()
+def load_rom(path: Path) -> bytes:
+    return path.read_bytes()
 
 
 def disasm(data, offset, count=32, base=ROM_BASE):
@@ -164,14 +163,16 @@ def analyze_irq_handler(data):
 
 
 def main():
-    rom_path = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/Downloads/maskrom64K")
-    data = load_rom(rom_path)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("rom", type=Path)
+    args = parser.parse_args()
+    data = load_rom(args.rom)
 
     print(f"ROM size: {len(data)} bytes")
     print(f"ROM base: 0x{ROM_BASE:08X}")
 
     # Analyze exception vectors
-    handlers = analyze_exception_vectors(data)
+    analyze_exception_vectors(data)
 
     # Analyze boot signatures
     analyze_boot_signatures(data)

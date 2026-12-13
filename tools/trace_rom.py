@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Decode constant pool values and peripheral addresses in STMP3770 mask ROM."""
 
-import os
+import argparse
 import struct
+from pathlib import Path
 
 from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
 
@@ -21,9 +22,8 @@ def decode_arm_imm(w):
     return ror(imm, rot * 2)
 
 
-def load_rom(path):
-    with open(path, "rb") as f:
-        return f.read()
+def load_rom(path: Path) -> bytes:
+    return path.read_bytes()
 
 
 # STMP3770 peripheral address map
@@ -148,7 +148,12 @@ def analyze_str_targets(data, func_offset, func_size):
 
 
 def main():
-    data = load_rom(os.path.expanduser("~/Downloads/maskrom64K"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("rom", type=Path)
+    parser.add_argument("--nand-block", type=Path)
+    parser.add_argument("--sb", type=Path)
+    args = parser.parse_args()
+    data = load_rom(args.rom)
 
     # Analyze reset handler peripheral writes
     print("=" * 60)
@@ -213,33 +218,30 @@ def main():
             w = struct.unpack_from("<I", data, off)[0]
             print(f"  0x{ROM_BASE + off:08X}: 0x{w:08X} ({identify_addr(w)})")
 
-    # Check the 1MB maskromread_block file
-    print("\n" + "=" * 60)
-    print("Checking maskromread_block (3) - 1MB file")
-    print("=" * 60)
-    with open(os.path.expanduser("~/Downloads/maskromread_block (3)"), "rb") as f:
-        block_data = f.read(4096)  # Read first 4KB
-    print(f"First 32 bytes: {block_data[:32].hex()}")
-    # Check if it starts with NCB signature
-    for sig, name in [(b"STMP", "STMP"), (b"NCB", "NCB"), (b"LDLB", "LDLB"), (b"DBBT", "DBBT")]:
-        idx = block_data.find(sig)
-        if idx >= 0:
-            print(f"  Found {name} at offset 0x{idx:04X}")
+    if args.nand_block:
+        print("\n" + "=" * 60)
+        print("Checking supplied NAND block")
+        print("=" * 60)
+        with args.nand_block.open("rb") as stream:
+            block_data = stream.read(4096)
+        print(f"First 32 bytes: {block_data[:32].hex()}")
+        for signature in (b"STMP", b"NCB", b"LDLB", b"DBBT"):
+            idx = block_data.find(signature)
+            if idx >= 0:
+                print(f"  Found {signature!r} at offset 0x{idx:04X}")
 
-    # Check OSLoader.sb
-    print("\n" + "=" * 60)
-    print("Checking OSLoader.sb")
-    print("=" * 60)
-    with open(os.path.expanduser("~/Downloads/OSLoader.sb"), "rb") as f:
-        sb_data = f.read(256)
-    print(f"Size: {len(open(os.path.expanduser('~/Downloads/OSLoader.sb'), 'rb').read())} bytes")
-    print(f"First 32 bytes: {sb_data[:32].hex()}")
-    # SB file header starts with signature bytes
-    # Check for SB signature (usually starts with 0x00 or specific magic)
-    for sig, name in [(b"STMP", "STMP"), (b"stgt", "sgtl"), (b"fsgt", "fsgtl")]:
-        idx = sb_data.find(sig)
-        if idx >= 0:
-            print(f"  Found {name!r} at offset 0x{idx:04X}")
+    if args.sb:
+        print("\n" + "=" * 60)
+        print("Checking supplied SB image")
+        print("=" * 60)
+        with args.sb.open("rb") as stream:
+            sb_data = stream.read(256)
+        print(f"Size: {args.sb.stat().st_size} bytes")
+        print(f"First 32 bytes: {sb_data[:32].hex()}")
+        for signature in (b"STMP", b"stgt", b"fsgt"):
+            idx = sb_data.find(signature)
+            if idx >= 0:
+                print(f"  Found {signature!r} at offset 0x{idx:04X}")
 
 
 if __name__ == "__main__":

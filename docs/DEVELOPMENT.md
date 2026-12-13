@@ -32,6 +32,6 @@ annotation cleanup before they join the strict scope. A failed quality gate is
 not a passing release.
 
 Use a configured Linux or MSYS2 environment; install the dependencies in
-requirements-dev.txt and clang-format/clang-tidy 18. Build with `--debug` and
+the `dev` dependency group in `pyproject.toml` and clang-format/clang-tidy 18. Build with `--debug` and
 `--sanitizers` for QEMU's ASan/UBSan build. GUI and cross-platform packaging
 are separate compatibility work. Do not add private NAND or HP firmware to CI.

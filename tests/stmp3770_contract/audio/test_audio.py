@@ -272,7 +272,7 @@ async def test_audioin_fifo_and_dma_contract(machine):
 
     await machine.writel(AUDIOADC_BASE + 0x008, 0x00000001)
     await machine.writel(AUDIOADC_BASE + 0x008, 0x40000000)
-    for i in range(8):
+    for _ in range(8):
         await machine.readl(AUDIOADC_BASE + 0x080)
     assert ((await machine.readl(AUDIOADC_BASE + 0x040)) & 1) == 0, (
         "AUDIOIN DEBUG must report an empty FIFO after CPU reads"

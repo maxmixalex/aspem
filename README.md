@@ -18,7 +18,8 @@ Aspem 是面向 HP 39gII 图形计算器的独立整机模拟器。当前处于�
 git clone https://github.com/maxmixalex/aspem.git
 cd aspem
 git submodule update --init ThirdParty/qemu
-python -m pip install -r requirements-dev.txt
+python -m pip install --upgrade 'pip>=25.1'
+python -m pip install --group dev
 python build.py build
 python build.py package
 ```

@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 """Disassemble specific functions from STMP3770 mask ROM."""
 
-import os
+import argparse
 import struct
-import sys
+from pathlib import Path
 
 from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
 
 ROM_BASE = 0xFFFF0000
 
 
-def load_rom(path):
-    with open(path, "rb") as f:
-        return f.read()
+def load_rom(path: Path) -> bytes:
+    return path.read_bytes()
 
 
 def disasm_func(data, offset, max_insns=200, name=None):
@@ -24,11 +23,9 @@ def disasm_func(data, offset, max_insns=200, name=None):
     print(f"\n{'=' * 60}")
     print(f"Function {label} (offset 0x{offset:04X})")
     print(f"{'=' * 60}")
-    count = 0
-    for insn in md.disasm(code, ROM_BASE + offset):
+    for count, insn in enumerate(md.disasm(code, ROM_BASE + offset), start=1):
         raw = struct.unpack_from("<I", data, insn.address - ROM_BASE)[0]
         print(f"  0x{insn.address:08X}: 0x{raw:08X}  {insn.mnemonic:8s} {insn.op_str}")
-        count += 1
         # Stop at BX LR or POP {..., PC} (function return)
         if insn.mnemonic == "bx" and "lr" in insn.op_str:
             break
@@ -53,8 +50,10 @@ def disasm_range(data, offset, count, name=None):
 
 
 def main():
-    rom_path = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/Downloads/maskrom64K")
-    data = load_rom(rom_path)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("rom", type=Path)
+    args = parser.parse_args()
+    data = load_rom(args.rom)
 
     # Key functions from reset handler call chain
     funcs = [

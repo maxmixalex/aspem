@@ -556,7 +556,6 @@ async def test_ssp_debug_and_dma_status_contract(machine):
     run_bit = 1 << 29
     enable_bit = 1 << 16
     data_xfer_bit = 1 << 24
-    read_bit = 1 << 25
     dma_req_bit = 1 << 19
     dma_end_bit = 1 << 18
     dma_term_bit = 1 << 20
@@ -659,7 +658,6 @@ async def test_ssp_timeout_and_error_status_contract(machine):
     sdio_irq_bit = 1 << 17
     dma_sense_bit = 1 << 21
     resp_timeout_irq_bit = 1 << 27
-    resp_timeout_en_bit = 1 << 26
     data_timeout_irq_bit = 1 << 25
     data_timeout_en_bit = 1 << 24
     data_crc_irq_bit = 1 << 23

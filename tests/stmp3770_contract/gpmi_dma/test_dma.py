@@ -73,7 +73,6 @@ async def test_dma_reset_freeze_clkgate_contract(machine):
     apbh_ch1_sema = APBH_BASE + 0x0F0
     apbx_ch0_cur = APBX_BASE + 0x040
     apbx_ch0_nxt = APBX_BASE + 0x050
-    apbx_ch0_cmd = APBX_BASE + 0x060
     apbx_ch0_sema = APBX_BASE + 0x080
 
     terminal_command = DMA_SEMAPHORE | DMA_IRQONCMPLT
