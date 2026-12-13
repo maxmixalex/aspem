@@ -49,6 +49,9 @@ def library():
         "boot_nand": (ct.c_bool, P, ct.POINTER(BootInfo)),
         "key": (ct.c_bool, P, ct.c_uint, ct.c_bool),
         "powered_off": (ct.c_bool, P),
+        "set_usb_connected": (ct.c_bool, P, ct.c_bool),
+        "run": (ct.c_bool, P, ct.c_uint64),
+        "slots": (ct.c_uint64, P),
         "nand_size": (SIZE, P),
         "read_nand": (ct.c_bool, P, SIZE, P, SIZE),
     }

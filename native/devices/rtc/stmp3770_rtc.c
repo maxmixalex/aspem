@@ -75,6 +75,7 @@
 #define RTC_COPY_INTERVAL_NS 375000
 
 /* PERSISTENT0 bits */
+#define PERSISTENT0_AUTO_RESTART (1U << 17)
 #define PERSISTENT0_ALARM_WAKE (1U << 7)
 #define PERSISTENT0_XTAL32_FREQ (1U << 6)
 #define PERSISTENT0_XTAL32KHZ_PWRUP (1U << 5)
@@ -194,6 +195,8 @@ static void stmp3770_rtc_update_irq(STMP3770RTCState* s) {
 
 /* Only the analog RTC domain remains active during functional power off. */
 void stmp3770_rtc_power_off(STMP3770RTCState* s) {
+    s->power_off = true;
+    s->off_msec = 0;
     s->ctrl |= CTRL_CLKGATE;
     qemu_set_irq(s->alarm_irq, 0);
     qemu_set_irq(s->onemsec_irq, 0);
@@ -213,12 +216,22 @@ static void stmp3770_rtc_tick(void* opaque) {
     if (s->analog_msec_phase == 1000) {
         s->analog_msec_phase = 0;
         s->analog_seconds++;
+        /* RM 19.8.7: detection and wake must both be enabled in the
+         * analog copy. ALARM_WAKE records a power-on, not a live IRQ. */
+        uint32_t wake_mask = PERSISTENT0_ALARM_EN | PERSISTENT0_ALARM_WAKE_EN;
+        if ((s->analog_persistent[0] & wake_mask) == wake_mask &&
+            s->analog_seconds == s->analog_alarm && native_request_poweron())
+            s->analog_persistent[0] |= PERSISTENT0_ALARM_WAKE;
         if (stmp3770_rtc_enabled(s)) {
             s->seconds = s->analog_seconds;
             stmp3770_rtc_check_alarm(s);
         }
     }
 
+    /* AUTO_RESTART is a functional 180 ms analog delay. */
+    if (s->power_off && s->off_msec < 180 && ++s->off_msec == 180 &&
+        (s->analog_persistent[0] & PERSISTENT0_AUTO_RESTART))
+        native_request_poweron();
     if (!stmp3770_rtc_enabled(s)) {
         return;
     }
@@ -447,6 +460,8 @@ static void stmp3770_rtc_reset(DeviceState* dev) {
     s->ctrl = CTRL_SFTRST | CTRL_CLKGATE | CTRL_FORCE_UPDATE;
     s->stat = STAT_STALE_REGS_MASK << STAT_STALE_REGS_SHIFT;
     s->milliseconds = 0;
+    s->power_off = false;
+    s->off_msec = 0;
     s->msec_resolution_phase = 0;
     s->seconds = 0;
     s->alarm = 0;

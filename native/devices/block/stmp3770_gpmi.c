@@ -14,6 +14,7 @@
  */
 
 #include "hw/block/stmp3770_gpmi.h"
+#include "aspem/ecc4.h"
 #include "hw/stmp3770_profile.h"
 
 #define GPMI_VERSION_VALUE 0x02000000
@@ -32,8 +33,8 @@ static const uint8_t gpmi_appended_oob_magic[16] = "STMP3770GPMIOOB1";
  * 64 pages/block, 1024 blocks, ID EC F1 00 95 40.
  * Hynix H27U1G8F2B Rev1.2 has the same geometry and address cycles;
  * its observed eight-byte READ ID is AD F1 00 1D AD F1 00 1D.
- * Both profiles expose only CS0. The backing image remains decoded data/OOB;
- * neither profile reinterprets physical ECC8 serial page bytes.
+ * Both profiles expose only CS0. Physical ECC4 backing is independently
+ * selected by the machine constructor, not inferred from the NAND ID.
  */
 static bool gpmi_nand_selected_present(STMP3770GPMIState* s) {
     unsigned cs = (s->ctrl0 >> GPMI_CTRL0_CS_SHIFT) & GPMI_CTRL0_CS_MASK;
@@ -469,7 +470,9 @@ static void gpmi_bch_complete_read(STMP3770GPMIState* s, bool nand_read_ok) {
     unsigned int block;
     bool bus_error = false;
     bool first_transfer = true;
-    uint8_t erased[512];
+    uint8_t erased[512], decoded[ASPEM_ECC4_LOGICAL_PAGE];
+    uint8_t block_status[ASPEM_ECC4_BLOCKS] = {0};
+    const uint8_t* data = s->page_buf;
     int64_t t0 = EMU_PROF_TIME_START();
 
     memset(erased, 0xFF, sizeof(erased));
@@ -480,6 +483,17 @@ static void gpmi_bch_complete_read(STMP3770GPMIState* s, bool nand_read_ok) {
     }
 
     buffer_mask = s->eccctrl & GPMI_ECCCTRL_BUFFER_MASK_MASK;
+    /* The selected physical geometry contains nine parity bytes per
+     * codeword. Do not silently apply ECC4 to an ECC8 request. */
+    if (s->physical_ecc4 &&
+        (s->eccctrl & (GPMI_ECC_CMD_DECODE_8_BIT << GPMI_ECCCTRL_ECC_CMD_SHIFT)))
+        nand_read_ok = false;
+    if (s->physical_ecc4 && nand_read_ok) {
+        aspem_ecc4_decode_page(s->page_buf, decoded, block_status);
+        data = decoded;
+    } else if (!nand_read_ok) {
+        memset(block_status, ASPEM_ECC4_UNCORRECTABLE, sizeof(block_status));
+    }
     for (block = 0; block < 8; block++) {
         if ((buffer_mask & (1U << block)) && s->payload) {
             if (!first_transfer) {
@@ -487,7 +501,8 @@ static void gpmi_bch_complete_read(STMP3770GPMIState* s, bool nand_read_ok) {
             }
             if (address_space_write(
                     &address_space_memory, s->payload + block * 512, MEMTXATTRS_UNSPECIFIED,
-                    nand_read_ok ? s->page_buf + block * 512 : erased, 512) != MEMTX_OK) {
+                    nand_read_ok && block < s->page_size / 512 ? data + block * 512 : erased,
+                    512) != MEMTX_OK) {
                 bus_error = true;
             }
             first_transfer = false;
@@ -503,7 +518,7 @@ static void gpmi_bch_complete_read(STMP3770GPMIState* s, bool nand_read_ok) {
         uint8_t aux_meta[19];
         memset(aux_meta, 0xFF, sizeof(aux_meta));
         if (nand_read_ok && s->page_buf_size > s->page_size) {
-            memcpy(aux_meta, s->page_buf + s->page_size,
+            memcpy(aux_meta, data + s->page_size,
                    MIN(sizeof(aux_meta), s->page_buf_size - s->page_size));
         }
         if (!first_transfer) {
@@ -518,8 +533,10 @@ static void gpmi_bch_complete_read(STMP3770GPMIState* s, bool nand_read_ok) {
             bch->ctrl |= BCH_CTRL_DEBUG_WRITE_IRQ;
         }
 
-        /* Status byte at offset 16: 0x00 means no error. */
-        {
+        /* Legacy decoded fixtures expect a status byte overlaid at 16.
+         * The physical ECC4 path preserves the 19 metadata bytes; ECC8
+         * STATUS0 and STATUS1 carry the correction results. */
+        if (!s->physical_ecc4) {
             uint8_t status = nand_read_ok ? 0x00 : 0x0E;
             if (!first_transfer) {
                 bch_throttle_delay(bch);
@@ -540,18 +557,30 @@ static void gpmi_bch_complete_read(STMP3770GPMIState* s, bool nand_read_ok) {
                   << BCH_STATUS0_HANDLE_SHIFT |
               cs;
     if (buffer_mask & (1U << 8)) {
-        status0 |= (nand_read_ok ? 0U : 0xEU) << BCH_STATUS0_STATUS_AUX_SHIFT;
+        status0 |= (uint32_t)block_status[4] << BCH_STATUS0_STATUS_AUX_SHIFT;
     } else {
         status0 |= 0xCU << BCH_STATUS0_STATUS_AUX_SHIFT;
     }
-    for (block = 0; block < 8; block++) {
-        if (buffer_mask & (1U << block)) {
+    bool any = false, all_erased = true;
+    for (block = 0; block < 9; ++block) {
+        if (!(buffer_mask & (1U << block)))
+            continue;
+        unsigned result = block == 8  ? block_status[4]
+                          : block < 4 ? block_status[block]
+                                      : ASPEM_ECC4_UNCORRECTABLE;
+        if (block < 8) {
             status1 &= ~(0xFU << (block * 4));
-            if (!nand_read_ok) {
-                status1 |= 0xEU << (block * 4);
-            }
+            status1 |= (uint32_t)result << (block * 4);
         }
+        if (result == ASPEM_ECC4_UNCORRECTABLE)
+            status0 |= BCH_STATUS0_UNCORRECTABLE;
+        else if (result > 0 && result <= 4)
+            status0 |= BCH_STATUS0_CORRECTED;
+        any = true;
+        all_erased &= result == ASPEM_ECC4_ERASED;
     }
+    if (any && all_erased)
+        status0 |= BCH_STATUS0_ALLONES;
 
     if (bus_error) {
         bch->ctrl |= BCH_CTRL_BM_ERROR_IRQ;
@@ -674,10 +703,20 @@ static bool gpmi_nand_store_page(STMP3770GPMIState* s) {
         return false;
     }
 
+    if (s->physical_ecc4 && s->ecc_program) {
+        /* The GPMI DMA stream supplies four 512-byte payloads followed by
+         * 19 metadata bytes. Encode before applying NAND one-way bits. */
+        if (s->ecc_program_unsupported || s->nand_column || s->data_ptr != ASPEM_ECC4_LOGICAL_PAGE)
+            return false;
+        uint8_t raw[ASPEM_ECC4_RAW_PAGE];
+        aspem_ecc4_encode_page(s->page_buf, raw);
+        memcpy(s->page_buf, raw, sizeof(raw));
+    }
     /* Page programming can only clear bits. Only block erase can restore
      * them to one. Preserve this for data and spare bytes and persist the
-     * programmed result, not the requested buffer. ECC remains decoded;
-     * this does not emulate physical ECC8 parity or partial-program limits.
+     * programmed result, not the requested buffer. Physical mode retains
+     * actual parity; decoded mode retains its historical logical backing.
+     * Partial-program count limits are not modeled.
      */
     for (unsigned i = 0; i < s->page_size; i++) {
         s->page_buf[i] &= s->storage[data_offset + i];
@@ -899,9 +938,11 @@ static void gpmi_nand_address(STMP3770GPMIState* s, uint8_t addr) {
         if (s->nand_addr_cycles >= 4) {
             gpmi_decode_address(s);
             s->nand_state = NAND_STATE_DATA_IN;
-            s->data_count = s->page_size;
-            s->data_ptr = 0;
+            s->data_count = s->physical_ecc4 ? s->page_buf_size : s->page_size;
+            s->data_ptr = s->physical_ecc4 ? MIN(s->nand_column, s->page_buf_size) : 0;
             s->data_dir_write = true;
+            s->ecc_program = false;
+            s->ecc_program_unsupported = false;
             memset(s->page_buf, 0xFF, s->page_buf_size);
         }
         break;
@@ -954,7 +995,7 @@ static uint8_t gpmi_nand_read_data_byte(STMP3770GPMIState* s) {
         break;
 
     case NAND_CMD_READ_1ST:
-        if (s->data_ptr < s->page_size) {
+        if (s->data_ptr < (s->physical_ecc4 ? s->page_buf_size : s->page_size)) {
             val = s->page_buf[s->data_ptr];
         }
         s->data_ptr++;
@@ -1000,8 +1041,8 @@ static void gpmi_nand_second_command(STMP3770GPMIState* s, uint8_t cmd) {
             gpmi_decode_address(s);
             if (gpmi_nand_load_page(s)) {
                 s->nand_state = NAND_STATE_WAIT_READY;
-                s->data_count = s->page_size;
-                s->data_ptr = 0;
+                s->data_count = s->physical_ecc4 ? s->page_buf_size : s->page_size;
+                s->data_ptr = s->physical_ecc4 ? MIN(s->nand_column, s->page_buf_size) : 0;
             } else {
                 s->nand_state = NAND_STATE_IDLE;
             }
@@ -1129,7 +1170,13 @@ static void gpmi_execute_command(STMP3770GPMIState* s) {
              */
             if (gpmi_nand_selected_present(s) && s->nand_cmd == NAND_CMD_PROGRAM_1ST &&
                 s->data_dir_write) {
-                s->data_count = MIN(num_bytes, s->page_buf_size);
+                s->ecc_program |= (s->eccctrl & GPMI_ECCCTRL_ENABLE_ECC) != 0;
+                s->ecc_program_unsupported |=
+                    (s->eccctrl & GPMI_ECCCTRL_ENABLE_ECC) &&
+                    (s->eccctrl & (GPMI_ECC_CMD_DECODE_8_BIT << GPMI_ECCCTRL_ECC_CMD_SHIFT));
+                s->data_count =
+                    MIN(s->physical_ecc4 && !s->ecc_program ? s->data_ptr + num_bytes : num_bytes,
+                        s->page_buf_size);
             }
 
             for (i = 0; i < num_bytes; i++) {
@@ -1154,8 +1201,12 @@ static void gpmi_execute_command(STMP3770GPMIState* s) {
                 /* Small PIO/DMA read: fill the FIFO so software can pop bytes. */
                 gpmi_fifo_clear(s);
                 if (gpmi_nand_selected_present(s)) {
-                    s->data_count = num_bytes;
-                    s->data_ptr = 0;
+                    if (s->physical_ecc4 && s->nand_cmd == NAND_CMD_READ_1ST)
+                        s->data_count = MIN(s->data_ptr + num_bytes, s->page_buf_size);
+                    else {
+                        s->data_count = num_bytes;
+                        s->data_ptr = 0;
+                    }
                 }
                 for (i = 0; i < num_bytes; i++) {
                     gpmi_fifo_push_byte(s, gpmi_nand_read_data_byte(s));
@@ -1164,8 +1215,12 @@ static void gpmi_execute_command(STMP3770GPMIState* s) {
                 /* Large DMA read: leave data in the page buffer; the DMA
                  * handler will copy it out directly. */
                 if (gpmi_nand_selected_present(s)) {
-                    s->data_count = num_bytes;
-                    s->data_ptr = 0;
+                    if (s->physical_ecc4 && s->nand_cmd == NAND_CMD_READ_1ST)
+                        s->data_count = MIN(s->data_ptr + num_bytes, s->page_buf_size);
+                    else {
+                        s->data_count = num_bytes;
+                        s->data_ptr = 0;
+                    }
                 }
             }
         }
@@ -1641,7 +1696,13 @@ static int stmp3770_gpmi_dma_handler(STMP3770DMAState* dma, int channel, STMP377
 
         if (mode == GPMI_COMMAND_MODE_WRITE && address == GPMI_ADDRESS_DATA &&
             s->nand_cmd == NAND_CMD_PROGRAM_1ST && s->data_dir_write) {
-            s->data_count = MIN(byte_count, s->page_buf_size);
+            s->ecc_program |= (s->eccctrl & GPMI_ECCCTRL_ENABLE_ECC) != 0;
+            s->ecc_program_unsupported |=
+                (s->eccctrl & GPMI_ECCCTRL_ENABLE_ECC) &&
+                (s->eccctrl & (GPMI_ECC_CMD_DECODE_8_BIT << GPMI_ECCCTRL_ECC_CMD_SHIFT));
+            s->data_count =
+                MIN(s->physical_ecc4 && !s->ecc_program ? s->data_ptr + byte_count : byte_count,
+                    s->page_buf_size);
         }
 
         for (n = 0; n < len; n++) {

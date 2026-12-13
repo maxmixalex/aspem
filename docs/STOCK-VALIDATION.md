@@ -58,8 +58,9 @@ WFI state. An ICOLL wake request releases WFI; clearing that request during
 interrupt service does not gate an already running processor. Native tests
 cover this transition and completed debug UART capture.
 
-The CLI accepts an explicitly selected `stmp3770-ecc4` raw NAND layout. It
-reorders a full 65536-page, 2112-byte-per-page backup into the model's decoded
+At this historical checkpoint (before the physical ECC4 backend described
+below), the CLI accepted an explicitly selected `stmp3770-ecc4` raw NAND
+layout. It reordered a full 65536-page, 2112-byte-per-page backup into the model's decoded
 main/OOB representation, preserving the auxiliary and parity bytes. This is a
 functional conversion, **not** an ECC decoder or proof of physical ECC health.
 The functional NAND loader scans the early reserved blocks for NCB/LDLB and
@@ -90,8 +91,9 @@ Slots are relative to the post-boot execution budget; one modeled slot is
 20 ns, not a measured physical CPU cycle. Key taps must be ordered and
 non-overlapping. `keys_completed` counts dispatched press/release events,
 not guest acknowledgements. A shorter initial sequence lost some key events;
-the above slower sequence was verified visually. Exported NAND is a **virtual
-working image** in normalized layout, not a raw physical flash image.
+the above slower sequence was verified visually. At this checkpoint, exported NAND was a **virtual working image** in
+normalized layout. The later physical ECC4 implementation preserves the
+selected input layout instead.
 
 Limitations: the functional loader does not execute the original mask ROM;
 physical ECC correction, Rev 19148 full-NAND boot, arbitrary applications,
@@ -355,3 +357,73 @@ A separate long-suspend trial kept the upstream bus idle for 6.003 s.
 The original firmware still reset its controller before that interval
 ended, so short suspend/resume success does not explain or resolve the
 later shutdown.
+
+## Physical ECC4 NAND and always-on power sources (2026-12-13)
+
+The old raw-to-normalized conversion is superseded for `stmp3770-ecc4`.
+The explicit physical backing copies exactly 65,536 serial pages of 2,112
+bytes, each containing four 512-byte data sectors and 19 metadata bytes,
+with nine ECC bytes following each of those five protected blocks.
+`aspem_machine_create_ecc4` selects this representation without changing
+`AspemMachineConfig`; existing normalized callers remain unchanged.
+`--export-nand` and native NAND reads now preserve the selected backing
+layout. The original source file is read-only. An exported physical image
+is still a virtual working copy, not a qualified physical flashing artifact.
+
+The ECC4 codec implements shortened RS(511,503) over GF(2^9), primitive
+polynomial 0x211, roots 1..8, with little-bit-first packed nine-bit symbols.
+It corrects up to four erroneous symbols per protected block, distinguishes
+all-ones codewords, and verifies the corrected syndromes. Uncorrectable
+blocks remain unchanged and are reported through ECC8 STATUS0/STATUS1;
+boot reads reject uncorrectable payload. Physical page reads correct in a
+separate buffer without rewriting parity or raw storage. Full ECC4 page
+programs encode the 2,067 logical bytes before NAND one-way programming;
+raw serial accesses preserve column offsets, spare and parity bytes.
+Block erase restores the physical bytes to FF. ECC8 requests are rejected
+in this physical ECC4 geometry. Partial ECC page programming, complete
+bad-block management, analog NAND timing and other geometries are not
+qualified. Reed-Solomon has a finite correction radius, not a guarantee
+of detecting every possible higher-weight corruption.
+
+On a private Rev 17818 backup, independent offline syndrome scanning
+found 52,493 clean codewords, 275,185 erased codewords and two single-symbol
+errors among 327,680 protected blocks. Both errors were corrected on read;
+no uncorrectable block was observed. One error was in the previously
+rejected first SB copy. The first copy now passes the original SB integrity
+checks and executes all 18 boot commands, including its returning CALL.
+No integrity check was bypassed. The original source SHA-256 was unchanged.
+No proprietary NAND content or user history is included in the repository.
+
+The previous HOME calculation command now boots directly from physical
+NAND without a conversion step. 161 raw pages changed in that trial;
+415 programmed codewords passed all ECC checks and 390 were erased.
+A subsequent native session computed 2+3, executed the original OFF sequence,
+observed an unchanged guest instruction count over four virtual seconds,
+and woke with ON/C. The HOME result was preserved. A fresh process
+loaded the exported after-OFF physical image and reproduced the same
+256x128 HOME frame byte-for-byte after HOME. Cold USB enumeration and
+suspend/resume also remained successful at 881,449,900 ns.
+
+RTC alarm wake (ALARM_EN and ALARM_WAKE_EN with latched ALARM_WAKE),
+AUTO_RESTART after approximately 180 ms off, and a 100 ms stable board
+VBUS input now use the ordinary functional NAND/ROM power-cycle path.
+Removing VBUS before its qualification deadline cancels that wake.
+Synthetic regressions verify alarm/restart flags, wake deadlines and
+execution-budget accounting across wake. The always-on RTC and board
+VBUS qualifier advance during shutdown; CPU and digital timers do not.
+This is a functional event model rather than analog regulator sequencing.
+The original stock ON/C lifecycle was tested on the physical NAND; the
+new RTC and VBUS wake sources are native-contract tested, not qualified
+on an actual calculator or by original OS alarm configuration.
+
+USB follow-up: the documented Prime-style ready command transported in a
+standard HID output report was accepted by EP0 but did not produce an
+application reply before the early USB session shut down. This is not
+proof that the correct 39gII protocol was used. A read-only MMIO trace on
+physical NAND established that the normal OS initializes host mode after
+its early device-mode window and disables its OTG ID-change interrupt.
+HOME hot-plug runs the VBUS power transition but does not enter device
+mode. No forced mode changes, guest patches, or simulated application
+responses were introduced. Sustained normal-OS PC connectivity and file
+exchange remain unresolved. The physical NAND and power improvements do
+not qualify them.

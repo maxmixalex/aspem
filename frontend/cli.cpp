@@ -31,7 +31,7 @@ void usage(std::ostream& out) {
            "  --chip-id NUMBER         Override the modeled DIGCTL chip identity\n"
            "  --entry NUMBER           SRAM entry address (bit 0 selects Thumb)\n"
            "  --frame FILE             Export LCD PGM (also on a diagnostic stop)\n"
-           "  --export-nand FILE       Export virtual NAND to a new file\n"
+           "  --export-nand FILE       Export virtual NAND in its selected layout\n"
            "  --help / --version\n"
            "All source images are read-only; STEPS counts functional execution slots.\n";
 }
@@ -332,25 +332,6 @@ void write_frame(const std::filesystem::path& path, const Frame& pixels) {
         throw std::runtime_error("Cannot export LCD");
 }
 
-/* Reorder only the bytes of each raw 2048+64 page. The four 9-byte
- * parity fields and the final 28-byte auxiliary area are preserved.
- * This is not an ECC checker or encoder. */
-void normalize_raw_nand(std::vector<uint8_t>& image) {
-    constexpr size_t page_size = 2112;
-    if (image.size() != 65536 * page_size)
-        throw std::invalid_argument("Raw STMP3770 NAND must contain exactly 65536 pages");
-    std::array<uint8_t, page_size> page{};
-    for (size_t offset = 0; offset < image.size(); offset += page_size) {
-        auto dst = image.begin() + static_cast<std::ptrdiff_t>(offset);
-        std::copy_n(dst, page_size, page.begin());
-        for (size_t sector = 0; sector < 4; sector++) {
-            std::copy_n(page.begin() + sector * 521, 512, dst + sector * 512);
-            std::copy_n(page.begin() + sector * 521 + 512, 9, dst + 2076 + sector * 9);
-        }
-        std::copy_n(page.begin() + 2084, 28, dst + 2048);
-    }
-}
-
 Result execute(const Options& options) {
     Result result;
     result.slots_requested = options.steps;
@@ -360,8 +341,10 @@ Result execute(const Options& options) {
             options.image, options.kind == aspem::ImageKind::Nand ? max_nand : 16ULL * 1024 * 1024);
         auto nand = options.nand.empty() ? std::vector<uint8_t>{}
                                          : aspem::read_image(options.nand, max_nand);
-        if (options.nand_format == "stmp3770-ecc4")
-            normalize_raw_nand(options.kind == aspem::ImageKind::Nand ? bytes : nand);
+        const bool physical_ecc4 = options.nand_format == "stmp3770-ecc4";
+        if (physical_ecc4 &&
+            (options.kind == aspem::ImageKind::Nand ? bytes : nand).size() != size_t{65536} * 2112)
+            throw std::invalid_argument("Raw STMP3770 NAND must contain exactly 65536 pages");
         AspemMachineConfig config{};
         config.nand_profile = options.profile.c_str();
         config.chip_id = options.chip_id;
@@ -372,7 +355,8 @@ Result execute(const Options& options) {
             config.nand_image = nand.data();
             config.nand_size = nand.size();
         }
-        machine.reset(aspem_machine_create(&config));
+        machine.reset(physical_ecc4 ? aspem_machine_create_ecc4(&config)
+                                    : aspem_machine_create(&config));
         if (!machine)
             throw std::runtime_error("Cannot create virtual calculator");
         if (options.usb_enumerate && !aspem_machine_set_usb_connected(machine.get(), true))

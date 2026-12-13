@@ -4,6 +4,7 @@
  */
 #include "machine_internal.h"
 #include "aspem/machine.h"
+#include "aspem/ecc4.h"
 #include "hw/block/stmp3770_gpmi.h"
 #include "hw/misc/stmp3770_ocotp.h"
 #include "soc_map.h"
@@ -375,7 +376,18 @@ static bool nand_page(const STMP3770GPMIState* nand, uint32_t page, uint8_t* buf
     uint64_t offset = (uint64_t)page * stride;
     if (offset + 2048 > nand->storage_size)
         return false;
-    memcpy(buf, nand->storage + offset, 2048);
+    if (nand->physical_ecc4) {
+        uint8_t logical[ASPEM_ECC4_LOGICAL_PAGE], status[ASPEM_ECC4_BLOCKS];
+        if (offset + ASPEM_ECC4_RAW_PAGE > nand->storage_size)
+            return false;
+        aspem_ecc4_decode_page(nand->storage + offset, logical, status);
+        for (unsigned i = 0; i < 4; ++i)
+            if (status[i] == ASPEM_ECC4_UNCORRECTABLE)
+                return false;
+        memcpy(buf, logical, 2048);
+    } else {
+        memcpy(buf, nand->storage + offset, 2048);
+    }
     return true;
 }
 /* This is a functional lookup over the reserved boot metadata region, not

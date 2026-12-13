@@ -48,8 +48,11 @@ This is a development candidate, not a claim of full original-OS compatibility.
 The functional SB loader validates original SB1.1 image integrity under the
 modeled reset configuration and executes bounded guest CALL/JUMP operations.
 It is not a hardware secure-boot implementation. Exact ARM926 cache/MMU corner cases,
-Jazelle, real boot-ROM/stock-OS boot, physical NAND ECC, USB host-side file
-transfer, sound/serial host transport, snapshots and debugger functionality
-remain unqualified or unimplemented. Model instruction time is functional,
+Jazelle, execution of the original mask ROM, arbitrary stock applications,
+ECC8 NAND, USB host-side file transfer, sound/serial host transport, snapshots
+and debugger functionality remain unqualified or unimplemented. Original
+Rev 17818 HOME, power-cycle persistence, physical ECC4 NAND and cold USB
+enumeration/suspend-resume have been verified against a private backup; see
+docs/STOCK-VALIDATION.md for the exact scope. Model instruction time is functional,
 not cycle-accurate. The Qt UI is an initial calculator interface, not the
 full Emu98 workbench. See docs/DEVELOPMENT.md and LICENSES.md.

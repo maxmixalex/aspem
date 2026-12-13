@@ -277,4 +277,5 @@ bool native_bus_write(void*, uint32_t, unsigned, uint32_t);
 void native_advance(NativeMachine*, uint64_t);
 void native_refresh_deadline(NativeMachine*);
 void native_request_poweroff(void);
+bool native_request_poweron(void);
 #endif

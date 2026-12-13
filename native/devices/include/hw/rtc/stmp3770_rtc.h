@@ -43,7 +43,8 @@ struct STMP3770RTCState {
     uint32_t analog_seconds;
     uint32_t analog_alarm;
     uint32_t analog_persistent[STMP3770_RTC_NUM_PERSISTENT];
-    bool analog_initialized;
+    bool analog_initialized, power_off;
+    unsigned off_msec;
     uint16_t analog_msec_phase;
     uint8_t msec_resolution_phase;
     uint8_t copy_to_shadow;

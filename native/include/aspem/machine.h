@@ -32,6 +32,10 @@ bool aspem_machine_read_nand(const AspemMachine* machine, size_t offset, uint8_t
 #define ASPEM_LCD_WIDTH 256
 #define ASPEM_LCD_HEIGHT 128
 AspemMachine* aspem_machine_create(const AspemMachineConfig* config);
+/* Explicit physical 65536 x 2112-byte STMP3770 ECC4 serial NAND backing.
+ * The source is copied. NAND read/export APIs preserve this physical layout.
+ * The ordinary constructor continues accepting decoded data/OOB images. */
+AspemMachine* aspem_machine_create_ecc4(const AspemMachineConfig* config);
 void aspem_machine_destroy(AspemMachine* machine);
 bool aspem_machine_load_sram(AspemMachine* machine, const uint8_t* data, size_t length,
                              uint32_t entry);

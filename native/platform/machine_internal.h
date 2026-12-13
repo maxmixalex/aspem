@@ -44,6 +44,8 @@ struct NativeMachine {
     NativeSerial serial[2];
     bool irq, fiq, reset_pending, timer_fault;
     bool power_off_pending, powered_off, boot_from_nand, on_pressed;
+    bool physical_ecc4, power_on_pending, usb_connected;
+    QEMUTimer* vbus_wake_timer;
     unsigned unknown_mmio;
     struct NativeIrq cpu_inputs[4], or_inputs[4];
     bool clock_permitted, icoll_busy, or_levels[4];

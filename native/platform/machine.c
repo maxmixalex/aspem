@@ -205,6 +205,8 @@ static void digital_reset(void* opaque) {
 static void reset_machine(NativeMachine* m) {
     m->powered_off = false;
     m->power_off_pending = false;
+    m->power_on_pending = false;
+    timer_del(m->vbus_wake_timer);
     m->irq = m->fiq = false;
     m->clock_permitted = true;
     m->icoll_busy = false;
@@ -229,6 +231,18 @@ static void reset_machine(NativeMachine* m) {
         uart->cr = 0x301;
     }
     native_refresh_deadline(m);
+}
+static void vbus_poweron(void* opaque) {
+    NativeMachine* m = opaque;
+    if (m->usb_connected)
+        native_request_poweron();
+}
+static void schedule_vbus_wake(NativeMachine* m) {
+    /* Functional VDD5V valid qualification (STMP3770 RM 29.4.1).
+     * Removal before 100 ms cancels the event. Regulator ramp is abstracted. */
+    timer_del(m->vbus_wake_timer);
+    if (m->powered_off && m->usb_connected && m->now <= INT64_MAX - 100000000)
+        timer_mod(m->vbus_wake_timer, (int64_t)m->now + 100000000);
 }
 static void connect(NativeMachine* m, DeviceState* d, unsigned out, unsigned irq) {
     native_connect(d, out, native_input(m->icoll, NULL, irq));
@@ -293,6 +307,7 @@ static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
     STMP3770_USB(usb)->power = STMP3770_POWER(power);
     STMP3770GPMIState* nand = STMP3770_GPMI(gpmi);
     nand->nand_profile = m->nand_profile;
+    nand->physical_ecc4 = m->physical_ecc4;
     if (config->chip_id)
         native_digctl_chip_id(STMP3770_DIGCTL(dig), config->chip_id);
     if (config->nand_size)
@@ -377,15 +392,19 @@ static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
     STMP3770RTCState* clock = STMP3770_RTC(m->rtc);
     clock->tick->timer->always_on = true;
     clock->copy_timer->always_on = true;
+    m->vbus_wake_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, vbus_poweron, m);
+    m->vbus_wake_timer->always_on = true;
     reset_machine(m);
     return true;
 }
-AspemMachine* aspem_machine_create(const AspemMachineConfig* config) {
+static AspemMachine* create_machine(const AspemMachineConfig* config, bool physical_ecc4) {
     const AspemMachineConfig def = {0};
     if (!config)
         config = &def;
     if (config->dram_bytes > 128 * MiB || config->nand_size > 256 * MiB ||
         (config->nand_size && !config->nand_image))
+        return NULL;
+    if (physical_ecc4 && config->nand_size != (size_t)65536 * 2112)
         return NULL;
     const char* profile = config->nand_profile;
     if (profile && strcmp(profile, "legacy") && strcmp(profile, "k9f1g08u0d-cs0") &&
@@ -394,6 +413,7 @@ AspemMachine* aspem_machine_create(const AspemMachineConfig* config) {
     NativeMachine* m = calloc(1, sizeof(*m));
     if (!m)
         return NULL;
+    m->physical_ecc4 = physical_ecc4;
     m->next_deadline = UINT64_MAX;
     m->boot_entry = STMP3770_ROM_ADDR;
     m->boot_high = true;
@@ -423,6 +443,12 @@ AspemMachine* aspem_machine_create(const AspemMachineConfig* config) {
         return NULL;
     }
     return m;
+}
+AspemMachine* aspem_machine_create(const AspemMachineConfig* config) {
+    return create_machine(config, false);
+}
+AspemMachine* aspem_machine_create_ecc4(const AspemMachineConfig* config) {
+    return create_machine(config, true);
 }
 void aspem_machine_destroy(AspemMachine* m) {
     if (!m)
@@ -483,15 +509,29 @@ static void finish_power_off(NativeMachine* m) {
     m->powered_off = true;
     stmp3770_rtc_power_off(STMP3770_RTC(m->rtc));
     m->irq = m->fiq = false;
+    schedule_vbus_wake(m);
     native_refresh_deadline(m);
+}
+/* Same power-cycle path for the ON key and always-on hardware sources. */
+static bool wake_from_poweroff(NativeMachine* m) {
+    if (m->boot_from_nand)
+        return aspem_machine_boot_nand(m, NULL);
+    if (m->rom_size) {
+        native_enter(m);
+        reset_machine(m);
+        native_leave(m);
+    }
+    return true;
 }
 static bool complete(NativeMachine* m, bool ok) {
     finish_power_off(m);
     if (m->reset_pending)
         reset_machine(m);
     bool success = ok && !m->timer_fault;
+    bool wake = m->power_on_pending;
+    m->power_on_pending = false;
     native_leave(m);
-    return success;
+    return success && (!wake || wake_from_poweroff(m));
 }
 bool aspem_machine_read(AspemMachine* m, uint32_t a, unsigned w, uint32_t* v) {
     if (!m)
@@ -508,9 +548,14 @@ bool aspem_machine_write(AspemMachine* m, uint32_t a, unsigned w, uint32_t v) {
 bool aspem_machine_advance(AspemMachine* m, uint64_t ns) {
     if (!m || ns > INT64_MAX - m->now)
         return false;
-    native_enter(m);
-    native_advance(m, m->now + ns);
-    return complete(m, true);
+    uint64_t target = m->now + ns;
+    do {
+        native_enter(m);
+        native_advance(m, target);
+        if (!complete(m, true))
+            return false;
+    } while (m->now < target);
+    return true;
 }
 bool aspem_machine_next_event(AspemMachine* m) {
     if (!m || m->next_deadline == UINT64_MAX)
@@ -530,10 +575,18 @@ bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
                 ok = false;
                 break;
             }
-            native_advance(m, m->now + steps * 20);
-            m->ticks += steps;
-            m->gated_slots += steps;
-            break;
+            uint64_t start = m->now;
+            native_advance(m, start + steps * 20);
+            uint64_t used = MIN(steps, (m->now - start + 19) / 20);
+            m->ticks += used;
+            m->gated_slots += used;
+            steps -= used;
+            if (!m->power_on_pending)
+                break;
+            if (!complete(m, true))
+                return false;
+            native_enter(m);
+            continue;
         }
         --steps;
         /* STMP3770 RM 1.04, 5.2.4: INTERRUPT_WAIT permits gating only
@@ -555,6 +608,11 @@ bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
         finish_power_off(m);
         native_advance(m, m->now + 20);
         ++m->ticks;
+        if (m->power_on_pending) {
+            if (!complete(m, true))
+                return false;
+            native_enter(m);
+        }
         if (m->reset_pending)
             reset_machine(m);
     }
@@ -611,17 +669,8 @@ bool aspem_machine_key(AspemMachine* m, unsigned key, bool pressed) {
     if (key == 80) {
         bool wake = pressed && !m->on_pressed && m->powered_off;
         m->on_pressed = pressed;
-        if (wake && m->boot_from_nand) {
-            /* Reboot from the in-memory, guest-modified NAND, never from
-             * the original host file. This is the same functional loader
-             * used for initial NAND boot, not an OS-specific resume hook. */
-            if (!aspem_machine_boot_nand(m, NULL))
-                return false;
-        } else if (wake && m->rom_size) {
-            native_enter(m);
-            reset_machine(m);
-            native_leave(m);
-        }
+        if (wake && !wake_from_poweroff(m))
+            return false;
     }
     native_enter(m);
     stmp3770_pinctrl_set_key(STMP3770_PINCTRL(m->pinctrl), key, pressed);
@@ -635,6 +684,10 @@ bool aspem_machine_set_usb_connected(AspemMachine* m, bool connected) {
     if (!power || !phy)
         return false;
     native_enter(m);
+    bool changed = m->usb_connected != connected;
+    m->usb_connected = connected;
+    if (changed)
+        schedule_vbus_wake(m);
     qemu_set_irq(power, connected);
     qemu_set_irq(phy, connected);
     stmp3770_usb_set_host_connected(STMP3770_USB(device_at(m, STMP3770_USB_ADDR)), connected);

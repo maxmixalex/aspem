@@ -210,6 +210,10 @@ void native_advance(NativeMachine* m, uint64_t target) {
         selected->armed = false;
         native_refresh_deadline(m);
         selected->callback(selected->opaque);
+        /* Power-on executes outside the active device callback and native
+         * context. Stop exactly at the always-on wake event. */
+        if (m->power_on_pending)
+            return;
         if (m->now > target)
             target = m->now;
     }
@@ -223,6 +227,13 @@ void qemu_clock_advance_virtual_time(int64_t t) {
 void native_request_poweroff(void) {
     g_assert(current);
     current->power_off_pending = true;
+}
+bool native_request_poweron(void) {
+    g_assert(current);
+    if (!current->powered_off || (!current->boot_from_nand && !current->rom_size))
+        return false;
+    current->power_on_pending = true;
+    return true;
 }
 void qemu_system_reset_request(int cause) {
     (void)cause;

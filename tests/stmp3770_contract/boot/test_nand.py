@@ -108,3 +108,73 @@ async def test_nand_poweroff_and_on_edge(tmp_path):
         assert await machine.readl(0x8005C030) == seconds + 2
         assert machine.lib.aspem_machine_key(machine.handle, 80, False)
         assert path.read_bytes() == original
+
+
+@pytest.mark.asyncio
+async def test_always_on_power_sources(tmp_path):
+    """Analog alarm, automatic restart and stable VBUS boot from NAND."""
+    path = tmp_path / "wake-sources.bin"
+    original = build_nand_boot_image(
+        build_sb_image(
+            struct.pack("<I", 0xEAFFFFFE), load_addr=0x1000, jump_addr=0x1000, jump_arg=0
+        )
+    )
+    path.write_bytes(original)
+    args = [
+        "-M",
+        "stmp3770,boot-lcd-rs=1,boot-lcd-data=0xC",
+        "-drive",
+        f"if=none,format=raw,file={path}",
+    ]
+    async with with_machine(args) as machine:
+        rtc = 0x8005C000
+
+        async def off():
+            await machine.writel(0x1000, 0)
+            await machine.writew(0x800440E2, 0x3E77)
+            await machine.writel(0x800440E0, 3)
+            assert machine.lib.aspem_machine_powered_off(machine.handle)
+
+        def powered_off():
+            return machine.lib.aspem_machine_powered_off(machine.handle)
+
+        await machine.clock_step(10_000_000)
+        now = await machine.readl(rtc + 0x30)
+        await machine.writel(rtc + 0x40, now + 2)
+        await machine.writel(rtc + 0x64, 6)
+        await machine.clock_step(3_000_000)
+        await off()
+        await machine.clock_step(1_000_000_000)
+        assert powered_off()
+        await machine.clock_step(1_100_000_000)
+        assert not powered_off()
+        assert await machine.readl(0x1000) == 0xEAFFFFFE
+        await machine.clock_step(3_000_000)
+        assert (await machine.readl(rtc + 0x60)) & 0x80
+        await machine.writel(rtc + 0x68, 0x86)
+        await machine.writel(rtc + 0x64, 1 << 17)
+        await machine.clock_step(3_000_000)
+        await off()
+        await machine.clock_step(170_000_000)
+        assert powered_off()
+        await machine.clock_step(20_000_000)
+        assert not powered_off()
+        assert await machine.readl(0x1000) == 0xEAFFFFFE
+        await machine.clock_step(3_000_000)
+        assert not ((await machine.readl(rtc + 0x60)) & 0x80)
+        await machine.writel(rtc + 0x68, 1 << 17)
+        await machine.clock_step(3_000_000)
+        await off()
+        assert machine.lib.aspem_machine_set_usb_connected(machine.handle, True)
+        await machine.clock_step(90_000_000)
+        assert powered_off()
+        assert machine.lib.aspem_machine_set_usb_connected(machine.handle, False)
+        await machine.clock_step(20_000_000)
+        assert powered_off()
+        assert machine.lib.aspem_machine_set_usb_connected(machine.handle, True)
+        slots = machine.lib.aspem_machine_slots(machine.handle)
+        assert machine.lib.aspem_machine_run(machine.handle, 6_000_000)
+        assert not powered_off()
+        assert machine.lib.aspem_machine_slots(machine.handle) == slots + 6_000_000
+        assert await machine.readl(0x1000) == 0xEAFFFFFE
+        assert machine.lib.aspem_machine_set_usb_connected(machine.handle, False)

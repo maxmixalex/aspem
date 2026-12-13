@@ -1,15 +1,171 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "aspem/machine.h"
+#include "aspem/ecc4.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <vector>
 static void check(bool value, const char* msg) {
     if (!value) {
         std::fprintf(stderr, "FAIL: %s\n", msg);
         std::exit(1);
     }
+}
+static void test_ecc4_codec() {
+    // Deterministic fixture vectors; no proprietary NAND bytes.
+    for (size_t size : {size_t{19}, size_t{512}}) {
+        std::vector<uint8_t> data(size);
+        for (size_t i = 0; i < size; ++i)
+            data[i] = static_cast<uint8_t>(i * 37 + 0xa5);
+        const auto original = data;
+        const std::array<uint8_t, 9> expected =
+            size == 19
+                ? std::array<uint8_t, 9>{0x4b, 0x28, 0xe0, 0x3d, 0x95, 0x39, 0x14, 0x85, 0x83}
+                : std::array<uint8_t, 9>{0x60, 0xb3, 0x49, 0x96, 0x4b, 0x24, 0x5e, 0x14, 0xd8};
+        std::array<uint8_t, 9> parity{};
+        check(aspem_ecc4_encode(data.data(), size, parity.data()) && parity == expected,
+              "ECC4 known parity vector");
+        check(aspem_ecc4_decode(data.data(), size, parity.data()) == 0, "ECC4 clean word");
+        for (unsigned errors = 1; errors <= 4; ++errors) {
+            data = original;
+            parity = expected;
+            // Distinct symbols including one parity symbol.
+            parity[0] ^= 1;
+            for (unsigned i = 1; i < errors; ++i)
+                data[i * 2] ^= 1;
+            check(aspem_ecc4_decode(data.data(), size, parity.data()) == errors &&
+                      data == original && parity == expected,
+                  "ECC4 corrects data and parity");
+        }
+        for (unsigned i = 0; i < 5; ++i)
+            data[i * 2] ^= 1;
+        const auto corrupt = data;
+        check(aspem_ecc4_decode(data.data(), size, parity.data()) == ASPEM_ECC4_UNCORRECTABLE &&
+                  data == corrupt && parity == expected,
+              "ECC4 uncorrectable leaves bytes intact");
+        data.assign(size, 0xff);
+        parity.fill(0xff);
+        check(aspem_ecc4_decode(data.data(), size, parity.data()) == ASPEM_ECC4_ERASED,
+              "ECC4 erased word distinguished from correct data");
+    }
+}
+static void test_physical_nand() {
+    constexpr uint32_t gpmi = 0x8000c000, ecc8 = 0x80008000;
+    constexpr uint32_t run = 1U << 29, byte = 1U << 23;
+    constexpr uint32_t payload = 0x10000, aux = 0x11000;
+    std::array<uint8_t, ASPEM_ECC4_LOGICAL_PAGE> logical{};
+    for (size_t i = 0; i < logical.size(); ++i)
+        logical[i] = static_cast<uint8_t>(i * 37 + 0xa5);
+    std::array<uint8_t, ASPEM_ECC4_RAW_PAGE> raw{};
+    aspem_ecc4_encode_page(logical.data(), raw.data());
+    std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> m(nullptr,
+                                                                      &aspem_machine_destroy);
+    {
+        std::vector<uint8_t> backing(65536ULL * ASPEM_ECC4_RAW_PAGE, 0xff);
+        std::copy(raw.begin(), raw.end(), backing.begin());
+        backing[0] ^= 1;
+        std::copy(raw.begin(), raw.end(), backing.begin() + ASPEM_ECC4_RAW_PAGE);
+        for (unsigned i = 0; i < 5; ++i)
+            backing[ASPEM_ECC4_RAW_PAGE + i * 2] ^= 1;
+        AspemMachineConfig config{};
+        config.nand_profile = "h27u1g8f2b-cs0";
+        config.nand_image = backing.data();
+        config.nand_size = backing.size();
+        m.reset(aspem_machine_create_ecc4(&config));
+    }
+    check(bool(m), "physical NAND creation");
+    auto wr = [&](uint32_t addr, uint32_t value, unsigned width = 4) {
+        check(aspem_machine_write(m.get(), addr, width, value), "physical NAND write");
+    };
+    auto rd = [&](uint32_t addr, unsigned width = 4) {
+        uint32_t value = 0;
+        check(aspem_machine_read(m.get(), addr, width, &value), "physical NAND read");
+        return value;
+    };
+    auto send = [&](const uint8_t* bytes, size_t size, unsigned address) {
+        for (size_t i = 0; i < size; ++i)
+            wr(gpmi + 0xa0, bytes[i], 1);
+        wr(gpmi, run | byte | (address << 17) | (1U << 16) | static_cast<uint32_t>(size));
+    };
+    auto command = [&](uint8_t cmd) { send(&cmd, 1, 1); };
+    auto row_command = [&](uint8_t cmd, unsigned row, unsigned col = 0) {
+        const std::array<uint8_t, 5> cmd_addr{
+            cmd, static_cast<uint8_t>(col), static_cast<uint8_t>(col >> 8),
+            static_cast<uint8_t>(row), static_cast<uint8_t>(row >> 8)};
+        send(cmd_addr.data(), cmd_addr.size(), 1);
+    };
+    auto ecc_read = [&](unsigned row, uint32_t control = 0x110f) {
+        wr(ecc8 + 8, 1);
+        row_command(0, row);
+        command(0x30);
+        wr(gpmi + 0x40, payload);
+        wr(gpmi + 0x50, aux);
+        wr(gpmi + 0x20, control);
+        wr(gpmi, run | byte | (1U << 24) | ASPEM_ECC4_RAW_PAGE);
+    };
+    wr(gpmi, byte);
+    wr(ecc8, 0);
+    ecc_read(0);
+    check(rd(ecc8 + 0x20) == 0xcccc0001 && (rd(ecc8 + 0x10) & 0x1c) == 8,
+          "physical ECC reports correction in selected sector");
+    for (unsigned i = 0; i < 2048; ++i)
+        check(rd(payload + i, 1) == logical[i], "physical ECC corrected payload");
+    for (unsigned i = 0; i < 19; ++i)
+        check(rd(aux + i, 1) == logical[2048 + i], "physical ECC preserves auxiliary bytes");
+    std::array<uint8_t, ASPEM_ECC4_RAW_PAGE> readback{};
+    check(aspem_machine_read_nand(m.get(), 0, readback.data(), readback.size()) &&
+              readback[0] == (raw[0] ^ 1),
+          "read correction does not rewrite raw NAND");
+    ecc_read(1);
+    check((rd(ecc8 + 0x20) & 15) == 14 && (rd(ecc8 + 0x10) & 4),
+          "physical ECC reports uncorrectable sector");
+    ecc_read(2);
+    check(rd(ecc8 + 0x20) == 0xccccffff && (rd(ecc8 + 0x10) & 0xf10) == 0xf10,
+          "physical ECC reports erased data and auxiliary");
+    ecc_read(0, 0x510f);
+    check((rd(ecc8 + 0x20) & 15) == 14 && (rd(ecc8 + 0x10) & 4),
+          "ECC8 request cannot silently decode an ECC4 physical page");
+    // Program a complete data+aux stream; parity must be generated by GPMI.
+    wr(gpmi + 0x20, 0);
+    row_command(0x80, 2);
+    wr(gpmi + 0x20, 0x3000);
+    for (size_t i = 0; i < logical.size(); i += 64)
+        send(logical.data() + i, std::min(size_t{64}, logical.size() - i), 0);
+    wr(gpmi + 0x20, 0);
+    command(0x10);
+    check(aspem_machine_read_nand(m.get(), 2 * ASPEM_ECC4_RAW_PAGE, readback.data(),
+                                  readback.size()) &&
+              readback == raw,
+          "GPMI generates physical ECC4 on programming");
+    row_command(0x80, 3);
+    wr(gpmi + 0x20, 0x7000);
+    for (size_t i = 0; i < logical.size(); i += 64)
+        send(logical.data() + i, std::min(size_t{64}, logical.size() - i), 0);
+    wr(gpmi + 0x20, 0);
+    command(0x10);
+    check(aspem_machine_read_nand(m.get(), 3 * ASPEM_ECC4_RAW_PAGE, readback.data(),
+                                  readback.size()) &&
+              std::all_of(readback.begin(), readback.end(), [](uint8_t v) { return v == 0xff; }),
+          "unsupported ECC8 program cannot alter physical ECC4 storage");
+    // Serial column accesses include spare/parity bytes; raw programming
+    // clears bits at the selected column without regenerating ECC.
+    row_command(0x80, 2, 2110);
+    const std::array<uint8_t, 2> mask{0x00, 0x55};
+    send(mask.data(), mask.size(), 0);
+    command(0x10);
+    row_command(0, 2, 2110);
+    command(0x30);
+    wr(gpmi, run | byte | (1U << 24) | 2);
+    check(rd(gpmi + 0xa0, 1) == 0 && rd(gpmi + 0xa0, 1) == (raw[2111] & 0x55),
+          "serial NAND column accesses include physical spare bytes");
+    const std::array<uint8_t, 3> erase{0x60, 2, 0};
+    send(erase.data(), erase.size(), 1);
+    command(0xd0);
+    ecc_read(2);
+    check(rd(ecc8 + 0x20) == 0xccccffff, "physical erase restores ECC erased state");
 }
 static void test_usb_host(AspemMachine* m) {
     constexpr uint32_t usb = 0x80080000;
@@ -421,6 +577,9 @@ int main() {
           "explicit boot restarts SRAM machine");
     check(!aspem_machine_powered_off(machine.get()), "explicit boot clears poweroff");
     test_usb_host(machine.get());
+    machine.reset();
+    test_ecc4_codec();
+    test_physical_nand();
     std::puts(
         "PASS: native SoC, SRAM mirror, DFLPT, ROM protection, ARM926, timer, LCD, USB and input");
 }

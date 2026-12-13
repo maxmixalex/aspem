@@ -221,6 +221,7 @@ struct STMP3770GPMIState {
     char* nand_profile;
     bool single_chip_profile;
     bool hynix_profile;
+    bool physical_ecc4;
     uint32_t page_size;
     uint32_t pages_per_block;
     uint32_t num_blocks;
@@ -264,6 +265,7 @@ struct STMP3770GPMIState {
     uint32_t data_count;
     uint32_t data_ptr;
     bool data_dir_write;
+    bool ecc_program, ecc_program_unsupported;
 
     /* Page buffer */
     uint8_t* page_buf;
