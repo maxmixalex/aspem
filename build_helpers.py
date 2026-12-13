@@ -3,7 +3,11 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
+
+PathLike = str | os.PathLike[str]
+ImportReader = Callable[[Path], list[str]]
 
 WINDOWS_SYSTEM_DLLS = {
     "cfgmgr32.dll",
@@ -44,7 +48,7 @@ WINDOWS_SYSTEM_DLLS = {
 }
 
 
-def to_msys_path(path):
+def to_msys_path(path: PathLike) -> str:
     """Convert a Windows drive path to the MSYS2 /d/... form."""
     path_text = os.fspath(path).replace("\\", "/")
     match = re.match(r"^([A-Za-z]):/?(.*)$", path_text)
@@ -58,7 +62,7 @@ def to_msys_path(path):
     return f"/{drive}"
 
 
-def parse_objdump_dll_names(output):
+def parse_objdump_dll_names(output: str) -> list[str]:
     """Extract imported DLL names from objdump -p output."""
     names = []
     for line in output.splitlines():
@@ -68,14 +72,14 @@ def parse_objdump_dll_names(output):
     return names
 
 
-def input_fingerprint(paths):
+def input_fingerprint(paths: Iterable[PathLike]) -> str:
     """Return a stable content fingerprint for files and directory trees."""
-    files = {}
+    files: dict[str, Path] = {}
 
     for entry in paths:
         path = Path(os.fspath(entry))
         if path.is_file():
-            candidates = [path]
+            candidates: Iterable[Path] = [path]
         elif path.is_dir():
             candidates = (child for child in path.rglob("*") if child.is_file())
         else:
@@ -96,7 +100,7 @@ def input_fingerprint(paths):
     return digest.hexdigest()
 
 
-def _find_in_path(name, path_env):
+def _find_in_path(name: str, path_env: str) -> Path | None:
     for directory in (path_env or "").split(os.pathsep):
         if not directory:
             continue
@@ -106,8 +110,9 @@ def _find_in_path(name, path_env):
     return None
 
 
-def resolve_windows_dll_dependencies(dependency_names, path_env,
-                                     import_reader=None):
+def resolve_windows_dll_dependencies(
+    dependency_names: Iterable[str], path_env: str, import_reader: ImportReader | None = None
+) -> list[Path]:
     """Resolve non-system DLL imports from PATH, including transitive imports."""
     resolved = []
     queued = list(dependency_names or [])
@@ -137,7 +142,7 @@ def resolve_windows_dll_dependencies(dependency_names, path_env,
     return resolved
 
 
-def runtime_path_entries_for_bash(bash):
+def runtime_path_entries_for_bash(bash: PathLike) -> list[str]:
     """Infer MSYS2/Git runtime directories from a compatible bash path."""
     bash_path = Path(bash).resolve()
     parent = bash_path.parent
@@ -179,7 +184,7 @@ def runtime_path_entries_for_bash(bash):
     return entries
 
 
-def prepend_path_entries(path_env, entries):
+def prepend_path_entries(path_env: str, entries: Iterable[str]) -> str:
     """Prepend unique path entries while preserving their original order."""
     combined = []
     seen = set()
@@ -198,7 +203,7 @@ def prepend_path_entries(path_env, entries):
     return os.pathsep.join(combined)
 
 
-def find_executable(name, path_env=None):
+def find_executable(name: str, path_env: str | None = None) -> str:
     """Resolve an executable from an explicit PATH-like string."""
     path = os.environ.get("PATH", "") if path_env is None else path_env
     resolved = shutil.which(name, path=path)
@@ -207,19 +212,23 @@ def find_executable(name, path_env=None):
     raise FileNotFoundError(f"Executable not found in PATH: {name}")
 
 
-def collect_release_files(build_dir, dependency_names=None,
-                          path_env=None, os_name=None, import_reader=None,
-                          binary_dest_name=None, dependency_dest_dir=None):
+def collect_release_files(
+    build_dir: PathLike, dependency_names: Iterable[str] | None = None,
+    path_env: str | None = None, os_name: str | None = None,
+    import_reader: ImportReader | None = None, binary_dest_name: PathLike | None = None,
+    dependency_dest_dir: PathLike | None = None,
+) -> list[tuple[Path, Path]]:
     """Return (source, relative_dest) files needed by the runnable release dir."""
     build_path = Path(build_dir)
     dependency_names = dependency_names or []
     path_env = os.environ.get("PATH", "") if path_env is None else path_env
     os_name = os.name if os_name is None else os_name
     binary_name = "qemu-system-arm.exe" if os_name == "nt" else "qemu-system-arm"
-    files = []
-    seen = set()
+    files: list[tuple[Path, Path]] = []
+    seen: set[str] = set()
 
-    def add_file(path, dest_name=None, dest_dir=None):
+    def add_file(path: Path, dest_name: PathLike | None = None,
+                 dest_dir: PathLike | None = None) -> None:
         dest = Path(dest_name or path.name)
         if dest_dir and len(dest.parts) == 1:
             dest = Path(dest_dir) / dest
@@ -246,11 +255,11 @@ def collect_release_files(build_dir, dependency_names=None,
     return files
 
 
-def _path_bash_candidates(path):
+def _path_bash_candidates(path: str) -> Iterator[str]:
     names = ("bash.exe", "bash") if os.name == "nt" else ("bash",)
-    seen = set()
+    seen: set[str] = set()
 
-    def emit(candidate):
+    def emit(candidate: Path) -> str | None:
         key = os.path.normcase(os.path.abspath(candidate))
         if key in seen:
             return None
@@ -296,7 +305,7 @@ def _path_bash_candidates(path):
                 yield emitted
 
 
-def _is_msys_compatible_bash(bash):
+def _is_msys_compatible_bash(bash: str) -> bool:
     probe = (
         'case "$(uname -s 2>/dev/null)" in '
         'MINGW*|MSYS*) ;; *) exit 1 ;; esac; '
@@ -315,13 +324,13 @@ def _is_msys_compatible_bash(bash):
     return result.returncode == 0
 
 
-def _check_compatible_bash(bash, is_compatible):
+def _check_compatible_bash(bash: str, is_compatible: Callable[[str], bool]) -> str:
     if is_compatible(bash):
         return bash
     raise FileNotFoundError(f"bash is not MSYS2/MINGW compatible: {bash}")
 
 
-def _has_mingw_compiler(bash):
+def _has_mingw_compiler(bash: str) -> bool:
     names = ("gcc.exe", "gcc") if os.name == "nt" else ("gcc",)
 
     return any(
@@ -331,7 +340,11 @@ def _has_mingw_compiler(bash):
     )
 
 
-def resolve_bash(env=None, is_compatible=None, has_mingw_compiler=None):
+def resolve_bash(
+    env: Mapping[str, str] | None = None,
+    is_compatible: Callable[[str], bool] | None = None,
+    has_mingw_compiler: Callable[[str], bool] | None = None,
+) -> str:
     """Resolve the shell used for the QEMU POSIX build steps."""
     if env is None:
         env = os.environ

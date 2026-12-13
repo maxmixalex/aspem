@@ -19,11 +19,11 @@ git clone https://github.com/maxmixalex/aspem.git
 cd aspem
 git submodule update --init ThirdParty/qemu
 python -m pip install -r requirements-dev.txt
-scons qemu
-scons package
+python build.py build
+python build.py package
 ```
 
-QEMU's build dependencies are described in its [build documentation](https://www.qemu.org/docs/master/devel/build-system.html). Install a C/C++ compiler, Git, patch, Ninja, pkg-config, GLib and Pixman. On Windows use MSYS2/MINGW64 and its matching compiler/runtime; set `ASPEM_BASH` (or `MSYS2_BASH`) if automatic shell detection fails. Linux uses native bash. macOS and Windows packaging still require dedicated validation. Optional `jobs=N` limits Ninja parallelism; `debug=1` selects a debug build.
+QEMU's build dependencies are described in its [build documentation](https://www.qemu.org/docs/master/devel/build-system.html). Install a C/C++ compiler, Git, patch, Ninja, pkg-config, GLib and Pixman. On Windows use MSYS2/MINGW64 and its matching compiler/runtime; set `ASPEM_BASH` (or `MSYS2_BASH`) if automatic shell detection fails. Linux uses native bash. macOS and Windows packaging still require dedicated validation. Optional `--jobs N` limits Ninja parallelism; `--debug` selects a debug build. Use `--gui` to enable the QEMU GTK backend.
 
 The build uses an independent checkout in `build/qemu`, overlays `src/`, applies `patches/`, and builds the ARM system target. Do not edit the pinned submodule or generated sources. Packaging produces `build/Aspem/Aspem` (Windows: `Aspem.exe` plus `bin/` runtime and DLLs), without guest media.
 
@@ -58,11 +58,11 @@ These are development interfaces, not an original-firmware import wizard. Real N
 ```sh
 python -m pytest tests/unit -q
 python -m pytest tests/stmp3770_contract --collect-only
-scons baremetal       # requires arm-none-eabi-gcc
-scons qtest           # builds QEMU and executes peripheral contracts
+python build.py baremetal   # requires arm-none-eabi-gcc
+python build.py test        # builds QEMU and executes peripheral contracts
 ```
 
-See [tests/README.md](tests/README.md) for test details.
+See [tests/README.md](tests/README.md) for test details and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the common Python development commands.
 
 ## 硬件模型
 

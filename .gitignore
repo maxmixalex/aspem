@@ -22,11 +22,11 @@
 /DevDocs/
 
 # Build and Python caches
-.sconsign.dblite
-.sconf_temp/
 config.log
 __pycache__/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
 *.py[cod]
 *.egg-info/
 .venv/

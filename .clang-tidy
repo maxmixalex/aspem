@@ -1,0 +1,13 @@
+Checks: >-
+  -*,
+  clang-analyzer-*,
+  -clang-analyzer-optin.*,
+  bugprone-use-after-move,
+  bugprone-sizeof-expression,
+  bugprone-suspicious-memset-usage,
+  bugprone-undefined-memory-manipulation,
+  performance-*,
+  portability-simd-intrinsics
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(^|/)(src/.*|tests/baremetal/.*|build/qemu/(hw|include/hw)/.*(stmp3770|hp39gii).*)'
+FormatStyle: file

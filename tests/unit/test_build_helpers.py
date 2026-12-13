@@ -21,10 +21,8 @@ from build_helpers import (
 class BuildHelperTests(unittest.TestCase):
     def test_packages_do_not_include_guest_firmware(self):
         repo = Path(__file__).resolve().parents[2]
-        sconstruct = (repo / "SConstruct").read_text(encoding="utf-8")
-        package = sconstruct.split("def package_release(", 1)[1].split(
-            "def run_stmp3770_qtest(", 1
-        )[0]
+        script = (repo / "build.py").read_text(encoding="utf-8")
+        package = script.split("def package(", 1)[1].split("def baremetal(", 1)[0]
         self.assertNotIn("runtime_files=", package)
         self.assertNotIn("rom.bin", package)
         self.assertNotIn("flash.bin", package)
@@ -37,15 +35,6 @@ class BuildHelperTests(unittest.TestCase):
         self.assertNotIn("stmp3770_default_file", board)
         self.assertIn("drive_get(IF_NONE, 0, 0)", board)
         self.assertIn("machine->firmware", board)
-
-    def test_qtest_alias_is_always_built(self):
-        sconstruct = Path(__file__).resolve().parents[2] / "SConstruct"
-
-        self.assertIn(
-            "AlwaysBuild(stmp3770_qtest)",
-            sconstruct.read_text(encoding="utf-8"),
-            "scons qtest must execute the contract suite on every explicit invocation",
-        )
 
     def test_input_fingerprint_changes_when_a_tracked_file_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
