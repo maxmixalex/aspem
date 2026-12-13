@@ -151,3 +151,34 @@ def test_cli_usb_suspend_resume_requires_working_device(cli: Path, tmp_path: Pat
     assert (
         invoke(cli, "--sram", image, "100", "--usb-suspend-resume", "--usb", "0:on").returncode == 2
     )
+
+
+def test_ocrom_backing_and_unbacked_access(cli: Path, tmp_path: Path) -> None:
+    image = tmp_path / "read-rom.bin"
+    # LDR r0,[pc,#4]; LDR r1,[r0]; B .; literal 0xffff0020.
+    image.write_bytes(bytes.fromhex("04009fe5001090e5feffffea2000ffff"))
+    missing = invoke(cli, "--sram", image, "3", "--json")
+    assert missing.returncode == 1, missing.stderr
+    result = json.loads(missing.stdout)
+    assert result["loaded"] and not result["completed"]
+    assert result["ocrom"] == {
+        "backed": False,
+        "unbacked_reads": 1,
+        "first_unbacked_address": 0xFFFF0020,
+    }
+    assert "unbacked OCROM" in result["error"]
+    rom = tmp_path / "ocrom.bin"
+    data = bytearray(65536)
+    data[0x20:0x24] = bytes.fromhex("78563412")
+    rom.write_bytes(data)
+    backed = invoke(cli, "--sram", image, "3", "--ocrom", rom, "--json")
+    assert backed.returncode == 0, backed.stderr
+    result = json.loads(backed.stdout)
+    assert result["ocrom"]["backed"] and not result["ocrom"]["unbacked_reads"]
+    assert result["cpu"]["registers"][1] == 0x12345678
+    assert rom.read_bytes() == data
+    assert invoke(cli, "--rom", rom, "0", "--ocrom", rom).returncode == 2
+    rom.write_bytes(b"short")
+    invalid = invoke(cli, "--sram", image, "0", "--ocrom", rom, "--json")
+    assert invalid.returncode == 1
+    assert "65536" in json.loads(invalid.stdout)["error"]

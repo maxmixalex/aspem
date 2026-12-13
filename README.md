@@ -29,6 +29,11 @@ The CLI accepts an explicitly selected NAND image and NAND/chip profile, reports
 boot progress and CPU stop state, and never overwrites an input image. The JSON
 report distinguishes executed guest instructions from requested functional
 execution slots. A completed budget does not establish that the OS is ready.
+`--ocrom FILE` attaches a separately supplied 64 KiB mask ROM for memory
+accesses during functional boot; `--rom FILE` starts at the ROM reset vector.
+Unbacked OCROM accesses are reported as a CLI failure. The hardware-accurate
+CHIPID subword correction is developed separately on `hardware/ocrom-dependency`
+until matching ROM backing permits a stock boot regression.
 See docs/STOCK-VALIDATION.md for the current original-firmware evidence.
 
 No HP firmware, ROM dump or proprietary user data is distributed.

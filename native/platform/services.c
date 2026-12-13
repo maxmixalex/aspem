@@ -230,7 +230,7 @@ void native_request_poweroff(void) {
 }
 bool native_request_poweron(void) {
     g_assert(current);
-    if (!current->powered_off || (!current->boot_from_nand && !current->rom_size))
+    if (!current->powered_off || (!current->boot_from_nand && !current->boot_from_rom))
         return false;
     current->power_on_pending = true;
     return true;

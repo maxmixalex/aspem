@@ -14,6 +14,66 @@ static void check(bool value, const char* msg) {
         std::exit(1);
     }
 }
+static void test_ocrom_backing() {
+    std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> m(aspem_machine_create(nullptr),
+                                                                      &aspem_machine_destroy);
+    check(m != nullptr, "OCROM test machine");
+    AspemOcromStatus status{};
+    aspem_machine_ocrom_status(m.get(), &status);
+    check(!status.backed && !status.unbacked_reads, "OCROM initially absent");
+    uint32_t word = 0;
+    check(aspem_machine_read(m.get(), 0xffff0020, 4, &word) && word == 0,
+          "unbacked OCROM placeholder");
+    aspem_machine_ocrom_status(m.get(), &status);
+    check(status.unbacked_reads == 1 && status.first_unbacked_address == 0xffff0020,
+          "unbacked bus read recorded");
+    std::array<uint8_t, 65536> rom{};
+    const auto put = [](auto& bytes, size_t offset, uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i)
+            bytes[offset + i] = static_cast<uint8_t>(value >> (8 * i));
+    };
+    // Synthetic fixture only: VA 0x12345024 maps to a test word in OCROM.
+    // The first-level descriptor resides in DFLPT, and the second in ROM.
+    put(rom, 0x1000 + 0x45 * 4, 0xffff2ff2);
+    put(rom, 0x2024, 0x12345678);
+    check(!aspem_machine_attach_ocrom(m.get(), rom.data(), rom.size() - 1),
+          "reject truncated OCROM");
+    check(aspem_machine_attach_ocrom(m.get(), rom.data(), rom.size()), "attach OCROM");
+    rom[0x2024] = 0;
+    check(!aspem_machine_attach_ocrom(m.get(), rom.data(), rom.size()),
+          "no implicit ROM replacement");
+    check(aspem_machine_read(m.get(), 0xffff2024, 4, &word) && word == 0x12345678,
+          "OCROM backing owns a copy");
+    check(!aspem_machine_write(m.get(), 0xffff2024, 4, 0), "backed OCROM remains read-only");
+    constexpr std::array<uint32_t, 12> instructions{0xe59f0020, 0xee020f10, 0xe3a00003, 0xee030f10,
+                                                    0xe3a00079, 0xee010f10, 0xe59f000c, 0xe5901000,
+                                                    0xeafffffe, 0,          0x800c0000, 0x12345024};
+    std::array<uint8_t, instructions.size() * 4> ram{};
+    for (size_t i = 0; i < instructions.size(); ++i)
+        put(ram, i * 4, instructions[i]);
+    check(aspem_machine_load_sram(m.get(), ram.data(), ram.size(), 0),
+          "SRAM boot with OCROM backing");
+    check(aspem_machine_write(m.get(), 0x800c0000, 4, 0x00000c12), "DFLPT identity section");
+    check(aspem_machine_write(m.get(), 0x8001c410, 4, 0x123), "DFLPT movable slot");
+    check(aspem_machine_write(m.get(), 0x800c0000 + 0x123 * 4, 4, 0xffff1001),
+          "DFLPT coarse descriptor in OCROM");
+    check(!aspem_machine_write(m.get(), 0x800c0000 + 0x124 * 4, 4, 0),
+          "unbound DFLPT write is a bus error");
+    check(aspem_machine_run(m.get(), 8), "execute real two-level MMU walk");
+    AspemArmState state{};
+    aspem_machine_state(m.get(), &state);
+    check(state.registers[1] == 0x12345678 && !state.exceptions && state.ttb == 0x800c0000,
+          "ARM load resolves supplied ROM coarse table");
+    aspem_machine_ocrom_status(m.get(), &status);
+    check(status.backed && status.unbacked_reads == 1, "no further unbacked accesses");
+    // An explicit new direct ROM boot is still distinct from backing-only attachment.
+    put(rom, 0, 0xe3a0002a);
+    put(rom, 4, 0xeafffffe);
+    check(aspem_machine_load_rom(m.get(), rom.data(), rom.size()), "direct ROM reset boot");
+    check(aspem_machine_run(m.get(), 1), "execute ROM reset instruction");
+    aspem_machine_state(m.get(), &state);
+    check(state.registers[0] == 42 && state.registers[15] == 0xffff0004, "direct ROM reset entry");
+}
 static void test_ecc4_codec() {
     // Deterministic fixture vectors; no proprietary NAND bytes.
     for (size_t size : {size_t{19}, size_t{512}}) {
@@ -596,6 +656,7 @@ int main() {
     check(!aspem_machine_powered_off(machine.get()), "explicit boot clears poweroff");
     test_usb_host(machine.get());
     machine.reset();
+    test_ocrom_backing();
     test_ecc4_codec();
     test_physical_nand();
     std::puts(

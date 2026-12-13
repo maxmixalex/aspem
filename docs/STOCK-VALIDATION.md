@@ -471,3 +471,36 @@ or CLI-integration readiness is claimed.
 
 An isolated alternate battery-mode experiment also left the normal USB
 controller inactive. The experimental strap change was reverted.
+
+## Independent OCROM backing
+
+The functional NAND/SB loader and direct mask-ROM reset are distinct boot
+origins. The native API `aspem_machine_attach_ocrom` accepts a caller-owned
+64 KiB OCROM image before loading a boot image, copies it into read-only
+physical backing, and does not execute its reset vector. The CLI accepts
+`--ocrom FILE` together with `--nand`, `--sb`, or `--sram`; `--rom` remains
+the direct reset-vector path. An attached ROM persists across NAND power
+cycles, while functional reset side effects remain active. Size checking
+is not a ROM authenticity check. No proprietary ROM is bundled.
+
+A synthetic native ARM program successfully walks a DFLPT first-level
+entry and a coarse second-level table stored in attached OCROM, then reads
+its mapped test word. This verifies the memory path, not the actual mask
+ROM contents. Native and CLI contracts cover read-only ownership, size
+validation, direct ROM boot, NAND power cycling with backing, and missing
+backing diagnostics. The CLI fails explicitly when a run reads the
+zero-filled placeholder instead of silently accepting an exception loop;
+its JSON includes `ocrom.backed`, `unbacked_reads`, and the first physical
+address of such an access. An unaccessed placeholder does not certify
+hardware accuracy.
+
+The existing main-branch functional path still boots the private physical
+Rev 17818 NAND and reproduces the earlier 970-million-slot HOME calculation
+frame byte-for-byte, with no unbacked OCROM reads. The input NAND hash is
+unchanged. Investigation of DIGCTL byte lanes identified a separate
+hardware-accuracy issue: correcting CHIPID subword reads changes stock
+initialization and exposes a real OCROM dependency. That correction is
+qualified separately on `hardware/ocrom-dependency`, rather than silently
+regressing the usable main branch. The earlier HOME results do not qualify
+the corrected chip-identification path, and normal USB connectivity is
+still not qualified.

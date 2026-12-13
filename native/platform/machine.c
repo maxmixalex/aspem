@@ -82,6 +82,12 @@ bool native_bus_read(void* opaque, uint32_t a, unsigned w, uint32_t* value) {
         return true;
     }
     if (a >= STMP3770_ROM_ADDR) {
+        if (!m->rom_size) {
+            if (!m->unbacked_rom_reads)
+                m->first_unbacked_rom_address = a;
+            if (m->unbacked_rom_reads != UINT64_MAX)
+                ++m->unbacked_rom_reads;
+        }
         *value = read_bytes(m->rom + (a - STMP3770_ROM_ADDR), w);
         return true;
     }
@@ -219,9 +225,9 @@ static void reset_machine(NativeMachine* m) {
     for (unsigned i = 0; i < m->device_count; i++)
         native_reset_device(m->devices[i]);
     reset_dflpt(m);
-    /* Functional reset side effects used by the existing board model.
-     * An explicitly supplied OCROM instead starts from hardware reset. */
-    if (!m->rom_size) {
+    /* Functional reset side effects depend on the boot origin, not whether
+     * the caller supplied ROM backing for subsequent guest accesses. */
+    if (!m->boot_from_rom) {
         native_bus_write(m, STMP3770_RTC_ADDR + 8, 4, 0xc0000000);
         native_bus_write(m, STMP3770_PINCTRL_ADDR + 8, 4, 0xc0000000);
         native_bus_write(m, STMP3770_POWER_ADDR + 8, 4, 0x40000000);
@@ -485,11 +491,24 @@ bool aspem_machine_load_sram(AspemMachine* m, const uint8_t* data, size_t length
     m->boot_thumb = entry & 1u;
     m->boot_high = false;
     m->boot_loaded = true;
+    m->boot_from_rom = false;
     m->boot_from_nand = false;
     native_enter(m);
     reset_machine(m);
     native_leave(m);
     return true;
+}
+bool aspem_machine_attach_ocrom(AspemMachine* m, const uint8_t* data, size_t length) {
+    if (!m || !data || length != sizeof(m->rom) || m->boot_loaded || m->rom_size)
+        return false;
+    memcpy(m->rom, data, length);
+    m->rom_size = length;
+    return true;
+}
+void aspem_machine_ocrom_status(const AspemMachine* m, AspemOcromStatus* status) {
+    if (m && status)
+        *status = (AspemOcromStatus){m->unbacked_rom_reads, m->first_unbacked_rom_address,
+                                     m->rom_size != 0};
 }
 bool aspem_machine_load_rom(AspemMachine* m, const uint8_t* data, size_t length) {
     if (!m || !data || length != sizeof(m->rom))
@@ -500,6 +519,7 @@ bool aspem_machine_load_rom(AspemMachine* m, const uint8_t* data, size_t length)
     m->boot_high = true;
     m->boot_thumb = false;
     m->boot_loaded = true;
+    m->boot_from_rom = true;
     m->boot_from_nand = false;
     native_enter(m);
     reset_machine(m);
@@ -520,7 +540,7 @@ static void finish_power_off(NativeMachine* m) {
 static bool wake_from_poweroff(NativeMachine* m) {
     if (m->boot_from_nand)
         return aspem_machine_boot_nand(m, NULL);
-    if (m->rom_size) {
+    if (m->boot_from_rom) {
         native_enter(m);
         reset_machine(m);
         native_leave(m);

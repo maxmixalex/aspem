@@ -21,6 +21,7 @@ void usage(std::ostream& out) {
            "Usage: aspem-cli --sram|--rom|--sb|--nand IMAGE STEPS [FRAME.pgm] [OPTIONS]\n"
            "  --json                   Emit structured boot and CPU results\n"
            "  --nand-image FILE        Attach an independent NAND working copy\n"
+           "  --ocrom FILE             Attach 64 KiB OCROM without executing its reset vector\n"
            "  --nand-profile NAME      legacy, k9f1g08u0d-cs0, h27u1g8f2b-cs0\n"
            "  --nand-format NAME       normalized (default), stmp3770-ecc4 (raw 132 MiB)\n"
            "  --key SLOT:NAME:HOLD     Schedule a key tap; different keys may overlap\n"
@@ -104,7 +105,7 @@ InputEvent parse_input(std::string_view value, InputKind kind) {
 
 struct Options {
     aspem::ImageKind kind{};
-    std::filesystem::path image, nand, frame, export_nand;
+    std::filesystem::path image, nand, ocrom, frame, export_nand;
     std::string profile = "legacy", nand_format = "normalized";
     std::vector<KeyTap> keys;
     std::vector<InputEvent> events;
@@ -145,7 +146,11 @@ Options parse(int argc, char** argv) {
             options.usb_enumerate = options.usb_suspend_resume = true;
         else if (flag == "--nand-image")
             options.nand = argument();
-        else if (flag == "--nand-profile")
+        else if (flag == "--ocrom") {
+            if (!options.ocrom.empty())
+                throw std::invalid_argument("Duplicate OCROM input");
+            options.ocrom = argument();
+        } else if (flag == "--nand-profile")
             options.profile = argument();
         else if (flag == "--nand-format")
             options.nand_format = argument();
@@ -173,6 +178,8 @@ Options parse(int argc, char** argv) {
     }
     if (options.usb_enumerate && (!options.keys.empty() || !options.events.empty()))
         throw std::invalid_argument("USB enumeration probe cannot be combined with timed inputs");
+    if (!options.ocrom.empty() && options.kind == aspem::ImageKind::Rom)
+        throw std::invalid_argument("--ocrom cannot accompany direct --rom boot");
     if (options.entry_given && options.kind != aspem::ImageKind::Sram)
         throw std::invalid_argument("--entry requires --sram");
     if (!options.nand.empty() && options.kind == aspem::ImageKind::Nand)
@@ -231,6 +238,7 @@ struct Result {
     AspemBootProgress progress{};
     AspemArmState state{};
     AspemActivity activity{};
+    AspemOcromStatus ocrom{};
     std::array<size_t, 2> serial_bytes{};
     std::array<uint64_t, 2> serial_dropped{};
     unsigned frame_levels{}, keys_completed{}, input_events_completed{};
@@ -299,6 +307,9 @@ void report(const Options& options, const Result& result) {
               << ",\"debug_dropped\":" << result.serial_dropped[0]
               << ",\"app_bytes\":" << result.serial_bytes[1]
               << ",\"app_dropped\":" << result.serial_dropped[1] << "}"
+              << ",\"ocrom\":{\"backed\":" << result.ocrom.backed
+              << ",\"unbacked_reads\":" << result.ocrom.unbacked_reads
+              << ",\"first_unbacked_address\":" << result.ocrom.first_unbacked_address << "}"
               << ",\"keys_completed\":" << result.keys_completed
               << ",\"input_events_completed\":" << result.input_events_completed;
     if (options.usb_enumerate) {
@@ -359,6 +370,11 @@ Result execute(const Options& options) {
                                     : aspem_machine_create(&config));
         if (!machine)
             throw std::runtime_error("Cannot create virtual calculator");
+        if (!options.ocrom.empty()) {
+            const auto rom = aspem::read_image(options.ocrom, 65536);
+            if (!aspem_machine_attach_ocrom(machine.get(), rom.data(), rom.size()))
+                throw std::runtime_error("OCROM must contain exactly 65536 bytes");
+        }
         if (options.usb_enumerate && !aspem_machine_set_usb_connected(machine.get(), true))
             throw std::runtime_error("Cannot attach virtual USB host");
         switch (options.kind) {
@@ -378,16 +394,26 @@ Result execute(const Options& options) {
             break;
         }
         aspem_machine_boot_progress(machine.get(), &result.progress);
+        auto verify_ocrom = [&] {
+            aspem_machine_ocrom_status(machine.get(), &result.ocrom);
+            if (result.ocrom.unbacked_reads)
+                throw std::runtime_error("Execution accessed unbacked OCROM; supply --ocrom");
+        };
+        verify_ocrom();
         if (!result.loaded)
             result.error =
                 result.progress.message[0] ? result.progress.message : "Image load failed";
         else {
             auto run_until = [&](uint64_t target) {
                 while (result.slots_completed < target) {
-                    const auto batch = std::min(max_batch, target - result.slots_completed);
+                    // With no ROM attached, bound the work after the first
+                    // unavailable ROM read rather than running an abort loop.
+                    const uint64_t limit = result.ocrom.backed ? max_batch : 1000000;
+                    const auto batch = std::min(limit, target - result.slots_completed);
                     const auto before = aspem_machine_slots(machine.get());
                     const bool ok = aspem_machine_run(machine.get(), batch);
                     result.slots_completed += aspem_machine_slots(machine.get()) - before;
+                    verify_ocrom();
                     if (!ok) {
                         result.error = "Execution stopped before budget completed";
                         return false;
@@ -472,6 +498,7 @@ Result execute(const Options& options) {
         aspem_machine_boot_progress(machine.get(), &result.progress);
         result.time_ns = aspem_machine_time(machine.get());
         aspem_machine_activity(machine.get(), &result.activity);
+        aspem_machine_ocrom_status(machine.get(), &result.ocrom);
         result.powered_off = aspem_machine_powered_off(machine.get());
         for (unsigned i = 0; i < result.serial_bytes.size(); i++)
             result.serial_bytes[i] =

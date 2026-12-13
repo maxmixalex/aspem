@@ -46,6 +46,7 @@ def library():
         "next_event": (ct.c_bool, P),
         "input": (ct.c_bool, P, U32, ct.c_char_p, ct.c_uint, ct.c_bool),
         "load_sb": (ct.c_bool, P, P, SIZE, ct.POINTER(BootInfo)),
+        "attach_ocrom": (ct.c_bool, P, P, SIZE),
         "boot_nand": (ct.c_bool, P, ct.POINTER(BootInfo)),
         "key": (ct.c_bool, P, ct.c_uint, ct.c_bool),
         "powered_off": (ct.c_bool, P),
@@ -77,6 +78,7 @@ class QTestMachine:
         profile = b"legacy"
         chip_id = 0
         sb = None
+        ocrom = None
         boot_nand = False
         args = iter(self.args)
         for flag in args:
@@ -94,6 +96,8 @@ class QTestMachine:
                 if not value.startswith(prefix):
                     raise ValueError(value)
                 self.nand_path = Path(value[len(prefix) :])
+            elif flag == "-ocrom":
+                ocrom = Path(value)
             elif flag == "-M":
                 for option in value.split(",")[1:]:
                     if option.startswith("sb-image="):
@@ -111,6 +115,12 @@ class QTestMachine:
         )
         self.handle = self.lib.aspem_machine_create(ct.byref(config))
         assert self.handle, "native machine creation failed"
+        if ocrom is not None:
+            rom = ocrom.read_bytes()
+            rom_buf = ct.create_string_buffer(rom)
+            assert self.lib.aspem_machine_attach_ocrom(self.handle, rom_buf, len(rom)), (
+                "native OCROM attachment failed"
+            )
         if sb is not None:
             image = sb.read_bytes()
             buf = ct.create_string_buffer(image)

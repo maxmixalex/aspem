@@ -31,10 +31,12 @@ struct NativeMachine {
     struct NativeBlock nand;
     char* nand_profile;
     uint32_t boot_entry;
-    bool boot_thumb, boot_high, boot_loaded;
+    bool boot_thumb, boot_high, boot_loaded, boot_from_rom;
     uint8_t sram[0x80000], rom[0x10000];
     uint8_t* dram;
     size_t dram_size, rom_size;
+    uint64_t unbacked_rom_reads;
+    uint32_t first_unbacked_rom_address;
     uint32_t dflpt_mpte[8], dflpt_pte_2048;
     DeviceState* devices[40];
     unsigned device_count;

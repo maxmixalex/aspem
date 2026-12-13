@@ -39,7 +39,19 @@ AspemMachine* aspem_machine_create_ecc4(const AspemMachineConfig* config);
 void aspem_machine_destroy(AspemMachine* machine);
 bool aspem_machine_load_sram(AspemMachine* machine, const uint8_t* data, size_t length,
                              uint32_t entry);
+/* Attach exactly 64 KiB of caller-supplied OCROM before loading a boot
+ * image. Copies the bytes; does not execute ROM or change the boot source. */
+bool aspem_machine_attach_ocrom(AspemMachine* machine, const uint8_t* data, size_t length);
+/* Direct ROM boot begins at the hardware reset vector. */
 bool aspem_machine_load_rom(AspemMachine* machine, const uint8_t* data, size_t length);
+typedef struct {
+    uint64_t unbacked_reads;
+    uint32_t first_unbacked_address;
+    bool backed;
+} AspemOcromStatus;
+/* Lifetime bus-read diagnostics, including MMU table walks. An unbacked ROM
+ * retains the zero-filled placeholder for synthetic hardware contracts only. */
+void aspem_machine_ocrom_status(const AspemMachine* machine, AspemOcromStatus* status);
 bool aspem_machine_read(AspemMachine* machine, uint32_t address, unsigned width, uint32_t* value);
 bool aspem_machine_write(AspemMachine* machine, uint32_t address, unsigned width, uint32_t value);
 bool aspem_machine_run(AspemMachine* machine, uint64_t steps);

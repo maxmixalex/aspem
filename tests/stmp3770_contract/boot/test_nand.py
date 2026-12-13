@@ -74,7 +74,8 @@ async def test_nand_spaced_metadata_and_verified_fallback(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_nand_poweroff_and_on_edge(tmp_path):
+@pytest.mark.parametrize("with_ocrom", [False, True])
+async def test_nand_poweroff_and_on_edge(tmp_path, with_ocrom):
     """Power-on reloads NAND rather than resuming stale SRAM; RTC stays alive."""
     path = tmp_path / "power-cycle.bin"
     payload = struct.pack("<I", 0xEAFFFFFE)
@@ -88,6 +89,10 @@ async def test_nand_poweroff_and_on_edge(tmp_path):
         "-drive",
         f"if=none,format=raw,file={path}",
     ]
+    if with_ocrom:
+        rom = tmp_path / "ocrom.bin"
+        rom.write_bytes(b"\0" * 32 + struct.pack("<I", 0x12345678) + b"\0" * (65536 - 36))
+        args.extend(["-ocrom", str(rom)])
     async with with_machine(args) as machine:
         await machine.clock_step(10_000_000)
         seconds = await machine.readl(0x8005C030)
@@ -107,6 +112,8 @@ async def test_nand_poweroff_and_on_edge(tmp_path):
         await machine.clock_step(10_000_000)
         assert await machine.readl(0x8005C030) == seconds + 2
         assert machine.lib.aspem_machine_key(machine.handle, 80, False)
+        if with_ocrom:
+            assert await machine.readl(0xFFFF0020) == 0x12345678
         assert path.read_bytes() == original
 
 
