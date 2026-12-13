@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import ICOLL_BASE, USB_BASE, USBPHY_BASE
 
 
@@ -192,8 +191,15 @@ async def test_usb_portsc1_and_otgsc_contract(machine):
     await machine.writel(USB_BASE + 0x184, 0x00000000)
     await machine.writel(
         USB_BASE + 0x184,
-        (0xF << 16) | (0x3 << 14) | (0x7 << 20) | (1 << 23)
-        | (1 << 12) | (1 << 8) | (1 << 7) | (1 << 6) | (1 << 2),
+        (0xF << 16)
+        | (0x3 << 14)
+        | (0x7 << 20)
+        | (1 << 23)
+        | (1 << 12)
+        | (1 << 8)
+        | (1 << 7)
+        | (1 << 6)
+        | (1 << 2),
     )
     assert await machine.readl(USB_BASE + 0x184) == 0x00FFD1CC, (
         "USBCTRL PORTSC1 must expose host-mode PP/PR/SUSP/PE, "
@@ -275,9 +281,7 @@ async def test_usb_portsc1_and_otgsc_contract(machine):
         "USBCTRL PCI must assert ICOLL source 11"
     )
     await machine.writel(USB_BASE + 0x144, 0x00000004)
-    assert await machine.readl(USB_BASE + 0x144) == 0x00001000, (
-        "USBCTRL USBSTS.PCI must be W1C"
-    )
+    assert await machine.readl(USB_BASE + 0x144) == 0x00001000, "USBCTRL USBSTS.PCI must be W1C"
     assert ((await machine.readl(ICOLL_BASE + 0x040)) & (1 << 11)) == 0, (
         "USBCTRL PCI clear must deassert ICOLL source 11"
     )
@@ -297,9 +301,7 @@ async def test_usb_portsc1_and_otgsc_contract(machine):
     )
 
     await machine.writel(USB_BASE + 0x1A4, 0x202000FF)
-    assert await machine.readl(USB_BASE + 0x1A4) == 0x200000FF, (
-        "USBCTRL OTGSC ONEMSS must be W1C"
-    )
+    assert await machine.readl(USB_BASE + 0x1A4) == 0x200000FF, "USBCTRL OTGSC ONEMSS must be W1C"
     assert ((await machine.readl(ICOLL_BASE + 0x040)) & (1 << 11)) == 0, (
         "USBCTRL OTGSC ONEMSS clear must deassert ICOLL source 11"
     )
@@ -634,17 +636,13 @@ async def test_usb_device_transfer_contract(machine):
     assert ((await machine.readl(ENDPTSTAT)) & (1 << 16)) == 0, (
         "USBCTRL ENDPTSTAT must clear after IN transfer completes"
     )
-    assert ((await machine.readl(USBSTS)) & 0x01) == 0x01, (
-        "USBCTRL IN transfer must set USBSTS.UI"
-    )
+    assert ((await machine.readl(USBSTS)) & 0x01) == 0x01, "USBCTRL IN transfer must set USBSTS.UI"
     assert ((await machine.readl(ICOLL_BASE + 0x040)) & (1 << 11)) != 0, (
         "USBCTRL UI interrupt must assert ICOLL source 11"
     )
 
     tx_token = await machine.readl(tx_qh_overlay + 0x04)
-    assert (tx_token & DTD_ACTIVE) == 0, (
-        "USBCTRL IN transfer must clear dTD active bit"
-    )
+    assert (tx_token & DTD_ACTIVE) == 0, "USBCTRL IN transfer must clear dTD active bit"
     assert ((tx_token >> 16) & 0x7FFF) == 8, (
         "USBCTRL IN transfer must record 8 bytes transferred in dTD"
     )
@@ -681,14 +679,10 @@ async def test_usb_device_transfer_contract(machine):
     assert ((await machine.readl(ENDPTCOMPLETE)) & (1 << 0)) == (1 << 0), (
         "USBCTRL OUT transfer must set ENDPTCOMPLETE RX bit for EP0"
     )
-    assert ((await machine.readl(USBSTS)) & 0x01) == 0x01, (
-        "USBCTRL OUT transfer must set USBSTS.UI"
-    )
+    assert ((await machine.readl(USBSTS)) & 0x01) == 0x01, "USBCTRL OUT transfer must set USBSTS.UI"
 
     rx_token = await machine.readl(rx_qh_overlay + 0x04)
-    assert (rx_token & DTD_ACTIVE) == 0, (
-        "USBCTRL OUT transfer must clear dTD active bit"
-    )
+    assert (rx_token & DTD_ACTIVE) == 0, "USBCTRL OUT transfer must clear dTD active bit"
     assert ((rx_token >> 16) & 0x7FFF) == 16, (
         "USBCTRL OUT transfer must record 16 bytes transferred in dTD"
     )
@@ -696,9 +690,7 @@ async def test_usb_device_transfer_contract(machine):
     for i in range(4):
         assert await machine.readl(OUT_RECV_BUF + i * 4) == (
             (0xAABBCCDD ^ (i << 24)) & 0xFFFFFFFF
-        ), (
-            f"USBCTRL OUT transfer must write correct data to dTD buffer word {i}"
-        )
+        ), f"USBCTRL OUT transfer must write correct data to dTD buffer word {i}"
 
     await machine.writel(ENDPTCOMPLETE, 1 << 0)
     await machine.writel(USBSTS, 0x01)

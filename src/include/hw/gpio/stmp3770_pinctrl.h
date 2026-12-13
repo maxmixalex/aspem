@@ -21,7 +21,7 @@
 OBJECT_DECLARE_SIMPLE_TYPE(STMP3770PINCTRLState, STMP3770_PINCTRL)
 
 #define STMP3770_PINCTRL_NUM_BANKS 4
-#define STMP3770_PINCTRL_PWM_HI_Z  2
+#define STMP3770_PINCTRL_PWM_HI_Z 2
 
 struct STMP3770PINCTRLState {
     SysBusDevice parent_obj;
@@ -65,9 +65,7 @@ struct STMP3770PINCTRLState {
     uint64_t key_state[2];
 };
 
-void stmp3770_pinctrl_set_key(STMP3770PINCTRLState *s,
-                              unsigned int key, bool down);
-void stmp3770_pinctrl_set_pwm_output(STMP3770PINCTRLState *s,
-                                     unsigned int channel, uint8_t level);
+void stmp3770_pinctrl_set_key(STMP3770PINCTRLState* s, unsigned int key, bool down);
+void stmp3770_pinctrl_set_pwm_output(STMP3770PINCTRLState* s, unsigned int channel, uint8_t level);
 
 #endif /* STMP3770_PINCTRL_H */

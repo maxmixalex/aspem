@@ -26,12 +26,12 @@ OBJECT_DECLARE_SIMPLE_TYPE(STMP3770TimerState, STMP3770_TIMER)
 typedef struct STMP3770TimerChannel {
     uint32_t timctrl;
     uint32_t fixed_count;
-    ptimer_state *ptimer;
+    ptimer_state* ptimer;
     bool running;
 } STMP3770TimerChannel;
 
 typedef struct STMP3770TimerCBInfo {
-    STMP3770TimerState *s;
+    STMP3770TimerState* s;
     int idx;
 } STMP3770TimerCBInfo;
 
@@ -44,7 +44,7 @@ struct STMP3770TimerState {
     /* Rotary decoder */
     uint32_t rotctrl;
     uint32_t rotcount;
-    ptimer_state *rotary_tick;
+    ptimer_state* rotary_tick;
     uint8_t pwm_input[STMP3770_TIMER_NUM_PWM_INPUTS];
     uint8_t rotary_state;
     uint8_t rotary_stable_a;
@@ -70,7 +70,6 @@ struct STMP3770TimerState {
     uint32_t version;
 };
 
-void stmp3770_timer_set_pwm_input(STMP3770TimerState *s,
-                                  unsigned int channel, bool level);
+void stmp3770_timer_set_pwm_input(STMP3770TimerState* s, unsigned int channel, bool level);
 
 #endif /* STMP3770_TIMER_H */

@@ -70,23 +70,29 @@ def shell_env() -> tuple[str, dict[str, str]]:
 
 def shell_run(command: Iterable[str | Path], cwd: Path) -> None:
     bash, env = shell_env()
-    args = [to_msys_path(value) if isinstance(value, Path) and WINDOWS else str(value)
-            for value in command]
+    args = [
+        to_msys_path(value) if isinstance(value, Path) and WINDOWS else str(value)
+        for value in command
+    ]
     directory = to_msys_path(cwd) if WINDOWS else str(cwd)
     run([bash, "-lc", "cd " + shlex.quote(directory) + " && " + shlex.join(args)], env=env)
 
 
 def overlays() -> list[Path]:
     return sorted(
-        path for directory in ("hw", "include", "contrib")
-        for path in (ROOT / "src" / directory).rglob("*") if path.is_file()
+        path
+        for directory in ("hw", "include", "contrib")
+        for path in (ROOT / "src" / directory).rglob("*")
+        if path.is_file()
     )
 
 
 def native_files() -> list[Path]:
     return sorted(
-        path for directory in ("src", "tests/baremetal", "frontend")
-        for path in (ROOT / directory).rglob("*") if path.suffix in NATIVE_SUFFIXES
+        path
+        for directory in ("src", "tests/baremetal", "frontend")
+        for path in (ROOT / directory).rglob("*")
+        if path.suffix in NATIVE_SUFFIXES
     )
 
 
@@ -126,8 +132,7 @@ def prepare() -> None:
             with tarfile.open(archive) as stream:
                 stream.extractall(SOURCE, filter="data")
             for patch in patches:
-                shell_run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", patch],
-                          SOURCE)
+                shell_run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", patch], SOURCE)
         finally:
             archive.unlink(missing_ok=True)
         stamp.write_text(desired)
@@ -217,11 +222,13 @@ def tidy(args: argparse.Namespace) -> None:
     configure(args)
     database = OBJECTS / "compile_commands.json"
     # Only real translation units from the maintained overlay, not the whole QEMU tree.
-    allowed = {(SOURCE / path.relative_to(ROOT / "src")).resolve()
-               for path in overlays() if path.suffix in {".c", ".cc", ".cpp", ".cxx"}}
+    allowed = {
+        (SOURCE / path.relative_to(ROOT / "src")).resolve()
+        for path in overlays()
+        if path.suffix in {".c", ".cc", ".cpp", ".cxx"}
+    }
     entries = json.loads(database.read_text())
-    units = sorted({(Path(row["directory"]) / row["file"]).resolve()
-                    for row in entries} & allowed)
+    units = sorted({(Path(row["directory"]) / row["file"]).resolve() for row in entries} & allowed)
     if not units:
         raise RuntimeError("No maintained translation units in QEMU compile database")
     checker = tool("clang-tidy-18", "clang-tidy")
@@ -256,9 +263,21 @@ def package(args: argparse.Namespace) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
     if WINDOWS:
-        run([find_executable("gcc", env.get("PATH", "")), "-municode", "-O2",
-             "-Wall", "-Wextra", "-Werror", ROOT / "src/tools/aspem-launcher.c",
-             "-lshell32", "-o", dest / "Aspem.exe"], env=env)
+        run(
+            [
+                find_executable("gcc", env.get("PATH", "")),
+                "-municode",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                ROOT / "src/tools/aspem-launcher.c",
+                "-lshell32",
+                "-o",
+                dest / "Aspem.exe",
+            ],
+            env=env,
+        )
     for name in ("LICENSE", "LICENSES.md", "README.md"):
         shutil.copy2(ROOT / name, dest / name)
     shutil.copy2(UPSTREAM / "COPYING", dest / "QEMU-COPYING")
@@ -275,21 +294,56 @@ def baremetal() -> None:
             continue
         target = BUILD / "tests/baremetal" / path.parent.name / path.stem
         target.parent.mkdir(parents=True, exist_ok=True)
-        script = (tests / "nand/nand_payload.ld" if path.stem == "nand_payload"
-                  else tests / "common/stmp3770.ld")
+        script = (
+            tests / "nand/nand_payload.ld"
+            if path.stem == "nand_payload"
+            else tests / "common/stmp3770.ld"
+        )
         elf = target.with_suffix(".elf")
-        run([cc, "-mcpu=arm926ej-s", "-mthumb-interwork", "-nostdlib", "-ffreestanding",
-             "-O2", "-Wall", "-Wextra", "-Werror", "-I", tests,
-             "-T", script, path, tests / "common/uart.c", "-o", elf])
+        run(
+            [
+                cc,
+                "-mcpu=arm926ej-s",
+                "-mthumb-interwork",
+                "-nostdlib",
+                "-ffreestanding",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-I",
+                tests,
+                "-T",
+                script,
+                path,
+                tests / "common/uart.c",
+                "-o",
+                elf,
+            ]
+        )
         run([objcopy, "-O", "binary", elf, target.with_suffix(".bin")])
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=[
-        "prepare", "configure", "build", "host-test", "test", "baremetal", "format",
-        "format-check", "lint", "tidy", "check", "package", "clean",
-    ])
+    parser.add_argument(
+        "command",
+        choices=[
+            "prepare",
+            "configure",
+            "build",
+            "host-test",
+            "test",
+            "baremetal",
+            "format",
+            "format-check",
+            "lint",
+            "tidy",
+            "check",
+            "package",
+            "clean",
+        ],
+    )
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--gui", action="store_true", help="enable QEMU GTK display backend")

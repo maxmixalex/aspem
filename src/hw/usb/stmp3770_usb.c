@@ -22,57 +22,57 @@
 #include "hw/stmp3770_profile.h"
 
 /* Register offsets */
-#define REG_ID              0x000
-#define REG_HWGENERAL       0x004
-#define REG_HWHOST          0x008
-#define REG_HWDEVICE        0x00C
-#define REG_HWTXBUF         0x010
-#define REG_HWRXBUF         0x014
-#define REG_GPTIMER0LD      0x080
-#define REG_GPTIMER0CTRL    0x084
-#define REG_GPTIMER1LD      0x088
-#define REG_GPTIMER1CTRL    0x08C
-#define REG_SBUSCFG         0x090
-#define REG_CAPLENGTH       0x100
-#define REG_HCIVERSION      0x102
-#define REG_HCSPARAMS       0x104
-#define REG_HCCPARAMS       0x108
-#define REG_DCIVERSION      0x120
-#define REG_DCCPARAMS       0x124
-#define REG_USBCMD          0x140
-#define REG_USBSTS          0x144
-#define REG_USBINTR         0x148
-#define REG_FRINDEX         0x14C
-#define REG_DEVICEADDR      0x154
-#define REG_ENDPTLISTADDR   0x158
-#define REG_ASYNCLISTADDR   0x158
-#define REG_TTCTRL          0x15C
-#define REG_BURSTSIZE       0x160
-#define REG_TXFILLTUNING    0x164
-#define REG_ULPIVIEWPORT    0x170
-#define REG_ENDPTNAK        0x178
-#define REG_ENDPTNAKEN      0x17C
-#define REG_CONFIGFLAG      0x180
-#define REG_PORTSC1         0x184
-#define REG_OTGSC           0x1A4
-#define REG_USBMODE         0x1A8
-#define REG_ENDPTSETUPSTAT  0x1AC
-#define REG_ENDPTPRIME      0x1B0
-#define REG_ENDPTFLUSH      0x1B4
-#define REG_ENDPTSTAT       0x1B8
-#define REG_ENDPTCOMPLETE   0x1BC
-#define REG_ENDPTCTRL0      0x1C0
-#define REG_ENDPTCTRL1      0x1C4
-#define REG_ENDPTCTRL2      0x1C8
-#define REG_ENDPTCTRL3      0x1CC
-#define REG_ENDPTCTRL4      0x1D0
+#define REG_ID 0x000
+#define REG_HWGENERAL 0x004
+#define REG_HWHOST 0x008
+#define REG_HWDEVICE 0x00C
+#define REG_HWTXBUF 0x010
+#define REG_HWRXBUF 0x014
+#define REG_GPTIMER0LD 0x080
+#define REG_GPTIMER0CTRL 0x084
+#define REG_GPTIMER1LD 0x088
+#define REG_GPTIMER1CTRL 0x08C
+#define REG_SBUSCFG 0x090
+#define REG_CAPLENGTH 0x100
+#define REG_HCIVERSION 0x102
+#define REG_HCSPARAMS 0x104
+#define REG_HCCPARAMS 0x108
+#define REG_DCIVERSION 0x120
+#define REG_DCCPARAMS 0x124
+#define REG_USBCMD 0x140
+#define REG_USBSTS 0x144
+#define REG_USBINTR 0x148
+#define REG_FRINDEX 0x14C
+#define REG_DEVICEADDR 0x154
+#define REG_ENDPTLISTADDR 0x158
+#define REG_ASYNCLISTADDR 0x158
+#define REG_TTCTRL 0x15C
+#define REG_BURSTSIZE 0x160
+#define REG_TXFILLTUNING 0x164
+#define REG_ULPIVIEWPORT 0x170
+#define REG_ENDPTNAK 0x178
+#define REG_ENDPTNAKEN 0x17C
+#define REG_CONFIGFLAG 0x180
+#define REG_PORTSC1 0x184
+#define REG_OTGSC 0x1A4
+#define REG_USBMODE 0x1A8
+#define REG_ENDPTSETUPSTAT 0x1AC
+#define REG_ENDPTPRIME 0x1B0
+#define REG_ENDPTFLUSH 0x1B4
+#define REG_ENDPTSTAT 0x1B8
+#define REG_ENDPTCOMPLETE 0x1BC
+#define REG_ENDPTCTRL0 0x1C0
+#define REG_ENDPTCTRL1 0x1C4
+#define REG_ENDPTCTRL2 0x1C8
+#define REG_ENDPTCTRL3 0x1CC
+#define REG_ENDPTCTRL4 0x1D0
 
-#define USBCMD_RST          (1U << 1)
-#define USBCMD_RUN          (1U << 0)
-#define USBCMD_PSE          (1U << 4)
-#define USBCMD_ASE          (1U << 5)
-#define USBCMD_IAA          (1U << 6)
-#define USBCMD_WRITABLE_MASK        0x00FFEB7FU
+#define USBCMD_RST (1U << 1)
+#define USBCMD_RUN (1U << 0)
+#define USBCMD_PSE (1U << 4)
+#define USBCMD_ASE (1U << 5)
+#define USBCMD_IAA (1U << 6)
+#define USBCMD_WRITABLE_MASK 0x00FFEB7FU
 
 /*
  * USBSTS W1C bits per Table 276:
@@ -82,43 +82,43 @@
  *   bits 18-19: UAI/UPI
  *   bits 24-25: TI0/TI1
  */
-#define USBSTS_W1C_MASK             0x030C01FF
+#define USBSTS_W1C_MASK 0x030C01FF
 /*
  * USBINTR writable bits per Table 278:
  *   Same layout as USBSTS W1C, plus bit 16 (NAKE) which enables the RO NAKI
  *   status.  Bit 10 (ULPIE) is "not used" and kept RO 0.
  */
-#define USBINTR_WRITABLE_MASK        0x030D01FF
-#define USBINTR_NAKE_BIT             (1U << 16)
-#define USBSTS_AAI                  (1U << 5)
-#define USBSTS_URI                  (1U << 6)
-#define USBSTS_SRI                  (1U << 7)
-#define USBSTS_FRI                  (1U << 3)
-#define USBSTS_HCH                  (1U << 12)
-#define USBSTS_RCL                  (1U << 13)
-#define USBSTS_PS                   (1U << 14)
-#define USBSTS_AS                   (1U << 15)
-#define FRINDEX_MASK                0x3FFFU
-#define FRINDEX_PERIOD_US           125
+#define USBINTR_WRITABLE_MASK 0x030D01FF
+#define USBINTR_NAKE_BIT (1U << 16)
+#define USBSTS_AAI (1U << 5)
+#define USBSTS_URI (1U << 6)
+#define USBSTS_SRI (1U << 7)
+#define USBSTS_FRI (1U << 3)
+#define USBSTS_HCH (1U << 12)
+#define USBSTS_RCL (1U << 13)
+#define USBSTS_PS (1U << 14)
+#define USBSTS_AS (1U << 15)
+#define FRINDEX_MASK 0x3FFFU
+#define FRINDEX_PERIOD_US 125
 
-#define GPTIMER_RUN                  (1U << 31)
-#define GPTIMER_RESET                (1U << 30)
-#define GPTIMER_REPEAT               (1U << 24)
+#define GPTIMER_RUN (1U << 31)
+#define GPTIMER_RESET (1U << 30)
+#define GPTIMER_REPEAT (1U << 24)
 #define GPTIMER_CONTROL_WRITABLE_MASK (GPTIMER_RUN | GPTIMER_RESET | GPTIMER_REPEAT)
-#define GPTIMER_COUNT_MASK           0x00FFFFFF
-#define USBSTS_GPTIMER0              (1U << 24)
-#define USBSTS_GPTIMER1              (1U << 25)
-#define USBSTS_PCI                   (1U << 2)
+#define GPTIMER_COUNT_MASK 0x00FFFFFF
+#define USBSTS_GPTIMER0 (1U << 24)
+#define USBSTS_GPTIMER1 (1U << 25)
+#define USBSTS_PCI (1U << 2)
 
-#define OTGSC_ONEMST                 (1U << 13)
-#define OTGSC_ONEMSS                 (1U << 21)
+#define OTGSC_ONEMST (1U << 13)
+#define OTGSC_ONEMSS (1U << 21)
 
-#define PORTSC1_PSPD_HIGH            (1U << 26)
+#define PORTSC1_PSPD_HIGH (1U << 26)
 
-#define USBCTRL_USBCMD_DEVICE_RESET     0x00080000
-#define USBCTRL_BURSTSIZE_RESET         0x00001010
-#define USBCTRL_OTGSC_DEVICE_RESET      0x00000020
-#define USBCTRL_USBINTR_WRITABLE_MASK   USBINTR_WRITABLE_MASK
+#define USBCTRL_USBCMD_DEVICE_RESET 0x00080000
+#define USBCTRL_BURSTSIZE_RESET 0x00001010
+#define USBCTRL_OTGSC_DEVICE_RESET 0x00000020
+#define USBCTRL_USBINTR_WRITABLE_MASK USBINTR_WRITABLE_MASK
 /*
  * DEVICEADDR (device mode) / PERIODICLISTBASE (host mode) share offset 0x154.
  * Device: USBADR[31:25] + USBADRA[24], bits 23:0 RO.
@@ -126,7 +126,7 @@
  */
 #define USBCTRL_DEVICEADDR_WRITABLE_MASK 0xFF000000
 #define USBCTRL_PERIODICLISTBASE_WRITABLE_MASK 0xFFFFF000
-#define DEVICEADDR_USBADRA            (1U << 24)
+#define DEVICEADDR_USBADRA (1U << 24)
 /*
  * ENDPTLISTADDR (device mode) / ASYNCLISTADDR (host mode) share offset 0x158.
  * Device: EPBASE[31:11], bits 10:0 RO.
@@ -134,100 +134,98 @@
  */
 #define USBCTRL_ENDPTLISTADDR_WRITABLE_MASK 0xFFFFF800
 #define USBCTRL_ASYNCLISTADDR_WRITABLE_MASK 0xFFFFFFE0
-#define USBCTRL_TTCTRL_WRITABLE_MASK    0x7F000000
+#define USBCTRL_TTCTRL_WRITABLE_MASK 0x7F000000
 #define USBCTRL_BURSTSIZE_WRITABLE_MASK 0x0000FFFF
 #define USBCTRL_TXFILLTUNING_WRITABLE_MASK 0x003F007F
-#define USBCTRL_USBMODE_WRITABLE_MASK   0x0000003F
-#define USBCTRL_ENDPOINT_BITMAP_MASK     0x001F001F
-#define USBCTRL_ENDPTSETUP_MASK          0x0000001F
+#define USBCTRL_USBMODE_WRITABLE_MASK 0x0000003F
+#define USBCTRL_ENDPOINT_BITMAP_MASK 0x001F001F
+#define USBCTRL_ENDPTSETUP_MASK 0x0000001F
 #define USBCTRL_ENDPTCTRL0_WRITABLE_MASK 0x000D000D
-#define USBCTRL_ENDPTCTRL0_RESET         0x00800080
-#define USBCTRL_ENDPTCTRLN_ACTION_MASK   0x00400040
+#define USBCTRL_ENDPTCTRL0_RESET 0x00800080
+#define USBCTRL_ENDPTCTRLN_ACTION_MASK 0x00400040
 #define USBCTRL_ENDPTCTRLN_WRITABLE_MASK 0x00EF00EF
-#define ENDPTCTRLN_TXR               (1U << 22)
-#define ENDPTCTRLN_RXR               (1U << 6)
-#define ENDPTCTRLN_TXD               (1U << 17)
-#define ENDPTCTRLN_RXD               (1U << 1)
+#define ENDPTCTRLN_TXR (1U << 22)
+#define ENDPTCTRLN_RXR (1U << 6)
+#define ENDPTCTRLN_TXD (1U << 17)
+#define ENDPTCTRLN_RXD (1U << 1)
 
-#define USBCTRL_ID_RESET            0x0042FA05
-#define USBCTRL_ARC_GENERAL_RESET   0x00000015
-#define USBCTRL_HWHOST_RESET        0x10020001
-#define USBCTRL_HWDEVICE_RESET      0x0000000B
-#define USBCTRL_HWTXBUF_RESET       0x00050810
-#define USBCTRL_HWRXBUF_RESET       0x00000610
-#define USBCTRL_HCSPARAMS_RESET     0x00010011
-#define USBCTRL_HCCPARAMS_RESET     0x00000006
-#define USBCTRL_DCCPARAMS_RESET     0x00000185
+#define USBCTRL_ID_RESET 0x0042FA05
+#define USBCTRL_ARC_GENERAL_RESET 0x00000015
+#define USBCTRL_HWHOST_RESET 0x10020001
+#define USBCTRL_HWDEVICE_RESET 0x0000000B
+#define USBCTRL_HWTXBUF_RESET 0x00050810
+#define USBCTRL_HWRXBUF_RESET 0x00000610
+#define USBCTRL_HCSPARAMS_RESET 0x00010011
+#define USBCTRL_HCCPARAMS_RESET 0x00000006
+#define USBCTRL_DCCPARAMS_RESET 0x00000185
 
-#define PORTSC1_PP          (1U << 12)
-#define PORTSC1_PR          (1U << 8)
-#define PORTSC1_PE          (1U << 2)
-#define PORTSC1_CCS         (1U << 0)
+#define PORTSC1_PP (1U << 12)
+#define PORTSC1_PR (1U << 8)
+#define PORTSC1_PE (1U << 2)
+#define PORTSC1_CCS (1U << 0)
 
-#define PORTSC1_CSC         (1U << 1)
-#define PORTSC1_PEC         (1U << 3)
-#define PORTSC1_OCC         (1U << 5)
-#define PORTSC1_OCA         (1U << 4)
-#define PORTSC1_FPR         (1U << 6)
-#define PORTSC1_SUSP        (1U << 7)
-#define PORTSC1_PHCD        (1U << 23)
-#define PORTSC1_WKOC        (1U << 22)
-#define PORTSC1_WKDC        (1U << 21)
-#define PORTSC1_WKCN        (1U << 20)
-#define PORTSC1_PFSC        (1U << 24)
-#define PORTSC1_PTC         (0xFU << 16)
-#define PORTSC1_PIC         (0x3U << 14)
-#define PORTSC1_PO          (1U << 13)
-#define PORTSC1_LS          (0x3U << 10)
-#define PORTSC1_HSP         (1U << 9)
-#define PORTSC1_PTW         (1U << 28)
-#define PORTSC1_PSPD        (0x3U << 26)
-#define PORTSC1_PTS         (0x3U << 30)
-#define PORTSC1_STS         (1U << 29)
+#define PORTSC1_CSC (1U << 1)
+#define PORTSC1_PEC (1U << 3)
+#define PORTSC1_OCC (1U << 5)
+#define PORTSC1_OCA (1U << 4)
+#define PORTSC1_FPR (1U << 6)
+#define PORTSC1_SUSP (1U << 7)
+#define PORTSC1_PHCD (1U << 23)
+#define PORTSC1_WKOC (1U << 22)
+#define PORTSC1_WKDC (1U << 21)
+#define PORTSC1_WKCN (1U << 20)
+#define PORTSC1_PFSC (1U << 24)
+#define PORTSC1_PTC (0xFU << 16)
+#define PORTSC1_PIC (0x3U << 14)
+#define PORTSC1_PO (1U << 13)
+#define PORTSC1_LS (0x3U << 10)
+#define PORTSC1_HSP (1U << 9)
+#define PORTSC1_PTW (1U << 28)
+#define PORTSC1_PSPD (0x3U << 26)
+#define PORTSC1_PTS (0x3U << 30)
+#define PORTSC1_STS (1U << 29)
 
-#define PORTSC1_W1C_MASK    (PORTSC1_CSC | PORTSC1_PEC | PORTSC1_OCC)
-#define PORTSC1_ALWAYS_RW   (PORTSC1_PTS | PORTSC1_STS | PORTSC1_PFSC | \
-                             PORTSC1_PHCD | PORTSC1_WKOC | PORTSC1_WKDC | \
-                             PORTSC1_WKCN | PORTSC1_PTC | PORTSC1_PIC | \
-                             PORTSC1_FPR)
-#define PORTSC1_HOST_RW     (PORTSC1_PP | PORTSC1_PR | PORTSC1_SUSP | PORTSC1_PE)
-#define PORTSC1_KNOWN_MASK  (PORTSC1_ALWAYS_RW | PORTSC1_HOST_RW | \
-                             PORTSC1_W1C_MASK | PORTSC1_PTW | PORTSC1_PSPD | \
-                             PORTSC1_PO | PORTSC1_LS | PORTSC1_HSP | \
-                             PORTSC1_OCA | PORTSC1_CCS)
+#define PORTSC1_W1C_MASK (PORTSC1_CSC | PORTSC1_PEC | PORTSC1_OCC)
+#define PORTSC1_ALWAYS_RW                                                                          \
+    (PORTSC1_PTS | PORTSC1_STS | PORTSC1_PFSC | PORTSC1_PHCD | PORTSC1_WKOC | PORTSC1_WKDC |       \
+     PORTSC1_WKCN | PORTSC1_PTC | PORTSC1_PIC | PORTSC1_FPR)
+#define PORTSC1_HOST_RW (PORTSC1_PP | PORTSC1_PR | PORTSC1_SUSP | PORTSC1_PE)
+#define PORTSC1_KNOWN_MASK                                                                         \
+    (PORTSC1_ALWAYS_RW | PORTSC1_HOST_RW | PORTSC1_W1C_MASK | PORTSC1_PTW | PORTSC1_PSPD |         \
+     PORTSC1_PO | PORTSC1_LS | PORTSC1_HSP | PORTSC1_OCA | PORTSC1_CCS)
 
-#define OTGSC_EN_MASK       0x7F000000U
-#define OTGSC_STATUS_MASK   0x007F0000U
+#define OTGSC_EN_MASK 0x7F000000U
+#define OTGSC_STATUS_MASK 0x007F0000U
 #define OTGSC_STATUS_INPUT_MASK 0x00007F00U
-#define OTGSC_CTRL_MASK     0x000000FFU
-#define OTGSC_KNOWN_MASK    (OTGSC_EN_MASK | OTGSC_STATUS_MASK | \
-                             OTGSC_STATUS_INPUT_MASK | OTGSC_CTRL_MASK)
+#define OTGSC_CTRL_MASK 0x000000FFU
+#define OTGSC_KNOWN_MASK                                                                           \
+    (OTGSC_EN_MASK | OTGSC_STATUS_MASK | OTGSC_STATUS_INPUT_MASK | OTGSC_CTRL_MASK)
 
 /* dTD token field bits. */
-#define DTD_STATUS_ACTIVE      (1U << 7)
-#define DTD_STATUS_HALTED      (1U << 6)
+#define DTD_STATUS_ACTIVE (1U << 7)
+#define DTD_STATUS_HALTED (1U << 6)
 #define DTD_STATUS_DATA_BUF_ERR (1U << 5)
-#define DTD_STATUS_TX_ERR      (1U << 3)
-#define DTD_IOC                (1U << 15)
-#define DTD_TOTAL_BYTES_SHIFT  16
-#define DTD_TOTAL_BYTES_MASK   (0x7FFFU << DTD_TOTAL_BYTES_SHIFT)
-#define DTD_NEXT_TERMINATE     (1U << 0)
+#define DTD_STATUS_TX_ERR (1U << 3)
+#define DTD_IOC (1U << 15)
+#define DTD_TOTAL_BYTES_SHIFT 16
+#define DTD_TOTAL_BYTES_MASK (0x7FFFU << DTD_TOTAL_BYTES_SHIFT)
+#define DTD_NEXT_TERMINATE (1U << 0)
 
 /* dQH capability field bits. */
-#define QH_IOS                 (1U << 15)
-#define QH_MAX_PKT_SHIFT       16
-#define QH_MAX_PKT_MASK        (0x07FFU << QH_MAX_PKT_SHIFT)
-#define QH_ZLT                 (1U << 29)
+#define QH_IOS (1U << 15)
+#define QH_MAX_PKT_SHIFT 16
+#define QH_MAX_PKT_MASK (0x07FFU << QH_MAX_PKT_SHIFT)
+#define QH_ZLT (1U << 29)
 
 /* USBSTS.UI - USB interrupt (transfer complete). */
-#define USBSTS_UI              (1U << 0)
+#define USBSTS_UI (1U << 0)
 
 /* Forward declarations (used by device-mode transfer helpers below). */
-static void usb_update_irq(STMP3770USBState *s);
-static bool usb_host_mode(const STMP3770USBState *s);
+static void usb_update_irq(STMP3770USBState* s);
+static bool usb_host_mode(const STMP3770USBState* s);
 
 typedef struct STMP3770USBGPTimerCBInfo {
-    STMP3770USBState *s;
+    STMP3770USBState* s;
     unsigned int idx;
 } STMP3770USBGPTimerCBInfo;
 
@@ -237,28 +235,23 @@ typedef struct STMP3770USBGPTimerCBInfo {
  * Calculate the dQH address for a given endpoint and direction.
  * Layout: EPBASE + (ep * 2 + is_tx) * 64
  */
-static hwaddr usb_dqh_addr(STMP3770USBState *s, unsigned int ep, bool is_tx)
-{
+static hwaddr usb_dqh_addr(STMP3770USBState* s, unsigned int ep, bool is_tx) {
     return (s->endptlistaddr & USBCTRL_ENDPTLISTADDR_WRITABLE_MASK) +
            (hwaddr)(ep * 2 + (is_tx ? 1 : 0)) * USB_DQH_SIZE;
 }
 
 /* Write a 32-bit little-endian word to guest physical memory. */
-static void usb_mem_write32(hwaddr addr, uint32_t val)
-{
+static void usb_mem_write32(hwaddr addr, uint32_t val) {
     uint32_t le = cpu_to_le32(val);
-    address_space_write(&address_space_memory, addr,
-                        MEMTXATTRS_UNSPECIFIED, &le, 4);
+    address_space_write(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED, &le, 4);
 }
 
 /*
  * Read a dTD (32 bytes) from guest memory into a local buffer.
  * Returns true on success.
  */
-static bool usb_dtd_read(hwaddr dtd_addr, uint32_t dtd[8])
-{
-    if (address_space_read(&address_space_memory, dtd_addr,
-                           MEMTXATTRS_UNSPECIFIED, dtd,
+static bool usb_dtd_read(hwaddr dtd_addr, uint32_t dtd[8]) {
+    if (address_space_read(&address_space_memory, dtd_addr, MEMTXATTRS_UNSPECIFIED, dtd,
                            USB_DTD_SIZE) != MEMTX_OK) {
         return false;
     }
@@ -269,24 +262,20 @@ static bool usb_dtd_read(hwaddr dtd_addr, uint32_t dtd[8])
 }
 
 /* Write a dTD (32 bytes) back to guest memory. */
-static void usb_dtd_write(hwaddr dtd_addr, const uint32_t dtd[8])
-{
+static void usb_dtd_write(hwaddr dtd_addr, const uint32_t dtd[8]) {
     uint32_t le[8];
     for (int i = 0; i < 8; i++) {
         le[i] = cpu_to_le32(dtd[i]);
     }
-    address_space_write(&address_space_memory, dtd_addr,
-                        MEMTXATTRS_UNSPECIFIED, le, USB_DTD_SIZE);
+    address_space_write(&address_space_memory, dtd_addr, MEMTXATTRS_UNSPECIFIED, le, USB_DTD_SIZE);
 }
 
 /* Read a contiguous buffer from guest memory using dTD page pointers. */
-static bool usb_dtd_buffer_read(const uint32_t dtd[8],
-                                uint8_t *buf, uint32_t max_len,
-                                uint32_t *transferred)
-{
+static bool usb_dtd_buffer_read(const uint32_t dtd[8], uint8_t* buf, uint32_t max_len,
+                                uint32_t* transferred) {
     uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
     uint32_t to_read = MIN(total, max_len);
-    uint32_t page0_addr = dtd[2];  /* page[0] has full address */
+    uint32_t page0_addr = dtd[2]; /* page[0] has full address */
     uint32_t done = 0;
 
     while (done < to_read) {
@@ -301,13 +290,11 @@ static bool usb_dtd_buffer_read(const uint32_t dtd[8],
         }
         chunk = MIN(to_read - done, USB_DTD_PAGE_SIZE - page_offset);
 
-        hwaddr src = (page_idx == 0)
-            ? ((page0_addr & ~0xFFFU) + page_offset)
-            : ((dtd[2 + page_idx] & ~0xFFFU) + page_offset);
+        hwaddr src = (page_idx == 0) ? ((page0_addr & ~0xFFFU) + page_offset)
+                                     : ((dtd[2 + page_idx] & ~0xFFFU) + page_offset);
 
-        res = address_space_read(&address_space_memory, src,
-                                 MEMTXATTRS_UNSPECIFIED,
-                                 buf + done, chunk);
+        res = address_space_read(&address_space_memory, src, MEMTXATTRS_UNSPECIFIED, buf + done,
+                                 chunk);
         if (res != MEMTX_OK) {
             *transferred = done;
             return false;
@@ -319,10 +306,8 @@ static bool usb_dtd_buffer_read(const uint32_t dtd[8],
 }
 
 /* Write a contiguous buffer to guest memory using dTD page pointers. */
-static bool usb_dtd_buffer_write(const uint32_t dtd[8],
-                                 const uint8_t *buf, uint32_t len,
-                                 uint32_t *transferred)
-{
+static bool usb_dtd_buffer_write(const uint32_t dtd[8], const uint8_t* buf, uint32_t len,
+                                 uint32_t* transferred) {
     uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
     uint32_t to_write = MIN(len, total);
     uint32_t page0_addr = dtd[2];
@@ -340,13 +325,11 @@ static bool usb_dtd_buffer_write(const uint32_t dtd[8],
         }
         chunk = MIN(to_write - done, USB_DTD_PAGE_SIZE - page_offset);
 
-        hwaddr dst = (page_idx == 0)
-            ? ((page0_addr & ~0xFFFU) + page_offset)
-            : ((dtd[2 + page_idx] & ~0xFFFU) + page_offset);
+        hwaddr dst = (page_idx == 0) ? ((page0_addr & ~0xFFFU) + page_offset)
+                                     : ((dtd[2 + page_idx] & ~0xFFFU) + page_offset);
 
-        res = address_space_write(&address_space_memory, dst,
-                                  MEMTXATTRS_UNSPECIFIED,
-                                  buf + done, chunk);
+        res = address_space_write(&address_space_memory, dst, MEMTXATTRS_UNSPECIFIED, buf + done,
+                                  chunk);
         if (res != MEMTX_OK) {
             *transferred = done;
             return false;
@@ -367,20 +350,18 @@ static bool usb_dtd_buffer_write(const uint32_t dtd[8],
  * that original dTD into the overlay and records its address at dQH+4.
  * The updater later reads completion from the ORIGINAL dTD, not the overlay.
  */
-static bool usb_device_prime(STMP3770USBState *s, unsigned ep, bool is_tx)
-{
+static bool usb_device_prime(STMP3770USBState* s, unsigned ep, bool is_tx) {
     hwaddr qh = usb_dqh_addr(s, ep, is_tx);
     uint32_t next_le;
     uint32_t dtd[8];
     uint32_t bit = 1U << (ep + (is_tx ? 16 : 0));
 
-    if (address_space_read(&address_space_memory, qh + 8,
-                           MEMTXATTRS_UNSPECIFIED, &next_le, 4) != MEMTX_OK) {
+    if (address_space_read(&address_space_memory, qh + 8, MEMTXATTRS_UNSPECIFIED, &next_le, 4) !=
+        MEMTX_OK) {
         return false;
     }
     uint32_t next = le32_to_cpu(next_le);
-    if ((next & DTD_NEXT_TERMINATE) ||
-        !usb_dtd_read(next & ~0x1FU, dtd) ||
+    if ((next & DTD_NEXT_TERMINATE) || !usb_dtd_read(next & ~0x1FU, dtd) ||
         !(dtd[1] & DTD_STATUS_ACTIVE)) {
         s->endptstat &= ~bit;
         return false;
@@ -391,17 +372,15 @@ static bool usb_device_prime(STMP3770USBState *s, unsigned ep, bool is_tx)
     return true;
 }
 
-static bool usb_device_complete(STMP3770USBState *s, unsigned ep,
-                                bool is_tx, uint32_t dtd[8], uint32_t done)
-{
+static bool usb_device_complete(STMP3770USBState* s, unsigned ep, bool is_tx, uint32_t dtd[8],
+                                uint32_t done) {
     hwaddr qh = usb_dqh_addr(s, ep, is_tx);
     uint32_t current_le;
     uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
     uint32_t bit = 1U << (ep + (is_tx ? 16 : 0));
 
-    if (done > total ||
-        address_space_read(&address_space_memory, qh + 4,
-                           MEMTXATTRS_UNSPECIFIED, &current_le, 4) != MEMTX_OK) {
+    if (done > total || address_space_read(&address_space_memory, qh + 4, MEMTXATTRS_UNSPECIFIED,
+                                           &current_le, 4) != MEMTX_OK) {
         return false;
     }
     /* TOTAL_BYTES is the number of bytes REMAINING after a transfer. */
@@ -418,15 +397,13 @@ static bool usb_device_complete(STMP3770USBState *s, unsigned ep,
     return true;
 }
 
-static void usb_device_in_transfer(STMP3770USBState *s, unsigned int ep)
-{
+static void usb_device_in_transfer(STMP3770USBState* s, unsigned int ep) {
     hwaddr qh_addr = usb_dqh_addr(s, ep, true);
     uint32_t dtd[8];
     uint32_t bytes_transferred = 0;
-    g_autofree uint8_t *buf = NULL;
+    g_autofree uint8_t* buf = NULL;
 
-    if (!(s->endptstat & (1U << (16 + ep))) ||
-        !usb_dtd_read(qh_addr + 8, dtd) ||
+    if (!(s->endptstat & (1U << (16 + ep))) || !usb_dtd_read(qh_addr + 8, dtd) ||
         !(dtd[1] & DTD_STATUS_ACTIVE)) {
         s->vh_in_status = VH_IN_STATUS_ERROR;
         return;
@@ -440,8 +417,7 @@ static void usb_device_in_transfer(STMP3770USBState *s, unsigned int ep)
     /* Optional, non-architectural virtual-host sink; zero preserves the old
      * inspection-only behavior. These are real bytes read by the DMA model. */
     if (s->vh_in_addr && bytes_transferred &&
-        address_space_write(&address_space_memory, s->vh_in_addr,
-                            MEMTXATTRS_UNSPECIFIED, buf,
+        address_space_write(&address_space_memory, s->vh_in_addr, MEMTXATTRS_UNSPECIFIED, buf,
                             bytes_transferred) != MEMTX_OK) {
         s->vh_in_status = VH_IN_STATUS_ERROR;
         return;
@@ -453,15 +429,13 @@ static void usb_device_in_transfer(STMP3770USBState *s, unsigned int ep)
     s->vh_in_status = bytes_transferred & VH_IN_STATUS_BYTES;
 }
 
-static void usb_device_out_transfer(STMP3770USBState *s, unsigned int ep)
-{
+static void usb_device_out_transfer(STMP3770USBState* s, unsigned int ep) {
     hwaddr qh_addr = usb_dqh_addr(s, ep, false);
     uint32_t dtd[8];
     uint32_t bytes_transferred = 0;
-    g_autofree uint8_t *buf = NULL;
+    g_autofree uint8_t* buf = NULL;
 
-    if (!(s->endptstat & (1U << ep)) ||
-        !usb_dtd_read(qh_addr + 8, dtd) ||
+    if (!(s->endptstat & (1U << ep)) || !usb_dtd_read(qh_addr + 8, dtd) ||
         !(dtd[1] & DTD_STATUS_ACTIVE)) {
         return;
     }
@@ -469,8 +443,8 @@ static void usb_device_out_transfer(STMP3770USBState *s, unsigned int ep)
     uint32_t len = MIN(s->vh_out_len, total);
     if (len) {
         buf = g_malloc(len);
-        if (address_space_read(&address_space_memory, s->vh_out_addr,
-                               MEMTXATTRS_UNSPECIFIED, buf, len) != MEMTX_OK ||
+        if (address_space_read(&address_space_memory, s->vh_out_addr, MEMTXATTRS_UNSPECIFIED, buf,
+                               len) != MEMTX_OK ||
             !usb_dtd_buffer_write(dtd, buf, len, &bytes_transferred)) {
             return;
         }
@@ -483,8 +457,7 @@ static void usb_device_out_transfer(STMP3770USBState *s, unsigned int ep)
  * acknowledges ENDPTSETUPSTAT. See IMX23RM Rev. 1, Table 8-80 and 8-82.
  * Each direction is considered separately; bulk/interrupt stalls survive.
  */
-static void usb_setup_clear_control_stalls(STMP3770USBState *s, unsigned int ep)
-{
+static void usb_setup_clear_control_stalls(STMP3770USBState* s, unsigned int ep) {
     if (ep == 0 || !(s->endptctrl[ep] & (3U << 2))) {
         s->endptctrl[ep] &= ~(1U << 0);
     }
@@ -497,8 +470,7 @@ static void usb_setup_clear_control_stalls(STMP3770USBState *s, unsigned int ep)
  * Inject a SETUP packet on the given endpoint.
  * Writes 8 bytes to the dQH setup buffer and sets ENDPTSETUPSTAT.
  */
-static void usb_device_setup_inject(STMP3770USBState *s, unsigned int ep)
-{
+static void usb_device_setup_inject(STMP3770USBState* s, unsigned int ep) {
     hwaddr qh_addr = usb_dqh_addr(s, ep, false);
     uint32_t setup[2];
 
@@ -521,8 +493,7 @@ static void usb_device_setup_inject(STMP3770USBState *s, unsigned int ep)
 /*
  * Process a virtual host action (triggered by writing to REG_VH_ACTION).
  */
-static void usb_vh_process_action(STMP3770USBState *s, uint32_t action)
-{
+static void usb_vh_process_action(STMP3770USBState* s, uint32_t action) {
     unsigned int ep = action & 0x1F;
     unsigned int type = (action >> VH_ACTION_TYPE_SHIFT) & 0x7;
 
@@ -551,8 +522,7 @@ static void usb_vh_process_action(STMP3770USBState *s, uint32_t action)
     }
 }
 
-static void usb_update_irq(STMP3770USBState *s)
-{
+static void usb_update_irq(STMP3770USBState* s) {
     uint32_t usb_irq = s->usbsts & s->usbintr & USBINTR_WRITABLE_MASK;
     uint32_t otgsc_status = (s->otgsc & OTGSC_STATUS_MASK) >> 16;
     uint32_t otgsc_en = (s->otgsc & OTGSC_EN_MASK) >> 24;
@@ -561,13 +531,11 @@ static void usb_update_irq(STMP3770USBState *s)
     qemu_set_irq(s->irq, (usb_irq | otgsc_irq) != 0);
 }
 
-static bool usb_host_mode(const STMP3770USBState *s)
-{
+static bool usb_host_mode(const STMP3770USBState* s) {
     return (s->usbmode & 0x3) == 0x3;
 }
 
-static void usb_update_frindex_timer(STMP3770USBState *s)
-{
+static void usb_update_frindex_timer(STMP3770USBState* s) {
     ptimer_transaction_begin(s->frindex_ptimer);
     if (usb_host_mode(s) && (s->usbcmd & USBCMD_RUN)) {
         ptimer_run(s->frindex_ptimer, 0);
@@ -577,9 +545,8 @@ static void usb_update_frindex_timer(STMP3770USBState *s)
     ptimer_transaction_commit(s->frindex_ptimer);
 }
 
-static void usb_frindex_tick(void *opaque)
-{
-    STMP3770USBState *s = opaque;
+static void usb_frindex_tick(void* opaque) {
+    STMP3770USBState* s = opaque;
     uint32_t next = (s->frindex + 1) & FRINDEX_MASK;
     int64_t t0 = EMU_PROF_TIME_START();
 
@@ -594,9 +561,8 @@ static void usb_frindex_tick(void *opaque)
     EMU_PROF_TIME_END(EMU_PROF_USB_FRINDEX, t0);
 }
 
-static void usb_port_reset_timeout(void *opaque)
-{
-    STMP3770USBState *s = opaque;
+static void usb_port_reset_timeout(void* opaque) {
+    STMP3770USBState* s = opaque;
     int64_t t0 = EMU_PROF_TIME_START();
 
     s->portsc1 &= ~PORTSC1_PR;
@@ -605,8 +571,7 @@ static void usb_port_reset_timeout(void *opaque)
     if (s->portsc1 & PORTSC1_PFSC) {
         s->portsc1 &= ~(PORTSC1_PSPD | PORTSC1_HSP);
     } else {
-        s->portsc1 = (s->portsc1 & ~PORTSC1_PSPD) |
-                     PORTSC1_PSPD_HIGH | PORTSC1_HSP;
+        s->portsc1 = (s->portsc1 & ~PORTSC1_PSPD) | PORTSC1_PSPD_HIGH | PORTSC1_HSP;
     }
 
     s->usbsts |= USBSTS_PCI;
@@ -616,9 +581,8 @@ static void usb_port_reset_timeout(void *opaque)
     EMU_PROF_TIME_END(EMU_PROF_USB_PORTRESET, t0);
 }
 
-static void usb_otgsc_1ms_tick(void *opaque)
-{
-    STMP3770USBState *s = opaque;
+static void usb_otgsc_1ms_tick(void* opaque) {
+    STMP3770USBState* s = opaque;
     int64_t t0 = EMU_PROF_TIME_START();
 
     s->otgsc ^= OTGSC_ONEMST;
@@ -629,10 +593,8 @@ static void usb_otgsc_1ms_tick(void *opaque)
     EMU_PROF_TIME_END(EMU_PROF_USB_OTG1MS, t0);
 }
 
-static void usb_gptimer_configure(STMP3770USBState *s, unsigned int idx,
-                                  bool reload)
-{
-    ptimer_state *ptimer = s->gptimer_ptimer[idx];
+static void usb_gptimer_configure(STMP3770USBState* s, unsigned int idx, bool reload) {
+    ptimer_state* ptimer = s->gptimer_ptimer[idx];
     uint32_t control = s->gptimer[idx];
     uint64_t count;
 
@@ -655,10 +617,9 @@ static void usb_gptimer_configure(STMP3770USBState *s, unsigned int idx,
     ptimer_transaction_commit(ptimer);
 }
 
-static void usb_gptimer_tick(void *opaque)
-{
-    STMP3770USBGPTimerCBInfo *info = opaque;
-    STMP3770USBState *s = info->s;
+static void usb_gptimer_tick(void* opaque) {
+    STMP3770USBGPTimerCBInfo* info = opaque;
+    STMP3770USBState* s = info->s;
     unsigned int idx = info->idx;
     int64_t t0 = EMU_PROF_TIME_START();
 
@@ -672,8 +633,7 @@ static void usb_gptimer_tick(void *opaque)
     EMU_PROF_TIME_END(EMU_PROF_USB_GPTIMER, t0);
 }
 
-static void usb_controller_reset(STMP3770USBState *s)
-{
+static void usb_controller_reset(STMP3770USBState* s) {
     s->usbcmd = USBCTRL_USBCMD_DEVICE_RESET;
     s->usbsts = 0;
     s->usbintr = 0;
@@ -729,12 +689,10 @@ static void usb_controller_reset(STMP3770USBState *s)
     s->vh_in_addr = 0;
 }
 
-static uint64_t usb_read(void *opaque, hwaddr offset, unsigned size)
-{
-    STMP3770USBState *s = opaque;
+static uint64_t usb_read(void* opaque, hwaddr offset, unsigned size) {
+    STMP3770USBState* s = opaque;
 
-    if ((size == 1 || size == 2) &&
-        (offset & ~3ULL) == REG_ENDPTSETUPSTAT &&
+    if ((size == 1 || size == 2) && (offset & ~3ULL) == REG_ENDPTSETUPSTAT &&
         (offset & 3) + size <= 4) {
         unsigned shift = (offset & 3) * 8;
         uint32_t mask = size == 1 ? 0xFFU : 0xFFFFU;
@@ -767,8 +725,8 @@ static uint64_t usb_read(void *opaque, hwaddr offset, unsigned size)
 
     if (size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-usb: unsupported read size %u at offset "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-usb: unsupported read size %u at offset " HWADDR_FMT_plx "\n", size,
+                      offset);
         return 0;
     }
 
@@ -789,8 +747,7 @@ static uint64_t usb_read(void *opaque, hwaddr offset, unsigned size)
     case REG_GPTIMER1LD:
         return s->gptimer_load[(offset - REG_GPTIMER0LD) / 8];
     case REG_GPTIMER0CTRL:
-    case REG_GPTIMER1CTRL:
-    {
+    case REG_GPTIMER1CTRL: {
         unsigned int idx = (offset - REG_GPTIMER0CTRL) / 8;
         uint32_t count;
 
@@ -810,8 +767,7 @@ static uint64_t usb_read(void *opaque, hwaddr offset, unsigned size)
         return USBCTRL_DCCPARAMS_RESET;
     case REG_USBCMD:
         return s->usbcmd;
-    case REG_USBSTS:
-    {
+    case REG_USBSTS: {
         uint32_t v = s->usbsts;
         if (usb_host_mode(s)) {
             if (s->usbcmd & USBCMD_RUN) {
@@ -857,8 +813,7 @@ static uint64_t usb_read(void *opaque, hwaddr offset, unsigned size)
         return s->endptnaken;
     case REG_CONFIGFLAG:
         return 0;
-    case REG_PORTSC1:
-    {
+    case REG_PORTSC1: {
         uint32_t v = s->portsc1 & PORTSC1_KNOWN_MASK;
         if ((v & PORTSC1_PP) == 0) {
             v &= ~PORTSC1_PR;
@@ -895,19 +850,15 @@ static uint64_t usb_read(void *opaque, hwaddr offset, unsigned size)
         return s->vh_in_addr;
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-usb: read from unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-usb: read from unimplemented offset " HWADDR_FMT_plx "\n", offset);
         return 0;
     }
 }
 
-static void usb_write(void *opaque, hwaddr offset,
-                      uint64_t value, unsigned size)
-{
-    STMP3770USBState *s = opaque;
+static void usb_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
+    STMP3770USBState* s = opaque;
 
-    if ((size == 1 || size == 2) &&
-        (offset & ~3ULL) == REG_ENDPTSETUPSTAT &&
+    if ((size == 1 || size == 2) && (offset & ~3ULL) == REG_ENDPTSETUPSTAT &&
         (offset & 3) + size <= 4) {
         unsigned shift = (offset & 3) * 8;
         uint32_t mask = size == 1 ? 0xFFU : 0xFFFFU;
@@ -918,8 +869,8 @@ static void usb_write(void *opaque, hwaddr offset,
 
     if (size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-usb: unsupported write size %u at offset "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-usb: unsupported write size %u at offset " HWADDR_FMT_plx "\n",
+                      size, offset);
         return;
     }
 
@@ -961,8 +912,7 @@ static void usb_write(void *opaque, hwaddr offset,
     case REG_DEVICEADDR:
         if (usb_host_mode(s)) {
             /* Host mode: PERIODICLISTBASE - bits 31:12 writable */
-            s->device_addr = (uint32_t)value &
-                             USBCTRL_PERIODICLISTBASE_WRITABLE_MASK;
+            s->device_addr = (uint32_t)value & USBCTRL_PERIODICLISTBASE_WRITABLE_MASK;
         } else {
             /*
              * Device mode: DEVICEADDR - USBADR[31:25] + USBADRA[24].
@@ -975,8 +925,7 @@ static void usb_write(void *opaque, hwaddr offset,
             if (val & DEVICEADDR_USBADRA) {
                 /* Stage the new USBADR, keep old device_addr visible */
                 s->device_addr_staged = val & ~DEVICEADDR_USBADRA;
-                s->device_addr = (s->device_addr & ~DEVICEADDR_USBADRA) |
-                                 DEVICEADDR_USBADRA;
+                s->device_addr = (s->device_addr & ~DEVICEADDR_USBADRA) | DEVICEADDR_USBADRA;
             } else {
                 s->device_addr_staged = 0;
                 s->device_addr = val;
@@ -986,12 +935,10 @@ static void usb_write(void *opaque, hwaddr offset,
     case REG_ENDPTLISTADDR:
         if (usb_host_mode(s)) {
             /* Host mode: ASYNCLISTADDR - bits 31:5 writable */
-            s->endptlistaddr = (uint32_t)value &
-                               USBCTRL_ASYNCLISTADDR_WRITABLE_MASK;
+            s->endptlistaddr = (uint32_t)value & USBCTRL_ASYNCLISTADDR_WRITABLE_MASK;
         } else {
             /* Device mode: ENDPTLISTADDR - bits 31:11 writable */
-            s->endptlistaddr = (uint32_t)value &
-                               USBCTRL_ENDPTLISTADDR_WRITABLE_MASK;
+            s->endptlistaddr = (uint32_t)value & USBCTRL_ENDPTLISTADDR_WRITABLE_MASK;
         }
         break;
     case REG_TTCTRL:
@@ -1010,8 +957,7 @@ static void usb_write(void *opaque, hwaddr offset,
     case REG_ENDPTNAKEN:
         s->endptnaken = (uint32_t)value & USBCTRL_ENDPOINT_BITMAP_MASK;
         break;
-    case REG_PORTSC1:
-    {
+    case REG_PORTSC1: {
         uint32_t val = (uint32_t)value;
         uint32_t writable = PORTSC1_ALWAYS_RW;
         uint32_t old_portsc1 = s->portsc1;
@@ -1056,8 +1002,7 @@ static void usb_write(void *opaque, hwaddr offset,
         }
         break;
     }
-    case REG_OTGSC:
-    {
+    case REG_OTGSC: {
         uint32_t val = (uint32_t)value;
 
         /* Status bits (22:16) are write-1-to-clear. */
@@ -1100,14 +1045,13 @@ static void usb_write(void *opaque, hwaddr offset,
         s->endptcomplete &= ~((uint32_t)value & USBCTRL_ENDPOINT_BITMAP_MASK);
         break;
     case REG_ENDPTCTRL0:
-        s->endptctrl[0] = USBCTRL_ENDPTCTRL0_RESET |
-                          ((uint32_t)value & USBCTRL_ENDPTCTRL0_WRITABLE_MASK);
+        s->endptctrl[0] =
+            USBCTRL_ENDPTCTRL0_RESET | ((uint32_t)value & USBCTRL_ENDPTCTRL0_WRITABLE_MASK);
         if (s->endptsetupstat & 1U) {
             usb_setup_clear_control_stalls(s, 0);
         }
         break;
-    case REG_ENDPTCTRL1 ... REG_ENDPTCTRL4:
-    {
+    case REG_ENDPTCTRL1 ... REG_ENDPTCTRL4: {
         uint32_t idx = (offset - REG_ENDPTCTRL0) / 4;
         uint32_t val = (uint32_t)value & USBCTRL_ENDPTCTRLN_WRITABLE_MASK;
 
@@ -1127,18 +1071,15 @@ static void usb_write(void *opaque, hwaddr offset,
     }
     case REG_GPTIMER0LD:
     case REG_GPTIMER1LD:
-        s->gptimer_load[(offset - REG_GPTIMER0LD) / 8] =
-            (uint32_t)value & GPTIMER_COUNT_MASK;
+        s->gptimer_load[(offset - REG_GPTIMER0LD) / 8] = (uint32_t)value & GPTIMER_COUNT_MASK;
         break;
     case REG_GPTIMER0CTRL:
-    case REG_GPTIMER1CTRL:
-    {
+    case REG_GPTIMER1CTRL: {
         unsigned int idx = (offset - REG_GPTIMER0CTRL) / 8;
         uint32_t control = (uint32_t)value;
         bool reload = (control & GPTIMER_RESET) != 0;
 
-        s->gptimer[idx] = control &
-                          (GPTIMER_CONTROL_WRITABLE_MASK & ~GPTIMER_RESET);
+        s->gptimer[idx] = control & (GPTIMER_CONTROL_WRITABLE_MASK & ~GPTIMER_RESET);
         usb_gptimer_configure(s, idx, reload);
         break;
     }
@@ -1162,8 +1103,7 @@ static void usb_write(void *opaque, hwaddr offset,
         break;
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-usb: write to unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-usb: write to unimplemented offset " HWADDR_FMT_plx "\n", offset);
         break;
     }
 }
@@ -1172,36 +1112,32 @@ static const MemoryRegionOps usb_ops = {
     .read = usb_read,
     .write = usb_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid = {
-        .min_access_size = 1,
-        .max_access_size = 4,
-    },
+    .valid =
+        {
+            .min_access_size = 1,
+            .max_access_size = 4,
+        },
 };
 
-static void usb_reset(DeviceState *dev)
-{
-    STMP3770USBState *s = STMP3770_USB(dev);
+static void usb_reset(DeviceState* dev) {
+    STMP3770USBState* s = STMP3770_USB(dev);
 
     usb_controller_reset(s);
 
     usb_update_irq(s);
 }
 
-static void usb_realize(DeviceState *dev, Error **errp)
-{
-    STMP3770USBState *s = STMP3770_USB(dev);
-    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+static void usb_realize(DeviceState* dev, Error** errp) {
+    STMP3770USBState* s = STMP3770_USB(dev);
+    SysBusDevice* sbd = SYS_BUS_DEVICE(dev);
 
-    memory_region_init_io(&s->iomem, OBJECT(dev), &usb_ops, s,
-                          TYPE_STMP3770_USB, 0x1000);
+    memory_region_init_io(&s->iomem, OBJECT(dev), &usb_ops, s, TYPE_STMP3770_USB, 0x1000);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
-
 }
 
-static void usb_finalize(Object *obj)
-{
-    STMP3770USBState *s = STMP3770_USB(obj);
+static void usb_finalize(Object* obj) {
+    STMP3770USBState* s = STMP3770_USB(obj);
 
     for (unsigned int i = 0; i < 2; i++) {
         ptimer_free(s->gptimer_ptimer[i]);
@@ -1212,9 +1148,8 @@ static void usb_finalize(Object *obj)
     ptimer_free(s->frindex_ptimer);
 }
 
-static int usb_pre_load(void *opaque)
-{
-    STMP3770USBState *s = opaque;
+static int usb_pre_load(void* opaque) {
+    STMP3770USBState* s = opaque;
     s->vh_in_addr = 0;
     return 0;
 }
@@ -1224,7 +1159,7 @@ static const VMStateDescription vmstate_usb = {
     .pre_load = usb_pre_load,
     .version_id = 9,
     .minimum_version_id = 8,
-    .fields = (const VMStateField[]) {
+    .fields = (const VMStateField[]){
         VMSTATE_UINT32(usbcmd, STMP3770USBState),
         VMSTATE_UINT32(usbsts, STMP3770USBState),
         VMSTATE_UINT32(usbintr, STMP3770USBState),
@@ -1247,13 +1182,11 @@ static const VMStateDescription vmstate_usb = {
         VMSTATE_UINT32(endptflush, STMP3770USBState),
         VMSTATE_UINT32(endptstat, STMP3770USBState),
         VMSTATE_UINT32(endptcomplete, STMP3770USBState),
-        VMSTATE_UINT32_ARRAY(endptctrl, STMP3770USBState,
-                             STMP3770_USB_MIGRATION_ENDPOINTS),
+        VMSTATE_UINT32_ARRAY(endptctrl, STMP3770USBState, STMP3770_USB_MIGRATION_ENDPOINTS),
         VMSTATE_UINT32_ARRAY_V(gptimer_load, STMP3770USBState, 2, 4),
         VMSTATE_UINT32_ARRAY(gptimer, STMP3770USBState, 2),
-        VMSTATE_ARRAY_OF_POINTER_TO_STRUCT(gptimer_ptimer,
-                                           STMP3770USBState, 2, 4,
-                                           vmstate_ptimer, ptimer_state),
+        VMSTATE_ARRAY_OF_POINTER_TO_STRUCT(gptimer_ptimer, STMP3770USBState, 2, 4, vmstate_ptimer,
+                                           ptimer_state),
         VMSTATE_PTIMER(port_reset_ptimer, STMP3770USBState),
         VMSTATE_PTIMER(otgsc_1ms_ptimer, STMP3770USBState),
         VMSTATE_PTIMER(frindex_ptimer, STMP3770USBState),
@@ -1263,47 +1196,43 @@ static const VMStateDescription vmstate_usb = {
         VMSTATE_UINT32_V(vh_out_len, STMP3770USBState, 8),
         VMSTATE_UINT32_V(vh_in_status, STMP3770USBState, 8),
         VMSTATE_UINT32_V(vh_in_addr, STMP3770USBState, 9),
-        VMSTATE_END_OF_LIST()
-    }
-};
+        VMSTATE_END_OF_LIST()}};
 
-static void usb_init(Object *obj)
-{
-    STMP3770USBState *s = STMP3770_USB(obj);
+static void usb_init(Object* obj) {
+    STMP3770USBState* s = STMP3770_USB(obj);
 
     s->gptimer_cb_info = g_new0(STMP3770USBGPTimerCBInfo, 2);
     for (unsigned int i = 0; i < 2; i++) {
         s->gptimer_cb_info[i].s = s;
         s->gptimer_cb_info[i].idx = i;
-        s->gptimer_ptimer[i] = ptimer_init(usb_gptimer_tick,
-                                           &s->gptimer_cb_info[i],
+        s->gptimer_ptimer[i] = ptimer_init(usb_gptimer_tick, &s->gptimer_cb_info[i],
                                            PTIMER_POLICY_NO_COUNTER_ROUND_DOWN |
-                                           PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT);
+                                               PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT);
         ptimer_transaction_begin(s->gptimer_ptimer[i]);
         ptimer_set_freq(s->gptimer_ptimer[i], 1000000);
         ptimer_set_limit(s->gptimer_ptimer[i], 0, 1);
         ptimer_transaction_commit(s->gptimer_ptimer[i]);
     }
 
-    s->port_reset_ptimer = ptimer_init(usb_port_reset_timeout, s,
-                                       PTIMER_POLICY_NO_COUNTER_ROUND_DOWN |
-                                       PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT);
+    s->port_reset_ptimer =
+        ptimer_init(usb_port_reset_timeout, s,
+                    PTIMER_POLICY_NO_COUNTER_ROUND_DOWN | PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT);
     ptimer_transaction_begin(s->port_reset_ptimer);
     ptimer_set_freq(s->port_reset_ptimer, 1000000);
     ptimer_set_limit(s->port_reset_ptimer, 0, 1);
     ptimer_transaction_commit(s->port_reset_ptimer);
 
-    s->otgsc_1ms_ptimer = ptimer_init(usb_otgsc_1ms_tick, s,
-                                      PTIMER_POLICY_NO_COUNTER_ROUND_DOWN |
-                                      PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT);
+    s->otgsc_1ms_ptimer =
+        ptimer_init(usb_otgsc_1ms_tick, s,
+                    PTIMER_POLICY_NO_COUNTER_ROUND_DOWN | PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT);
     ptimer_transaction_begin(s->otgsc_1ms_ptimer);
     ptimer_set_freq(s->otgsc_1ms_ptimer, 1000000);
     ptimer_set_limit(s->otgsc_1ms_ptimer, 0, 1);
     ptimer_transaction_commit(s->otgsc_1ms_ptimer);
 
-    s->frindex_ptimer = ptimer_init(usb_frindex_tick, s,
-                                    PTIMER_POLICY_NO_COUNTER_ROUND_DOWN |
-                                    PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT);
+    s->frindex_ptimer =
+        ptimer_init(usb_frindex_tick, s,
+                    PTIMER_POLICY_NO_COUNTER_ROUND_DOWN | PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT);
     ptimer_transaction_begin(s->frindex_ptimer);
     ptimer_set_freq(s->frindex_ptimer, 1000000);
     ptimer_set_limit(s->frindex_ptimer, FRINDEX_PERIOD_US, 1);
@@ -1312,9 +1241,8 @@ static void usb_init(Object *obj)
     usb_controller_reset(s);
 }
 
-static void usb_class_init(ObjectClass *oc, const void *data)
-{
-    DeviceClass *dc = DEVICE_CLASS(oc);
+static void usb_class_init(ObjectClass* oc, const void* data) {
+    DeviceClass* dc = DEVICE_CLASS(oc);
 
     dc->realize = usb_realize;
     device_class_set_legacy_reset(dc, usb_reset);
@@ -1322,16 +1250,15 @@ static void usb_class_init(ObjectClass *oc, const void *data)
 }
 
 static const TypeInfo usb_type_info = {
-    .name          = TYPE_STMP3770_USB,
-    .parent        = TYPE_SYS_BUS_DEVICE,
+    .name = TYPE_STMP3770_USB,
+    .parent = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(STMP3770USBState),
     .instance_init = usb_init,
     .instance_finalize = usb_finalize,
-    .class_init    = usb_class_init,
+    .class_init = usb_class_init,
 };
 
-static void usb_register_types(void)
-{
+static void usb_register_types(void) {
     type_register_static(&usb_type_info);
 }
 

@@ -29,109 +29,107 @@
 #include "hw/stmp3770_profile.h"
 
 /* Register offsets */
-#define REG_CTRL            0x000
+#define REG_CTRL 0x000
 
-#define REG_MUXSEL0         0x100
-#define REG_MUXSEL1         0x110
-#define REG_MUXSEL2         0x120
-#define REG_MUXSEL3         0x130
-#define REG_MUXSEL4         0x140
-#define REG_MUXSEL5         0x150
-#define REG_MUXSEL6         0x160
-#define REG_MUXSEL7         0x170
+#define REG_MUXSEL0 0x100
+#define REG_MUXSEL1 0x110
+#define REG_MUXSEL2 0x120
+#define REG_MUXSEL3 0x130
+#define REG_MUXSEL4 0x140
+#define REG_MUXSEL5 0x150
+#define REG_MUXSEL6 0x160
+#define REG_MUXSEL7 0x170
 
-#define REG_DRIVE0          0x200
-#define REG_DRIVE1          0x210
-#define REG_DRIVE2          0x220
-#define REG_DRIVE3          0x230
-#define REG_DRIVE4          0x240
-#define REG_DRIVE5          0x250
-#define REG_DRIVE6          0x260
-#define REG_DRIVE7          0x270
-#define REG_DRIVE8          0x280
-#define REG_DRIVE9          0x290
-#define REG_DRIVE10         0x2A0
-#define REG_DRIVE11         0x2B0
-#define REG_DRIVE12         0x2C0
-#define REG_DRIVE13         0x2D0
-#define REG_DRIVE14         0x2E0
+#define REG_DRIVE0 0x200
+#define REG_DRIVE1 0x210
+#define REG_DRIVE2 0x220
+#define REG_DRIVE3 0x230
+#define REG_DRIVE4 0x240
+#define REG_DRIVE5 0x250
+#define REG_DRIVE6 0x260
+#define REG_DRIVE7 0x270
+#define REG_DRIVE8 0x280
+#define REG_DRIVE9 0x290
+#define REG_DRIVE10 0x2A0
+#define REG_DRIVE11 0x2B0
+#define REG_DRIVE12 0x2C0
+#define REG_DRIVE13 0x2D0
+#define REG_DRIVE14 0x2E0
 
-#define REG_PULL0           0x300
-#define REG_PULL1           0x310
-#define REG_PULL2           0x320
-#define REG_PULL3           0x330
+#define REG_PULL0 0x300
+#define REG_PULL1 0x310
+#define REG_PULL2 0x320
+#define REG_PULL3 0x330
 
-#define REG_DOUT0           0x400
-#define REG_DOUT1           0x410
-#define REG_DOUT2           0x420
-#define REG_DOUT3           0x430
+#define REG_DOUT0 0x400
+#define REG_DOUT1 0x410
+#define REG_DOUT2 0x420
+#define REG_DOUT3 0x430
 
-#define REG_DIN0            0x500
-#define REG_DIN1            0x510
-#define REG_DIN2            0x520
-#define REG_DIN3            0x530
+#define REG_DIN0 0x500
+#define REG_DIN1 0x510
+#define REG_DIN2 0x520
+#define REG_DIN3 0x530
 
-#define REG_DOE0            0x600
-#define REG_DOE1            0x610
-#define REG_DOE2            0x620
-#define REG_DOE3            0x630
+#define REG_DOE0 0x600
+#define REG_DOE1 0x610
+#define REG_DOE2 0x620
+#define REG_DOE3 0x630
 
-#define REG_PIN2IRQ0        0x700
-#define REG_PIN2IRQ1        0x710
-#define REG_PIN2IRQ2        0x720
-#define REG_PIN2IRQ3        0x730
+#define REG_PIN2IRQ0 0x700
+#define REG_PIN2IRQ1 0x710
+#define REG_PIN2IRQ2 0x720
+#define REG_PIN2IRQ3 0x730
 
-#define REG_IRQEN0          0x800
-#define REG_IRQEN1          0x810
-#define REG_IRQEN2          0x820
-#define REG_IRQEN3          0x830
+#define REG_IRQEN0 0x800
+#define REG_IRQEN1 0x810
+#define REG_IRQEN2 0x820
+#define REG_IRQEN3 0x830
 
-#define REG_IRQLEVEL0       0x900
-#define REG_IRQLEVEL1       0x910
-#define REG_IRQLEVEL2       0x920
-#define REG_IRQLEVEL3       0x930
+#define REG_IRQLEVEL0 0x900
+#define REG_IRQLEVEL1 0x910
+#define REG_IRQLEVEL2 0x920
+#define REG_IRQLEVEL3 0x930
 
-#define REG_IRQPOL0         0xA00
-#define REG_IRQPOL1         0xA10
-#define REG_IRQPOL2         0xA20
-#define REG_IRQPOL3         0xA30
+#define REG_IRQPOL0 0xA00
+#define REG_IRQPOL1 0xA10
+#define REG_IRQPOL2 0xA20
+#define REG_IRQPOL3 0xA30
 
-#define REG_IRQSTAT0        0xB00
-#define REG_IRQSTAT1        0xB10
-#define REG_IRQSTAT2        0xB20
-#define REG_IRQSTAT3        0xB30
+#define REG_IRQSTAT0 0xB00
+#define REG_IRQSTAT1 0xB10
+#define REG_IRQSTAT2 0xB20
+#define REG_IRQSTAT3 0xB30
 
 /* SET/CLR/TOG offsets (within 16-byte aligned block) */
-#define REG_SET             0x4
-#define REG_CLR             0x8
-#define REG_TOG             0xC
+#define REG_SET 0x4
+#define REG_CLR 0x8
+#define REG_TOG 0xC
 
 /* CTRL register bits */
-#define CTRL_SFTRST         (1U << 31)
-#define CTRL_CLKGATE        (1U << 30)
-#define CTRL_PRESENT3       (1U << 29)
-#define CTRL_PRESENT2       (1U << 28)
-#define CTRL_PRESENT1       (1U << 27)
-#define CTRL_PRESENT0       (1U << 26)
-#define CTRL_IRQOUT3        (1U << 3)
-#define CTRL_IRQOUT2        (1U << 2)
-#define CTRL_IRQOUT1        (1U << 1)
-#define CTRL_IRQOUT0        (1U << 0)
+#define CTRL_SFTRST (1U << 31)
+#define CTRL_CLKGATE (1U << 30)
+#define CTRL_PRESENT3 (1U << 29)
+#define CTRL_PRESENT2 (1U << 28)
+#define CTRL_PRESENT1 (1U << 27)
+#define CTRL_PRESENT0 (1U << 26)
+#define CTRL_IRQOUT3 (1U << 3)
+#define CTRL_IRQOUT2 (1U << 2)
+#define CTRL_IRQOUT1 (1U << 1)
+#define CTRL_IRQOUT0 (1U << 0)
 
 /* Mask of valid pins per bank */
 static const uint32_t bank_pin_mask[STMP3770_PINCTRL_NUM_BANKS] = {
-    0x3FFFFFFF,  /* Bank 0: pins 0-29 */
-    0x1FFFFFFF,  /* Bank 1: pins 0-28 */
-    0xFFFFFFFF,  /* Bank 2: pins 0-31 */
-    0x00000000,  /* Bank 3: no GPIO functionality on STMP3770 */
+    0x3FFFFFFF, /* Bank 0: pins 0-29 */
+    0x1FFFFFFF, /* Bank 1: pins 0-28 */
+    0xFFFFFFFF, /* Bank 2: pins 0-31 */
+    0x00000000, /* Bank 3: no GPIO functionality on STMP3770 */
 };
 
 /* Each pad drive field has three writable bits; its fourth bit is reserved. */
 static const uint32_t drive_mask[15] = {
-    0x77777777, 0x77777777, 0x77777777, 0x00777777,
-    0x77777777, 0x77777777, 0x77777777, 0x00077777,
-    0x77777777, 0x77777777, 0x77777777, 0x77777777,
-    0x77777777, 0x77777777, 0x00777777,
+    0x77777777, 0x77777777, 0x77777777, 0x00777777, 0x77777777, 0x77777777, 0x77777777, 0x00077777,
+    0x77777777, 0x77777777, 0x77777777, 0x77777777, 0x77777777, 0x77777777, 0x00777777,
 };
 
 /*
@@ -139,24 +137,26 @@ static const uint32_t drive_mask[15] = {
  * documented pins, so the unused upper bits must be reserved (read zero).
  */
 static const uint32_t muxsel_mask[8] = {
-    0xFFFFFFFF,  /* MUXSEL0: Bank 0 pins 0-15  (16 pins) */
-    0x0FFFFFFF,  /* MUXSEL1: Bank 0 pins 16-29 (14 pins) */
-    0xFFFFFFFF,  /* MUXSEL2: Bank 1 pins 0-15  (16 pins) */
-    0x03FFFFFF,  /* MUXSEL3: Bank 1 pins 16-28 (13 pins) */
-    0xFFFFFFFF,  /* MUXSEL4: Bank 2 pins 0-15  (16 pins) */
-    0xFFFFFFFF,  /* MUXSEL5: Bank 2 pins 16-31 (16 pins) */
-    0xFFFFFFFF,  /* MUXSEL6: Bank 3 pins 0-15  (16 pins) */
-    0x00000FFF,  /* MUXSEL7: Bank 3 pins 16-21 (6 pins)  */
+    0xFFFFFFFF, /* MUXSEL0: Bank 0 pins 0-15  (16 pins) */
+    0x0FFFFFFF, /* MUXSEL1: Bank 0 pins 16-29 (14 pins) */
+    0xFFFFFFFF, /* MUXSEL2: Bank 1 pins 0-15  (16 pins) */
+    0x03FFFFFF, /* MUXSEL3: Bank 1 pins 16-28 (13 pins) */
+    0xFFFFFFFF, /* MUXSEL4: Bank 2 pins 0-15  (16 pins) */
+    0xFFFFFFFF, /* MUXSEL5: Bank 2 pins 16-31 (16 pins) */
+    0xFFFFFFFF, /* MUXSEL6: Bank 3 pins 0-15  (16 pins) */
+    0x00000FFF, /* MUXSEL7: Bank 3 pins 16-21 (6 pins)  */
 };
 
 /* PULL0..2 implement only the pads documented in Tables 1206, 1208 and 1210. */
 static const uint32_t pull_mask[STMP3770_PINCTRL_NUM_BANKS] = {
-    0x3c1000fe, 0x0f400000, 0x00004000, 0x0003ffff,
+    0x3c1000fe,
+    0x0f400000,
+    0x00004000,
+    0x0003ffff,
 };
 
 #define HP39GII_KEY_COL_BANK 1
-#define HP39GII_KEY_COL_MASK ((1U << 22) | (1U << 23) | (1U << 25) | \
-                              (1U << 26) | (1U << 27))
+#define HP39GII_KEY_COL_MASK ((1U << 22) | (1U << 23) | (1U << 25) | (1U << 26) | (1U << 27))
 
 typedef struct HP39GIIKeyLine {
     uint8_t bank;
@@ -164,43 +164,37 @@ typedef struct HP39GIIKeyLine {
 } HP39GIIKeyLine;
 
 static const HP39GIIKeyLine hp39gii_key_rows[10] = {
-    { 2, 6 },  /* row 0 */
-    { 2, 5 },  /* row 1 */
-    { 2, 4 },  /* row 2 */
-    { 2, 2 },  /* row 3 */
-    { 2, 3 },  /* row 4 */
-    { 1, 24 }, /* row 5 */
-    { 2, 8 },  /* row 6 */
-    { 2, 7 },  /* row 7 */
-    { 0, 20 }, /* row 8 */
-    { 2, 14 }, /* row 9 */
+    {2, 6},  /* row 0 */
+    {2, 5},  /* row 1 */
+    {2, 4},  /* row 2 */
+    {2, 2},  /* row 3 */
+    {2, 3},  /* row 4 */
+    {1, 24}, /* row 5 */
+    {2, 8},  /* row 6 */
+    {2, 7},  /* row 7 */
+    {0, 20}, /* row 8 */
+    {2, 14}, /* row 9 */
 };
 
 static const uint8_t hp39gii_key_col_pins[5] = {
     23, 25, 27, 26, 22,
 };
 
-static bool hp39gii_key_down(STMP3770PINCTRLState *s, unsigned int key)
-{
+static bool hp39gii_key_down(STMP3770PINCTRLState* s, unsigned int key) {
     if (key >= 128) {
         return false;
     }
     return (s->key_state[key >> 6] & (1ULL << (key & 63))) != 0;
 }
 
-static bool hp39gii_row_is_driven_low(STMP3770PINCTRLState *s,
-                                      unsigned int row)
-{
-    const HP39GIIKeyLine *line = &hp39gii_key_rows[row];
+static bool hp39gii_row_is_driven_low(STMP3770PINCTRLState* s, unsigned int row) {
+    const HP39GIIKeyLine* line = &hp39gii_key_rows[row];
     uint32_t mask = 1U << line->pin;
 
-    return (s->doe[line->bank] & mask) != 0 &&
-           (s->dout[line->bank] & mask) == 0;
+    return (s->doe[line->bank] & mask) != 0 && (s->dout[line->bank] & mask) == 0;
 }
 
-static void hp39gii_apply_keyboard_columns(STMP3770PINCTRLState *s,
-                                           uint32_t *val)
-{
+static void hp39gii_apply_keyboard_columns(STMP3770PINCTRLState* s, uint32_t* val) {
     unsigned int row;
     unsigned int col;
 
@@ -221,16 +215,14 @@ static void hp39gii_apply_keyboard_columns(STMP3770PINCTRLState *s,
     }
 }
 
-static void stmp3770_pinctrl_sample_din(STMP3770PINCTRLState *s);
+static void stmp3770_pinctrl_sample_din(STMP3770PINCTRLState* s);
 
-static void stmp3770_pinctrl_pin_input(void *opaque, int pin, int level)
-{
-    STMP3770PINCTRLState *s = STMP3770_PINCTRL(opaque);
+static void stmp3770_pinctrl_pin_input(void* opaque, int pin, int level) {
+    STMP3770PINCTRLState* s = STMP3770_PINCTRL(opaque);
     unsigned bank = pin / 32;
     uint32_t mask = 1U << (pin % 32);
 
-    if (bank >= STMP3770_PINCTRL_NUM_BANKS ||
-        !(bank_pin_mask[bank] & mask)) {
+    if (bank >= STMP3770_PINCTRL_NUM_BANKS || !(bank_pin_mask[bank] & mask)) {
         return;
     }
     s->external_mask[bank] |= mask;
@@ -242,9 +234,7 @@ static void stmp3770_pinctrl_pin_input(void *opaque, int pin, int level)
     stmp3770_pinctrl_sample_din(s);
 }
 
-void stmp3770_pinctrl_set_key(STMP3770PINCTRLState *s,
-                              unsigned int key, bool down)
-{
+void stmp3770_pinctrl_set_key(STMP3770PINCTRLState* s, unsigned int key, bool down) {
     int64_t t0;
     if (key >= 128) {
         return;
@@ -263,9 +253,7 @@ void stmp3770_pinctrl_set_key(STMP3770PINCTRLState *s,
     EMU_PROF_TIME_END(EMU_PROF_PINCTRL_KEY, t0);
 }
 
-void stmp3770_pinctrl_set_pwm_output(STMP3770PINCTRLState *s,
-                                     unsigned int channel, uint8_t level)
-{
+void stmp3770_pinctrl_set_pwm_output(STMP3770PINCTRLState* s, unsigned int channel, uint8_t level) {
     if (channel >= ARRAY_SIZE(s->pwm_output)) {
         return;
     }
@@ -273,8 +261,7 @@ void stmp3770_pinctrl_set_pwm_output(STMP3770PINCTRLState *s,
     stmp3770_pinctrl_sample_din(s);
 }
 
-static inline int bank_from_offset(unsigned offset)
-{
+static inline int bank_from_offset(unsigned offset) {
     if (offset >= REG_DOUT0 && offset < REG_DOUT0 + 0x100) {
         return (offset - REG_DOUT0) >> 4;
     }
@@ -302,8 +289,7 @@ static inline int bank_from_offset(unsigned offset)
     return -1;
 }
 
-static void stmp3770_pinctrl_update_irq(STMP3770PINCTRLState *s)
-{
+static void stmp3770_pinctrl_update_irq(STMP3770PINCTRLState* s) {
     uint32_t irqout = 0;
     int i;
 
@@ -320,10 +306,9 @@ static void stmp3770_pinctrl_update_irq(STMP3770PINCTRLState *s)
     s->ctrl |= irqout & 0xF;
 }
 
-static uint32_t stmp3770_pinctrl_read_din(STMP3770PINCTRLState *s, int bank);
+static uint32_t stmp3770_pinctrl_read_din(STMP3770PINCTRLState* s, int bank);
 
-static void stmp3770_pinctrl_sample_din(STMP3770PINCTRLState *s)
-{
+static void stmp3770_pinctrl_sample_din(STMP3770PINCTRLState* s) {
     int i;
 
     for (i = 0; i < STMP3770_PINCTRL_NUM_BANKS; i++) {
@@ -356,8 +341,7 @@ static void stmp3770_pinctrl_sample_din(STMP3770PINCTRLState *s)
     stmp3770_pinctrl_update_irq(s);
 }
 
-static uint32_t stmp3770_pinctrl_read_din(STMP3770PINCTRLState *s, int bank)
-{
+static uint32_t stmp3770_pinctrl_read_din(STMP3770PINCTRLState* s, int bank) {
     uint32_t val = s->din[bank] | (s->dout[bank] & s->doe[bank]);
     uint32_t external = s->external_mask[bank] & ~s->doe[bank];
     unsigned int ch;
@@ -387,21 +371,18 @@ static uint32_t stmp3770_pinctrl_read_din(STMP3770PINCTRLState *s, int bank)
         hp39gii_apply_keyboard_columns(s, &val);
     }
 
-    if (bank == 0 && hp39gii_key_down(s, (10U << 3)) &&
-        (s->doe[0] & (1U << 14)) == 0) {
+    if (bank == 0 && hp39gii_key_down(s, (10U << 3)) && (s->doe[0] & (1U << 14)) == 0) {
         val |= 1U << 14;
     }
 
     return val & bank_pin_mask[bank];
 }
 
-static void stmp3770_pinctrl_reset(DeviceState *dev)
-{
-    STMP3770PINCTRLState *s = STMP3770_PINCTRL(dev);
+static void stmp3770_pinctrl_reset(DeviceState* dev) {
+    STMP3770PINCTRLState* s = STMP3770_PINCTRL(dev);
     int i;
 
-    s->ctrl = CTRL_SFTRST | CTRL_CLKGATE |
-              CTRL_PRESENT0 | CTRL_PRESENT1 | CTRL_PRESENT2;
+    s->ctrl = CTRL_SFTRST | CTRL_CLKGATE | CTRL_PRESENT0 | CTRL_PRESENT1 | CTRL_PRESENT2;
 
     for (i = 0; i < ARRAY_SIZE(s->muxsel); i++) {
         s->muxsel[i] = muxsel_mask[i];
@@ -427,24 +408,21 @@ static void stmp3770_pinctrl_reset(DeviceState *dev)
         s->irqstat[i] = 0;
     }
     memset(s->key_state, 0, sizeof(s->key_state));
-    memset(s->pwm_output, STMP3770_PINCTRL_PWM_HI_Z,
-           sizeof(s->pwm_output));
+    memset(s->pwm_output, STMP3770_PINCTRL_PWM_HI_Z, sizeof(s->pwm_output));
 
     stmp3770_pinctrl_update_irq(s);
 }
 
-static uint64_t stmp3770_pinctrl_read(void *opaque, hwaddr offset,
-                                      unsigned size)
-{
-    STMP3770PINCTRLState *s = STMP3770_PINCTRL(opaque);
+static uint64_t stmp3770_pinctrl_read(void* opaque, hwaddr offset, unsigned size) {
+    STMP3770PINCTRLState* s = STMP3770_PINCTRL(opaque);
     uint32_t val = 0;
     int bank;
 
     /* Only 32-bit accesses are meaningful for most registers */
     if (size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-pinctrl: unsupported read size %u at "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-pinctrl: unsupported read size %u at " HWADDR_FMT_plx "\n", size,
+                      offset);
         return 0;
     }
 
@@ -517,8 +495,8 @@ static uint64_t stmp3770_pinctrl_read(void *opaque, hwaddr offset,
 
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-pinctrl: read from unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-pinctrl: read from unimplemented offset " HWADDR_FMT_plx "\n",
+                      offset);
         val = 0;
         break;
     }
@@ -526,10 +504,8 @@ static uint64_t stmp3770_pinctrl_read(void *opaque, hwaddr offset,
     return val;
 }
 
-static void stmp3770_pinctrl_apply_write(uint32_t *reg, uint32_t mask,
-                                         uint32_t value, bool is_set,
-                                         bool is_clr, bool is_tog)
-{
+static void stmp3770_pinctrl_apply_write(uint32_t* reg, uint32_t mask, uint32_t value, bool is_set,
+                                         bool is_clr, bool is_tog) {
     if (is_set) {
         *reg |= (value & mask);
     } else if (is_clr) {
@@ -541,10 +517,8 @@ static void stmp3770_pinctrl_apply_write(uint32_t *reg, uint32_t mask,
     }
 }
 
-static void stmp3770_pinctrl_write(void *opaque, hwaddr offset,
-                                   uint64_t value, unsigned size)
-{
-    STMP3770PINCTRLState *s = STMP3770_PINCTRL(opaque);
+static void stmp3770_pinctrl_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
+    STMP3770PINCTRLState* s = STMP3770_PINCTRL(opaque);
     bool is_set = (offset & 0xF) == REG_SET;
     bool is_clr = (offset & 0xF) == REG_CLR;
     bool is_tog = (offset & 0xF) == REG_TOG;
@@ -553,8 +527,8 @@ static void stmp3770_pinctrl_write(void *opaque, hwaddr offset,
 
     if (size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-pinctrl: unsupported write size %u at "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-pinctrl: unsupported write size %u at " HWADDR_FMT_plx "\n", size,
+                      offset);
         return;
     }
 
@@ -564,8 +538,7 @@ static void stmp3770_pinctrl_write(void *opaque, hwaddr offset,
     case REG_CTRL:
         /* PRESENT and IRQOUT bits are read-only */
         mask = CTRL_SFTRST | CTRL_CLKGATE;
-        stmp3770_pinctrl_apply_write(&s->ctrl, mask, value,
-                                     is_set, is_clr, is_tog);
+        stmp3770_pinctrl_apply_write(&s->ctrl, mask, value, is_set, is_clr, is_tog);
         if (s->ctrl & CTRL_SFTRST) {
             stmp3770_pinctrl_reset(DEVICE(s));
         }
@@ -573,29 +546,27 @@ static void stmp3770_pinctrl_write(void *opaque, hwaddr offset,
 
     case REG_MUXSEL0 ... REG_MUXSEL7:
         bank = (offset - REG_MUXSEL0) >> 4;
-        stmp3770_pinctrl_apply_write(&s->muxsel[bank], muxsel_mask[bank],
-                                     value, is_set, is_clr, is_tog);
+        stmp3770_pinctrl_apply_write(&s->muxsel[bank], muxsel_mask[bank], value, is_set, is_clr,
+                                     is_tog);
         stmp3770_pinctrl_sample_din(s);
         break;
 
     case REG_DRIVE0 ... REG_DRIVE14:
         bank = (offset - REG_DRIVE0) >> 4;
-        stmp3770_pinctrl_apply_write(&s->drive[bank], drive_mask[bank],
-                                     value, is_set, is_clr, is_tog);
+        stmp3770_pinctrl_apply_write(&s->drive[bank], drive_mask[bank], value, is_set, is_clr,
+                                     is_tog);
         break;
 
     case REG_PULL0 ... REG_PULL3:
         bank = (offset - REG_PULL0) >> 4;
         mask = pull_mask[bank];
-        stmp3770_pinctrl_apply_write(&s->pull[bank], mask,
-                                     value, is_set, is_clr, is_tog);
+        stmp3770_pinctrl_apply_write(&s->pull[bank], mask, value, is_set, is_clr, is_tog);
         break;
 
     case REG_DOUT0 ... REG_DOUT3:
         bank = (offset - REG_DOUT0) >> 4;
         mask = bank_pin_mask[bank];
-        stmp3770_pinctrl_apply_write(&s->dout[bank], mask,
-                                     value, is_set, is_clr, is_tog);
+        stmp3770_pinctrl_apply_write(&s->dout[bank], mask, value, is_set, is_clr, is_tog);
         stmp3770_pinctrl_sample_din(s);
         break;
 
@@ -606,40 +577,35 @@ static void stmp3770_pinctrl_write(void *opaque, hwaddr offset,
     case REG_DOE0 ... REG_DOE3:
         bank = (offset - REG_DOE0) >> 4;
         mask = bank_pin_mask[bank];
-        stmp3770_pinctrl_apply_write(&s->doe[bank], mask,
-                                     value, is_set, is_clr, is_tog);
+        stmp3770_pinctrl_apply_write(&s->doe[bank], mask, value, is_set, is_clr, is_tog);
         stmp3770_pinctrl_sample_din(s);
         break;
 
     case REG_PIN2IRQ0 ... REG_PIN2IRQ3:
         bank = (offset - REG_PIN2IRQ0) >> 4;
         mask = bank_pin_mask[bank];
-        stmp3770_pinctrl_apply_write(&s->pin2irq[bank], mask,
-                                     value, is_set, is_clr, is_tog);
+        stmp3770_pinctrl_apply_write(&s->pin2irq[bank], mask, value, is_set, is_clr, is_tog);
         stmp3770_pinctrl_sample_din(s);
         break;
 
     case REG_IRQEN0 ... REG_IRQEN3:
         bank = (offset - REG_IRQEN0) >> 4;
         mask = bank_pin_mask[bank];
-        stmp3770_pinctrl_apply_write(&s->irqen[bank], mask,
-                                     value, is_set, is_clr, is_tog);
+        stmp3770_pinctrl_apply_write(&s->irqen[bank], mask, value, is_set, is_clr, is_tog);
         stmp3770_pinctrl_sample_din(s);
         break;
 
     case REG_IRQLEVEL0 ... REG_IRQLEVEL3:
         bank = (offset - REG_IRQLEVEL0) >> 4;
         mask = bank_pin_mask[bank];
-        stmp3770_pinctrl_apply_write(&s->irqlevel[bank], mask,
-                                     value, is_set, is_clr, is_tog);
+        stmp3770_pinctrl_apply_write(&s->irqlevel[bank], mask, value, is_set, is_clr, is_tog);
         stmp3770_pinctrl_sample_din(s);
         break;
 
     case REG_IRQPOL0 ... REG_IRQPOL3:
         bank = (offset - REG_IRQPOL0) >> 4;
         mask = bank_pin_mask[bank];
-        stmp3770_pinctrl_apply_write(&s->irqpol[bank], mask,
-                                     value, is_set, is_clr, is_tog);
+        stmp3770_pinctrl_apply_write(&s->irqpol[bank], mask, value, is_set, is_clr, is_tog);
         stmp3770_pinctrl_sample_din(s);
         break;
 
@@ -661,8 +627,8 @@ static void stmp3770_pinctrl_write(void *opaque, hwaddr offset,
 
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-pinctrl: write to unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-pinctrl: write to unimplemented offset " HWADDR_FMT_plx "\n",
+                      offset);
         break;
     }
 }
@@ -671,37 +637,34 @@ static const MemoryRegionOps stmp3770_pinctrl_ops = {
     .read = stmp3770_pinctrl_read,
     .write = stmp3770_pinctrl_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid = {
-        .min_access_size = 1,
-        .max_access_size = 4,
-    },
+    .valid =
+        {
+            .min_access_size = 1,
+            .max_access_size = 4,
+        },
 };
 
-static void stmp3770_pinctrl_init(Object *obj)
-{
-    STMP3770PINCTRLState *s = STMP3770_PINCTRL(obj);
-    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
+static void stmp3770_pinctrl_init(Object* obj) {
+    STMP3770PINCTRLState* s = STMP3770_PINCTRL(obj);
+    SysBusDevice* sbd = SYS_BUS_DEVICE(obj);
 
     int i;
 
-    memory_region_init_io(&s->iomem, obj, &stmp3770_pinctrl_ops, s,
-                          TYPE_STMP3770_PINCTRL, 0x2000);
+    memory_region_init_io(&s->iomem, obj, &stmp3770_pinctrl_ops, s, TYPE_STMP3770_PINCTRL, 0x2000);
     sysbus_init_mmio(sbd, &s->iomem);
-    qdev_init_gpio_in_named(DEVICE(obj), stmp3770_pinctrl_pin_input,
-                           "pin", STMP3770_PINCTRL_NUM_BANKS * 32);
+    qdev_init_gpio_in_named(DEVICE(obj), stmp3770_pinctrl_pin_input, "pin",
+                            STMP3770_PINCTRL_NUM_BANKS * 32);
 
     for (i = 0; i < STMP3770_PINCTRL_NUM_BANKS; i++) {
         sysbus_init_irq(sbd, &s->irq[i]);
     }
 }
 
-static int stmp3770_pinctrl_post_load(void *opaque, int version_id)
-{
-    STMP3770PINCTRLState *s = STMP3770_PINCTRL(opaque);
+static int stmp3770_pinctrl_post_load(void* opaque, int version_id) {
+    STMP3770PINCTRLState* s = STMP3770_PINCTRL(opaque);
 
     if (version_id < 2) {
-        memset(s->pwm_output, STMP3770_PINCTRL_PWM_HI_Z,
-               sizeof(s->pwm_output));
+        memset(s->pwm_output, STMP3770_PINCTRL_PWM_HI_Z, sizeof(s->pwm_output));
     }
     if (version_id < 3) {
         memset(s->external_mask, 0, sizeof(s->external_mask));
@@ -715,7 +678,7 @@ static const VMStateDescription vmstate_stmp3770_pinctrl = {
     .version_id = 3,
     .minimum_version_id = 1,
     .post_load = stmp3770_pinctrl_post_load,
-    .fields = (const VMStateField[]) {
+    .fields = (const VMStateField[]){
         VMSTATE_UINT32(ctrl, STMP3770PINCTRLState),
         VMSTATE_UINT32_ARRAY(muxsel, STMP3770PINCTRLState, 8),
         VMSTATE_UINT32_ARRAY(drive, STMP3770PINCTRLState, 15),
@@ -732,29 +695,24 @@ static const VMStateDescription vmstate_stmp3770_pinctrl = {
         VMSTATE_UINT32_ARRAY(irqlevel, STMP3770PINCTRLState, 4),
         VMSTATE_UINT32_ARRAY(irqpol, STMP3770PINCTRLState, 4),
         VMSTATE_UINT32_ARRAY(irqstat, STMP3770PINCTRLState, 4),
-        VMSTATE_UINT64_ARRAY(key_state, STMP3770PINCTRLState, 2),
-        VMSTATE_END_OF_LIST()
-    }
-};
+        VMSTATE_UINT64_ARRAY(key_state, STMP3770PINCTRLState, 2), VMSTATE_END_OF_LIST()}};
 
-static void stmp3770_pinctrl_class_init(ObjectClass *oc, const void *data)
-{
-    DeviceClass *dc = DEVICE_CLASS(oc);
+static void stmp3770_pinctrl_class_init(ObjectClass* oc, const void* data) {
+    DeviceClass* dc = DEVICE_CLASS(oc);
 
     device_class_set_legacy_reset(dc, stmp3770_pinctrl_reset);
     dc->vmsd = &vmstate_stmp3770_pinctrl;
 }
 
 static const TypeInfo stmp3770_pinctrl_type_info = {
-    .name          = TYPE_STMP3770_PINCTRL,
-    .parent        = TYPE_SYS_BUS_DEVICE,
+    .name = TYPE_STMP3770_PINCTRL,
+    .parent = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(STMP3770PINCTRLState),
     .instance_init = stmp3770_pinctrl_init,
-    .class_init    = stmp3770_pinctrl_class_init,
+    .class_init = stmp3770_pinctrl_class_init,
 };
 
-static void stmp3770_pinctrl_register_types(void)
-{
+static void stmp3770_pinctrl_register_types(void) {
     type_register_static(&stmp3770_pinctrl_type_info);
 }
 

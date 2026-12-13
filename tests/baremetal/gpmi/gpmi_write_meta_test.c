@@ -10,51 +10,49 @@
 #include "common/uart.h"
 #include <stdint.h>
 
-
-
 #define APBH_BASE 0x80004000
-#define APBH_CTRL0        (*(volatile uint32_t *)(APBH_BASE + 0x000))
-#define APBH_CH4_NXTCMDAR (*(volatile uint32_t *)(APBH_BASE + 0x210))
-#define APBH_CH4_SEMA     (*(volatile uint32_t *)(APBH_BASE + 0x240))
+#define APBH_CTRL0 (*(volatile uint32_t*)(APBH_BASE + 0x000))
+#define APBH_CH4_NXTCMDAR (*(volatile uint32_t*)(APBH_BASE + 0x210))
+#define APBH_CH4_SEMA (*(volatile uint32_t*)(APBH_BASE + 0x240))
 
 #define GPMI_BASE 0x8000C000
-#define GPMI_CTRL0 (*(volatile uint32_t *)(GPMI_BASE + 0x00))
+#define GPMI_CTRL0 (*(volatile uint32_t*)(GPMI_BASE + 0x00))
 
 #define BCH_BASE 0x80008000
-#define BCH_CTRL (*(volatile uint32_t *)(BCH_BASE + 0x00))
+#define BCH_CTRL (*(volatile uint32_t*)(BCH_BASE + 0x00))
 
 #define DMA_CMD_COMMAND_NO_DMA_XFER 0
-#define DMA_CMD_COMMAND_DMA_READ    2
-#define DMA_CMD_COMMAND_DMA_SENSE   3
-#define DMA_CMD_IRQONCMPLT          (1U << 3)
-#define DMA_CMD_CHAIN               (1U << 2)
-#define DMA_CMD_SEMAPHORE           (1U << 6)
-#define DMA_CMD_WAIT4ENDCMD         (1U << 7)
-#define DMA_CMD_NANDWAIT4READY      (1U << 5)
-#define DMA_CMD_NANDLOCK            (1U << 4)
-#define DMA_CMD_CMDWORDS_SHIFT      12
-#define DMA_CMD_XFER_COUNT_SHIFT    16
+#define DMA_CMD_COMMAND_DMA_READ 2
+#define DMA_CMD_COMMAND_DMA_SENSE 3
+#define DMA_CMD_IRQONCMPLT (1U << 3)
+#define DMA_CMD_CHAIN (1U << 2)
+#define DMA_CMD_SEMAPHORE (1U << 6)
+#define DMA_CMD_WAIT4ENDCMD (1U << 7)
+#define DMA_CMD_NANDWAIT4READY (1U << 5)
+#define DMA_CMD_NANDLOCK (1U << 4)
+#define DMA_CMD_CMDWORDS_SHIFT 12
+#define DMA_CMD_XFER_COUNT_SHIFT 16
 
-#define CTRL0_WORD_LENGTH           (1U << 23)
-#define CTRL0_LOCK_CS               (1U << 22)
-#define CTRL0_COMMAND_MODE_SHIFT    24
-#define CTRL0_ADDRESS_SHIFT         17
-#define CTRL0_ADDRESS_INCREMENT     (1U << 16)
+#define CTRL0_WORD_LENGTH (1U << 23)
+#define CTRL0_LOCK_CS (1U << 22)
+#define CTRL0_COMMAND_MODE_SHIFT 24
+#define CTRL0_ADDRESS_SHIFT 17
+#define CTRL0_ADDRESS_INCREMENT (1U << 16)
 
-#define COMMAND_MODE_WRITE          0
-#define COMMAND_MODE_READ           1
-#define COMMAND_MODE_WAIT_READY     3
-#define ADDRESS_DATA                0
-#define ADDRESS_CLE                 1
+#define COMMAND_MODE_WRITE 0
+#define COMMAND_MODE_READ 1
+#define COMMAND_MODE_WAIT_READY 3
+#define ADDRESS_DATA 0
+#define ADDRESS_CLE 1
 
-#define GPMI_ECCCTRL_ENABLE_ECC     (1U << 12)
-#define GPMI_ECC_BYTES              (4U * (512U + 9U) + (19U + 9U))
-#define NAND_PROGRAM_BYTES          (2048U + 19U)
+#define GPMI_ECCCTRL_ENABLE_ECC (1U << 12)
+#define GPMI_ECC_BYTES (4U * (512U + 9U) + (19U + 9U))
+#define NAND_PROGRAM_BYTES (2048U + 19U)
 
-#define NAND_CMD_READ0              0x00
-#define NAND_CMD_READSTART          0x30
-#define NAND_CMD_SEQIN              0x80
-#define NAND_CMD_PAGEPROG           0x10
+#define NAND_CMD_READ0 0x00
+#define NAND_CMD_READSTART 0x30
+#define NAND_CMD_SEQIN 0x80
+#define NAND_CMD_PAGEPROG 0x10
 
 struct gpmi_dma_desc {
     uint32_t next;
@@ -76,36 +74,26 @@ static uint8_t meta_buf[19] __attribute__((aligned(4)));
 static uint8_t read_data[2048] __attribute__((aligned(4)));
 static uint8_t read_aux[64] __attribute__((aligned(4)));
 
-
-
-static void uart_hex8(uint8_t v)
-{
+static void uart_hex8(uint8_t v) {
     static const char hex[] = "0123456789ABCDEF";
     uart_putc(hex[(v >> 4) & 0xF]);
     uart_putc(hex[v & 0xF]);
 }
 
-static uint32_t make_cmd(uint32_t command, uint32_t cmdwords,
-                         uint32_t xfer_count, uint32_t flags)
-{
-    return command | flags |
-           (cmdwords << DMA_CMD_CMDWORDS_SHIFT) |
+static uint32_t make_cmd(uint32_t command, uint32_t cmdwords, uint32_t xfer_count, uint32_t flags) {
+    return command | flags | (cmdwords << DMA_CMD_CMDWORDS_SHIFT) |
            (xfer_count << DMA_CMD_XFER_COUNT_SHIFT);
 }
 
-static uint32_t make_ctrl0(uint32_t mode, uint32_t address, uint32_t count,
-                           uint32_t flags)
-{
-    return (mode << CTRL0_COMMAND_MODE_SHIFT) |
-           (address << CTRL0_ADDRESS_SHIFT) |
+static uint32_t make_ctrl0(uint32_t mode, uint32_t address, uint32_t count, uint32_t flags) {
+    return (mode << CTRL0_COMMAND_MODE_SHIFT) | (address << CTRL0_ADDRESS_SHIFT) |
            CTRL0_WORD_LENGTH | flags | count;
 }
 
-static int run_chain(struct gpmi_dma_desc *chain)
-{
+static int run_chain(struct gpmi_dma_desc* chain) {
     uint32_t timeout;
 
-    __asm__ volatile ("" ::: "memory");
+    __asm__ volatile("" ::: "memory");
 
     APBH_CH4_NXTCMDAR = (uint32_t)chain;
     APBH_CH4_SEMA = 1;
@@ -118,17 +106,13 @@ static int run_chain(struct gpmi_dma_desc *chain)
 }
 
 void _start(void) __attribute__((section(".text.startup"), naked));
-void _start(void)
-{
-    __asm__ volatile (
-        "ldr sp, =0x00080000\n\t"
-        "bl main\n\t"
-        "b .\n\t"
-    );
+void _start(void) {
+    __asm__ volatile("ldr sp, =0x00080000\n\t"
+                     "bl main\n\t"
+                     "b .\n\t");
 }
 
-void main(void)
-{
+void main(void) {
     uint32_t row = 40U * 64U;
 
     UART_CR = CR_UARTEN | CR_TXE;
@@ -162,44 +146,38 @@ void main(void)
 
     write_desc[0].next = (uint32_t)&write_desc[1];
     write_desc[0].cmd = make_cmd(DMA_CMD_COMMAND_DMA_READ, 3, 5,
-                                 DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK |
-                                 DMA_CMD_CHAIN);
+                                 DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK | DMA_CMD_CHAIN);
     write_desc[0].bar = (uint32_t)cmd_buf;
-    write_desc[0].ctrl0 = make_ctrl0(COMMAND_MODE_WRITE, ADDRESS_CLE, 5,
-                                     CTRL0_LOCK_CS | CTRL0_ADDRESS_INCREMENT);
+    write_desc[0].ctrl0 =
+        make_ctrl0(COMMAND_MODE_WRITE, ADDRESS_CLE, 5, CTRL0_LOCK_CS | CTRL0_ADDRESS_INCREMENT);
     write_desc[0].eccctrl = 0;
 
     write_desc[1].next = (uint32_t)&write_desc[2];
-    write_desc[1].cmd = make_cmd(DMA_CMD_COMMAND_DMA_READ, 4, 2048,
-                                 DMA_CMD_NANDLOCK | DMA_CMD_CHAIN);
+    write_desc[1].cmd =
+        make_cmd(DMA_CMD_COMMAND_DMA_READ, 4, 2048, DMA_CMD_NANDLOCK | DMA_CMD_CHAIN);
     write_desc[1].bar = (uint32_t)data_buf;
-    write_desc[1].ctrl0 = make_ctrl0(COMMAND_MODE_WRITE, ADDRESS_DATA,
-                                     NAND_PROGRAM_BYTES, CTRL0_LOCK_CS);
+    write_desc[1].ctrl0 =
+        make_ctrl0(COMMAND_MODE_WRITE, ADDRESS_DATA, NAND_PROGRAM_BYTES, CTRL0_LOCK_CS);
     write_desc[1].compare = 0;
     write_desc[1].eccctrl = GPMI_ECCCTRL_ENABLE_ECC | 0x10F;
     write_desc[1].ecccount = GPMI_ECC_BYTES;
 
     write_desc[2].next = (uint32_t)&write_desc[3];
     write_desc[2].cmd = make_cmd(DMA_CMD_COMMAND_DMA_READ, 0, 19,
-                                 DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK |
-                                 DMA_CMD_CHAIN);
+                                 DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK | DMA_CMD_CHAIN);
     write_desc[2].bar = (uint32_t)meta_buf;
 
     write_desc[3].next = (uint32_t)&write_desc[4];
     write_desc[3].cmd = make_cmd(DMA_CMD_COMMAND_DMA_READ, 3, 1,
-                                 DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK |
-                                 DMA_CMD_CHAIN);
+                                 DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK | DMA_CMD_CHAIN);
     write_desc[3].bar = (uint32_t)&cmd_buf[5];
-    write_desc[3].ctrl0 = make_ctrl0(COMMAND_MODE_WRITE, ADDRESS_CLE, 1,
-                                     CTRL0_LOCK_CS);
+    write_desc[3].ctrl0 = make_ctrl0(COMMAND_MODE_WRITE, ADDRESS_CLE, 1, CTRL0_LOCK_CS);
     write_desc[3].eccctrl = 0;
 
     write_desc[4].next = (uint32_t)&write_desc[5];
     write_desc[4].cmd = make_cmd(DMA_CMD_COMMAND_NO_DMA_XFER, 1, 0,
-                                 DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDWAIT4READY |
-                                 DMA_CMD_CHAIN);
-    write_desc[4].ctrl0 = make_ctrl0(COMMAND_MODE_WAIT_READY, ADDRESS_DATA, 0,
-                                     0);
+                                 DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDWAIT4READY | DMA_CMD_CHAIN);
+    write_desc[4].ctrl0 = make_ctrl0(COMMAND_MODE_WAIT_READY, ADDRESS_DATA, 0, 0);
 
     write_desc[5].next = 0;
     write_desc[5].cmd = DMA_CMD_IRQONCMPLT | DMA_CMD_SEMAPHORE;
@@ -218,40 +196,32 @@ void main(void)
 
     read_desc[0].next = (uint32_t)&read_desc[1];
     read_desc[0].cmd = make_cmd(DMA_CMD_COMMAND_DMA_READ, 3, 5,
-                                DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK |
-                                DMA_CMD_CHAIN);
+                                DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK | DMA_CMD_CHAIN);
     read_desc[0].bar = (uint32_t)cmd_buf;
-    read_desc[0].ctrl0 = make_ctrl0(COMMAND_MODE_WRITE, ADDRESS_CLE, 5,
-                                    CTRL0_LOCK_CS | CTRL0_ADDRESS_INCREMENT);
+    read_desc[0].ctrl0 =
+        make_ctrl0(COMMAND_MODE_WRITE, ADDRESS_CLE, 5, CTRL0_LOCK_CS | CTRL0_ADDRESS_INCREMENT);
     read_desc[0].eccctrl = 0;
 
     read_desc[1].next = (uint32_t)&read_desc[2];
     read_desc[1].cmd = make_cmd(DMA_CMD_COMMAND_DMA_READ, 3, 1,
-                                DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK |
-                                DMA_CMD_CHAIN);
+                                DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK | DMA_CMD_CHAIN);
     read_desc[1].bar = (uint32_t)&cmd_buf[5];
-    read_desc[1].ctrl0 = make_ctrl0(COMMAND_MODE_WRITE, ADDRESS_CLE, 1,
-                                    CTRL0_LOCK_CS);
+    read_desc[1].ctrl0 = make_ctrl0(COMMAND_MODE_WRITE, ADDRESS_CLE, 1, CTRL0_LOCK_CS);
     read_desc[1].eccctrl = 0;
 
     read_desc[2].next = (uint32_t)&read_desc[3];
     read_desc[2].cmd = make_cmd(DMA_CMD_COMMAND_NO_DMA_XFER, 1, 0,
-                                DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDWAIT4READY |
-                                DMA_CMD_CHAIN);
-    read_desc[2].ctrl0 = make_ctrl0(COMMAND_MODE_WAIT_READY, ADDRESS_DATA, 0,
-                                    0);
+                                DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDWAIT4READY | DMA_CMD_CHAIN);
+    read_desc[2].ctrl0 = make_ctrl0(COMMAND_MODE_WAIT_READY, ADDRESS_DATA, 0, 0);
 
     read_desc[3].next = (uint32_t)&read_desc[4];
-    read_desc[3].cmd = make_cmd(DMA_CMD_COMMAND_DMA_SENSE, 0, 0,
-                                DMA_CMD_CHAIN);
+    read_desc[3].cmd = make_cmd(DMA_CMD_COMMAND_DMA_SENSE, 0, 0, DMA_CMD_CHAIN);
     read_desc[3].bar = (uint32_t)&read_desc[5];
 
     read_desc[4].next = (uint32_t)&read_desc[5];
     read_desc[4].cmd = make_cmd(DMA_CMD_COMMAND_NO_DMA_XFER, 6, 0,
-                                DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK |
-                                DMA_CMD_CHAIN);
-    read_desc[4].ctrl0 = make_ctrl0(COMMAND_MODE_READ, ADDRESS_DATA,
-                                    GPMI_ECC_BYTES, 0);
+                                DMA_CMD_WAIT4ENDCMD | DMA_CMD_NANDLOCK | DMA_CMD_CHAIN);
+    read_desc[4].ctrl0 = make_ctrl0(COMMAND_MODE_READ, ADDRESS_DATA, GPMI_ECC_BYTES, 0);
     read_desc[4].compare = 0;
     read_desc[4].eccctrl = GPMI_ECCCTRL_ENABLE_ECC | 0x10F;
     read_desc[4].ecccount = GPMI_ECC_BYTES;
@@ -277,12 +247,8 @@ void main(void)
     uart_hex8(read_aux[16]);
     uart_puts("\n");
 
-    if (read_data[0] == data_buf[0] &&
-        read_aux[0] == meta_buf[0] &&
-        read_aux[1] == meta_buf[1] &&
-        read_aux[2] == meta_buf[2] &&
-        read_aux[3] == meta_buf[3] &&
-        read_aux[16] == 0x00) {
+    if (read_data[0] == data_buf[0] && read_aux[0] == meta_buf[0] && read_aux[1] == meta_buf[1] &&
+        read_aux[2] == meta_buf[2] && read_aux[3] == meta_buf[3] && read_aux[16] == 0x00) {
         uart_puts("GPMI WRITE META TEST PASS\n");
     } else {
         uart_puts("GPMI WRITE META TEST FAIL\n");

@@ -4,18 +4,18 @@
 #include <stdio.h>
 #include <wchar.h>
 
-static int quote_arg(const wchar_t *arg, wchar_t *out, size_t out_len)
-{
+static int quote_arg(const wchar_t* arg, wchar_t* out, size_t out_len) {
     size_t used = 0;
     size_t slash_count;
     BOOL need_quotes = !arg[0] || wcspbrk(arg, L" \t\n\v\"");
 
-#define APPEND_CH(ch) do { \
-    if (used + 1 >= out_len) { \
-        return 0; \
-    } \
-    out[used++] = (ch); \
-} while (0)
+#define APPEND_CH(ch)                                                                              \
+    do {                                                                                           \
+        if (used + 1 >= out_len) {                                                                 \
+            return 0;                                                                              \
+        }                                                                                          \
+        out[used++] = (ch);                                                                        \
+    } while (0)
 
     if (!need_quotes) {
         size_t len = wcslen(arg);
@@ -61,8 +61,7 @@ static int quote_arg(const wchar_t *arg, wchar_t *out, size_t out_len)
 #undef APPEND_CH
 }
 
-static int append_arg(wchar_t *cmdline, size_t cmdline_len, const wchar_t *arg)
-{
+static int append_arg(wchar_t* cmdline, size_t cmdline_len, const wchar_t* arg) {
     wchar_t quoted[32768];
     size_t used = wcslen(cmdline);
     size_t len;
@@ -83,15 +82,14 @@ static int append_arg(wchar_t *cmdline, size_t cmdline_len, const wchar_t *arg)
     return 1;
 }
 
-int wmain(void)
-{
+int wmain(void) {
     wchar_t launcher_path[MAX_PATH];
     wchar_t root_dir[MAX_PATH];
     wchar_t bin_dir[MAX_PATH];
     wchar_t runtime_path[MAX_PATH];
     wchar_t cmdline[32768] = L"";
     int argc = 0;
-    LPWSTR *argv;
+    LPWSTR* argv;
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     DWORD exit_code;
@@ -102,7 +100,7 @@ int wmain(void)
     }
 
     wcscpy(root_dir, launcher_path);
-    wchar_t *slash = wcsrchr(root_dir, L'\\');
+    wchar_t* slash = wcsrchr(root_dir, L'\\');
     if (!slash) {
         fwprintf(stderr, L"Aspem launcher: invalid executable path\n");
         return 1;
@@ -115,12 +113,10 @@ int wmain(void)
         return 1;
     }
 
-    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS |
-                             LOAD_LIBRARY_SEARCH_USER_DIRS);
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_USER_DIRS);
     AddDllDirectory(bin_dir);
 
-    if (!append_arg(cmdline, sizeof(cmdline) / sizeof(cmdline[0]),
-                    runtime_path)) {
+    if (!append_arg(cmdline, sizeof(cmdline) / sizeof(cmdline[0]), runtime_path)) {
         fwprintf(stderr, L"Aspem launcher: command line is too long\n");
         return 1;
     }
@@ -143,10 +139,9 @@ int wmain(void)
     si.cb = sizeof(si);
     ZeroMemory(&pi, sizeof(pi));
 
-    if (!CreateProcessW(runtime_path, cmdline, NULL, NULL, TRUE, 0, NULL,
-                        bin_dir, &si, &pi)) {
-        fwprintf(stderr, L"Aspem launcher: failed to start %ls (%lu)\n",
-                 runtime_path, GetLastError());
+    if (!CreateProcessW(runtime_path, cmdline, NULL, NULL, TRUE, 0, NULL, bin_dir, &si, &pi)) {
+        fwprintf(stderr, L"Aspem launcher: failed to start %ls (%lu)\n", runtime_path,
+                 GetLastError());
         return 1;
     }
 

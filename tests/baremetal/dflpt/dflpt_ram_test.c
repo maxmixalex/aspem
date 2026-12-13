@@ -6,28 +6,19 @@
  * this range as writable RAM so the hypervisor can maintain VM mappings.
  */
 
-
-
 #include "common/uart.h"
 #define DFLPT_BASE 0x800C0000
-#define DFLPT_WORD(n) (*(volatile unsigned int *)(DFLPT_BASE + (n) * 4))
-
-
-
+#define DFLPT_WORD(n) (*(volatile unsigned int*)(DFLPT_BASE + (n) * 4))
 
 void _start(void) __attribute__((section(".text.startup"), naked));
 
-void _start(void)
-{
-    __asm__ volatile (
-        "ldr sp, =0x00080000\n\t"
-        "bl main\n\t"
-        "b .\n\t"
-    );
+void _start(void) {
+    __asm__ volatile("ldr sp, =0x00080000\n\t"
+                     "bl main\n\t"
+                     "b .\n\t");
 }
 
-void main(void)
-{
+void main(void) {
     unsigned int first;
     unsigned int last;
 

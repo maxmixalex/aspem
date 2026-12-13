@@ -52,8 +52,8 @@ struct STMP3770RTCState {
     uint8_t copy_to_analog;
 
     /* 1 kHz tick timer (drives ms counter, watchdog, seconds, alarm) */
-    ptimer_state *tick;
-    QEMUTimer *copy_timer;
+    ptimer_state* tick;
+    QEMUTimer* copy_timer;
 };
 
 #endif /* STMP3770_RTC_H */

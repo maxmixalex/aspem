@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import APBX_BASE, AUDIOADC_BASE, AUDIODAC_BASE, ICOLL_BASE
 from helpers.dma import write_descriptor
 
@@ -58,9 +57,7 @@ async def test_audioout_register_contract(machine):
         "AUDIOOUT STAT must ignore writes (read-only)"
     )
     await machine.writel(AUDIODAC_BASE + 0x060, 0xFFFFFFFF)
-    assert (await machine.readl(AUDIODAC_BASE + 0x060)) == 0, (
-        "AUDIOOUT RESERVED must read as zero"
-    )
+    assert (await machine.readl(AUDIODAC_BASE + 0x060)) == 0, "AUDIOOUT RESERVED must read as zero"
     await machine.writel(AUDIODAC_BASE + 0x0B0, 0xFFFFFFFF)
     assert (await machine.readl(AUDIODAC_BASE + 0x0B0)) == 0x00000006, (
         "AUDIOOUT BIST must complete with DONE and PASS after START"
@@ -113,11 +110,11 @@ async def test_audioout_fifo_and_dma_contract(machine):
     await machine.writel(AUDIODAC_BASE + 0x004, 0x00000002)
 
     cmd = (
-        (16 << 16) |  # XFER_COUNT
-        (1 << 12) |   # CMDWORDS
-        (1 << 6) |    # SEMAPHORE
-        (1 << 3) |    # IRQONCMPLT
-        2             # DMA_READ (memory -> peripheral)
+        (16 << 16)  # XFER_COUNT
+        | (1 << 12)  # CMDWORDS
+        | (1 << 6)  # SEMAPHORE
+        | (1 << 3)  # IRQONCMPLT
+        | 2  # DMA_READ (memory -> peripheral)
     )
     await machine.writel(APBX_BASE + 0x008, 0xC0000000)
     await machine.writel(APBX_BASE + 0x014, 1 << 9)
@@ -255,11 +252,11 @@ async def test_audioin_fifo_and_dma_contract(machine):
     )
 
     cmd = (
-        (8 << 16) |  # XFER_COUNT
-        (1 << 12) |  # CMDWORDS
-        (1 << 6) |   # SEMAPHORE
-        (1 << 3) |   # IRQONCMPLT
-        1            # DMA_WRITE (peripheral -> memory)
+        (8 << 16)  # XFER_COUNT
+        | (1 << 12)  # CMDWORDS
+        | (1 << 6)  # SEMAPHORE
+        | (1 << 3)  # IRQONCMPLT
+        | 1  # DMA_WRITE (peripheral -> memory)
     )
     await machine.writel(APBX_BASE + 0x008, 0xC0000000)
     await machine.writel(APBX_BASE + 0x014, 1 << 8)

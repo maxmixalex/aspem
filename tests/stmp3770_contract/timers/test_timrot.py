@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import PWM_BASE, TIMROT_BASE
 
 
@@ -120,9 +119,7 @@ async def test_timrot_rotary_contract(machine):
     await machine.clock_step(5_000_000)
 
     absolute_count = await machine.readl(TIMROT_BASE + 0x010)
-    assert (absolute_count >> 16) == 0, (
-        "TIMROT ROTCOUNT must keep its reserved upper half clear"
-    )
+    assert (absolute_count >> 16) == 0, "TIMROT ROTCOUNT must keep its reserved upper half clear"
     assert (absolute_count & 0xFFFF) != 0, (
         "TIMROT rotary decoder must count legal PWM1/PWM2 quadrature transitions"
     )

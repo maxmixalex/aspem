@@ -1,14 +1,13 @@
 import pytest
-
 from framework.constants import APBH_BASE, CLKCTRL_BASE, GPMI_BASE, ICOLL_BASE, SRAM_BASE
 from helpers.dma import (
     DMA_CHAIN,
     DMA_CMD_DMA_WRITE,
     DMA_IRQONCMPLT,
     DMA_NANDWAIT4READY,
+    DMA_ONE_PIO_WORD,
     DMA_SEMAPHORE,
     DMA_WAIT4ENDCMD,
-    DMA_ONE_PIO_WORD,
     GPMI_RUN_BIT,
     write_descriptor,
 )
@@ -42,9 +41,7 @@ async def test_apbh_dma_debug2_remaining_byte_contract(machine):
     await machine.set_irq_in("/machine/soc/gpmi", "rdy-busy", 0, 0)
 
     await write_descriptor(machine, wait_descriptor, done_descriptor, wait_command, bar, wait_ctrl0)
-    await write_descriptor(
-        machine, done_descriptor, 0, DMA_SEMAPHORE | DMA_IRQONCMPLT, 0
-    )
+    await write_descriptor(machine, done_descriptor, 0, DMA_SEMAPHORE | DMA_IRQONCMPLT, 0)
 
     await machine.writel(apbh_channel4_next_command, wait_descriptor)
     await machine.writel(apbh_channel4_semaphore, 1)
@@ -104,17 +101,11 @@ async def test_apbh_dma_wait4endcmd_freeze_clkgate_reset_contract(machine):
 
     wait_ctrl0 = GPMI_RUN_BIT | (3 << 24) | (1 << 23)
     wait_command = (
-        (xfer_count << 16)
-        | DMA_ONE_PIO_WORD
-        | DMA_WAIT4ENDCMD
-        | DMA_CHAIN
-        | DMA_CMD_DMA_WRITE
+        (xfer_count << 16) | DMA_ONE_PIO_WORD | DMA_WAIT4ENDCMD | DMA_CHAIN | DMA_CMD_DMA_WRITE
     )
 
     async def start_wait4endcmd(nxt, wait_desc, done_desc, use_bar):
-        await write_descriptor(
-            machine, wait_desc, done_desc, wait_command, use_bar, wait_ctrl0
-        )
+        await write_descriptor(machine, wait_desc, done_desc, wait_command, use_bar, wait_ctrl0)
         await write_descriptor(machine, done_desc, 0, DMA_SEMAPHORE | DMA_IRQONCMPLT, 0)
         await machine.writel(nxt, wait_desc)
         await machine.writel(apbh_channel4_semaphore, 1)
@@ -245,13 +236,9 @@ async def test_apbh_dma_wait4endcmd_freeze_clkgate_reset_contract(machine):
         f"RESET_CHANNEL must clear the WAIT4ENDCMD descriptor immediately: got 0x{current:x}"
     )
     sema = await machine.readl(apbh_channel4_semaphore)
-    assert sema == 0, (
-        f"RESET_CHANNEL must clear the semaphore immediately: got 0x{sema:x}"
-    )
+    assert sema == 0, f"RESET_CHANNEL must clear the semaphore immediately: got 0x{sema:x}"
     debug2 = await machine.readl(apbh_channel4_debug2)
-    assert debug2 == 0, (
-        f"RESET_CHANNEL must clear DEBUG2 immediately: got 0x{debug2:x}"
-    )
+    assert debug2 == 0, f"RESET_CHANNEL must clear DEBUG2 immediately: got 0x{debug2:x}"
 
     await machine.set_irq_in("/machine/soc/gpmi", "rdy-busy", 0, 1)
     current = await machine.readl(apbh_channel4_current_command)
@@ -281,9 +268,7 @@ async def test_apbh_dma_64k_and_ahb_error_contract(machine):
 
     ok_descriptor = 0x00000500
     test_bar = 0x00018000
-    await write_descriptor(
-        machine, ok_descriptor, 0, DMA_SEMAPHORE | DMA_CMD_DMA_WRITE, test_bar
-    )
+    await write_descriptor(machine, ok_descriptor, 0, DMA_SEMAPHORE | DMA_CMD_DMA_WRITE, test_bar)
 
     await machine.writel(test_bar, 0xDEADBEEF)
     await machine.writel(apbh_ch0_nxt, ok_descriptor)

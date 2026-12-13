@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import ICOLL_BASE
 
 
@@ -24,7 +23,9 @@ async def test_icoll_core_contract(machine):
     priority0 = await machine.readl(ICOLL_BASE + 0x060)
 
     assert vbase == 0xFFFFFFFC, f"ICOLL VBASE must keep word alignment: got 0x{vbase:x}"
-    assert priority0 == 0x0F0F0F0F, f"ICOLL PRIORITY0 must hide reserved nibbles: got 0x{priority0:x}"
+    assert priority0 == 0x0F0F0F0F, (
+        f"ICOLL PRIORITY0 must hide reserved nibbles: got 0x{priority0:x}"
+    )
 
     await machine.writel(ICOLL_BASE + 0x060, 0)
     await machine.writel(ICOLL_BASE + 0x000, 0)
@@ -37,7 +38,9 @@ async def test_icoll_core_contract(machine):
     vector = await machine.readl(ICOLL_BASE + 0x000)
     stat = await machine.readl(ICOLL_BASE + 0x030)
 
-    assert vector == 0x00001004, f"ICOLL must select the highest-priority SOFTIRQ source: got 0x{vector:x}"
+    assert vector == 0x00001004, (
+        f"ICOLL must select the highest-priority SOFTIRQ source: got 0x{vector:x}"
+    )
     assert (stat & 0x3F) == 1, f"ICOLL STAT must report selected source 1: got 0x{stat:x}"
 
     await machine.writel(ICOLL_BASE + 0x024, 0x00200000)
@@ -85,7 +88,9 @@ async def test_icoll_vector_acknowledge_contract(machine):
     await machine.clock_step(84)
 
     high_vector = await machine.readl(ICOLL_BASE + 0x000)
-    assert high_vector == 0x00002004, f"ICOLL should select level 3 source first: got 0x{high_vector:x}"
+    assert high_vector == 0x00002004, (
+        f"ICOLL should select level 3 source first: got 0x{high_vector:x}"
+    )
 
     await machine.writel(ICOLL_BASE + 0x000, 0)
     await machine.writel(ICOLL_BASE + 0x068, 0x00000800)
@@ -113,7 +118,9 @@ async def test_icoll_arm_rse_mode_contract(machine):
     await machine.clock_step(84)
 
     high_vector = await machine.readl(ICOLL_BASE + 0x000)
-    assert high_vector == 0x00003004, f"ICOLL should select level 3 source first: got 0x{high_vector:x}"
+    assert high_vector == 0x00003004, (
+        f"ICOLL should select level 3 source first: got 0x{high_vector:x}"
+    )
 
     await machine.writel(ICOLL_BASE + 0x068, 0x00000800)
     before_acknowledge = await machine.readl(ICOLL_BASE + 0x000)
@@ -139,7 +146,9 @@ async def test_icoll_no_nesting_contract(machine):
     await machine.clock_step(84)
 
     low_vector = await machine.readl(ICOLL_BASE + 0x000)
-    assert low_vector == 0x00004000, f"ICOLL should select level 0 source first: got 0x{low_vector:x}"
+    assert low_vector == 0x00004000, (
+        f"ICOLL should select level 0 source first: got 0x{low_vector:x}"
+    )
 
     await machine.writel(ICOLL_BASE + 0x000, 0)
     await machine.writel(ICOLL_BASE + 0x064, 0x00000F00)
@@ -162,11 +171,15 @@ async def test_icoll_debug_flag_contract(machine):
 
     await machine.writel(ICOLL_BASE + 0x1A8, 0x000000F0)
     cleared = await machine.readl(ICOLL_BASE + 0x1A0)
-    assert cleared == 0x0000FF0F, f"ICOLL DEBUGFLAG_CLR should clear selected flags: got 0x{cleared:x}"
+    assert cleared == 0x0000FF0F, (
+        f"ICOLL DEBUGFLAG_CLR should clear selected flags: got 0x{cleared:x}"
+    )
 
     await machine.writel(ICOLL_BASE + 0x1AC, 0x0000000F)
     toggled = await machine.readl(ICOLL_BASE + 0x1A0)
-    assert toggled == 0x0000FF00, f"ICOLL DEBUGFLAG_TOG should toggle selected flags: got 0x{toggled:x}"
+    assert toggled == 0x0000FF00, (
+        f"ICOLL DEBUGFLAG_TOG should toggle selected flags: got 0x{toggled:x}"
+    )
 
 
 @pytest.mark.asyncio
@@ -234,7 +247,9 @@ async def test_icoll_soft_reset_contract(machine):
     assert (ctrl_after_reset_completes & 0x40000000) != 0, (
         f"ICOLL CLKGATE must assert when soft reset completes: ctrl=0x{ctrl_after_reset_completes:x}"
     )
-    assert await machine.readl(ICOLL_BASE + 0x1A0) == 0, "ICOLL soft reset must clear DEBUGFLAG state"
+    assert await machine.readl(ICOLL_BASE + 0x1A0) == 0, (
+        "ICOLL soft reset must clear DEBUGFLAG state"
+    )
 
 
 @pytest.mark.asyncio

@@ -30,13 +30,13 @@
 typedef struct QemuConsole QemuConsole;
 
 /* Front panel canvas size, in host pixels. */
-#define HP39GII_FP_WIDTH  576
+#define HP39GII_FP_WIDTH 576
 #define HP39GII_FP_HEIGHT 1152
 
 /* Panel glass geometry (hardware facts of the LCD module). */
-#define HP39GII_PANEL_WIDTH  258 /* bytes per row in panel memory */
+#define HP39GII_PANEL_WIDTH 258 /* bytes per row in panel memory */
 #define HP39GII_PANEL_HEIGHT 137
-#define HP39GII_PANEL_VIEW_Y 8   /* first row of the 256x128 pixel area */
+#define HP39GII_PANEL_VIEW_Y 8 /* first row of the 256x128 pixel area */
 #define HP39GII_PANEL_VIEW_W 256
 #define HP39GII_PANEL_VIEW_H 128
 
@@ -52,8 +52,8 @@ typedef struct QemuConsole QemuConsole;
  * @key_state two 64-bit words indexed by matrix code, @display_on the
  * panel controller's display-on flag (glass renders blank when false).
  */
-void hp39gii_fp_render(QemuConsole *con, const uint8_t *vram,
-                       const uint64_t *key_state, bool display_on);
+void hp39gii_fp_render(QemuConsole* con, const uint8_t* vram, const uint64_t* key_state,
+                       bool display_on);
 
 /* Front panel hit testing: matrix code under canvas point (x, y). */
 int hp39gii_fp_key_at(int x, int y);

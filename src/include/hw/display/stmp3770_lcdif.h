@@ -30,22 +30,21 @@
 #define TYPE_STMP3770_LCDIF "stmp3770-lcdif"
 OBJECT_DECLARE_SIMPLE_TYPE(STMP3770LCDIFState, STMP3770_LCDIF)
 
-#define STMP3770_LCDIF_PANEL_WIDTH  258
+#define STMP3770_LCDIF_PANEL_WIDTH 258
 #define STMP3770_LCDIF_PANEL_HEIGHT 137
-#define STMP3770_LCDIF_PANEL_SIZE \
-    (STMP3770_LCDIF_PANEL_WIDTH * STMP3770_LCDIF_PANEL_HEIGHT)
-#define STMP3770_LCDIF_VIEW_WIDTH  256
+#define STMP3770_LCDIF_PANEL_SIZE (STMP3770_LCDIF_PANEL_WIDTH * STMP3770_LCDIF_PANEL_HEIGHT)
+#define STMP3770_LCDIF_VIEW_WIDTH 256
 #define STMP3770_LCDIF_VIEW_HEIGHT 128
-#define STMP3770_LCDIF_VIEW_Y      8
+#define STMP3770_LCDIF_VIEW_Y 8
 
 struct STMP3770LCDIFState {
     SysBusDevice parent_obj;
 
     MemoryRegion iomem;
-    QemuConsole *con;
-    QEMUTimer *refresh_timer;
+    QemuConsole* con;
+    QEMUTimer* refresh_timer;
     MemoryRegionSection fbsection;
-    MemoryRegion *system_memory;
+    MemoryRegion* system_memory;
 
     uint32_t ctrl0;
     uint32_t ctrl1;
@@ -64,7 +63,7 @@ struct STMP3770LCDIFState {
 
     qemu_irq irq_out;
 
-    STMP3770DMAState *dma;
+    STMP3770DMAState* dma;
     int dma_channel;
 
     uint32_t dma_pio_ctrl;
@@ -83,8 +82,8 @@ struct STMP3770LCDIFState {
     bool panel_dirty;
     bool display_on;
 
-    STMP3770PINCTRLState *pinctrl;
-    QemuInputHandlerState *input_handler;
+    STMP3770PINCTRLState* pinctrl;
+    QemuInputHandlerState* input_handler;
     uint64_t frontpanel_key_state[2];
     int frontpanel_mouse_x;
     int frontpanel_mouse_y;
@@ -97,9 +96,7 @@ struct STMP3770LCDIFState {
     uint8_t panel_interface; /* 0x3A parameter; only stock 0x02 packed mode modeled. */
 };
 
-void stmp3770_lcdif_set_dma(STMP3770LCDIFState *s, STMP3770DMAState *dma,
-                            int channel);
-void stmp3770_lcdif_set_pinctrl(STMP3770LCDIFState *s,
-                                STMP3770PINCTRLState *pinctrl);
+void stmp3770_lcdif_set_dma(STMP3770LCDIFState* s, STMP3770DMAState* dma, int channel);
+void stmp3770_lcdif_set_pinctrl(STMP3770LCDIFState* s, STMP3770PINCTRLState* pinctrl);
 
 #endif /* STMP3770_LCDIF_H */

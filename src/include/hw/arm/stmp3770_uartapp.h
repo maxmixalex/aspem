@@ -57,16 +57,15 @@ struct STMP3770UARTAppState {
     bool tx_dma_wait4endcmd;
     bool rx_dma_wait4endcmd;
 
-    QEMUTimer *tx_baud_timer;
+    QEMUTimer* tx_baud_timer;
     bool tx_baud_timer_active;
 
-    struct STMP3770DMAState *dma;
+    struct STMP3770DMAState* dma;
     int tx_dma_channel;
     int rx_dma_channel;
 };
 
-void stmp3770_uartapp_set_dma(STMP3770UARTAppState *s,
-                              struct STMP3770DMAState *dma,
-                              int tx_channel, int rx_channel);
+void stmp3770_uartapp_set_dma(STMP3770UARTAppState* s, struct STMP3770DMAState* dma, int tx_channel,
+                              int rx_channel);
 
 #endif

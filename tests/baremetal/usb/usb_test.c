@@ -2,18 +2,13 @@
  * USB PHY + USB OTG controller register test for STMP3770 QEMU
  */
 
-
-
 #include "common/uart.h"
-#define USBPHY_BASE  0x8007C000
-#define USB_BASE     0x80080000
-
-
-
+#define USBPHY_BASE 0x8007C000
+#define USB_BASE 0x80080000
 
 static int failures;
 
-static void check_eq(const char *name, unsigned int got, unsigned int exp) {
+static void check_eq(const char* name, unsigned int got, unsigned int exp) {
     if (got != exp) {
         failures++;
         uart_puts("FAIL ");
@@ -28,25 +23,23 @@ static void check_eq(const char *name, unsigned int got, unsigned int exp) {
 
 void _start(void) __attribute__((section(".text.startup"), naked));
 void _start(void) {
-    __asm__ volatile (
-        "ldr sp, =0x00080000\n\t"
-        "bl run_tests\n\t"
-        "b .\n\t"
-    );
+    __asm__ volatile("ldr sp, =0x00080000\n\t"
+                     "bl run_tests\n\t"
+                     "b .\n\t");
 }
 
 void run_tests(void) {
-    volatile unsigned int *usbphy_ctrl0  = (volatile unsigned int *)(USBPHY_BASE + 0x00);
-    volatile unsigned int *usbphy_ctrl0_clr = (volatile unsigned int *)(USBPHY_BASE + 0x08);
-    volatile unsigned int *usbphy_status = (volatile unsigned int *)(USBPHY_BASE + 0x10);
-    volatile unsigned int *usbphy_version = (volatile unsigned int *)(USBPHY_BASE + 0x30);
+    volatile unsigned int* usbphy_ctrl0 = (volatile unsigned int*)(USBPHY_BASE + 0x00);
+    volatile unsigned int* usbphy_ctrl0_clr = (volatile unsigned int*)(USBPHY_BASE + 0x08);
+    volatile unsigned int* usbphy_status = (volatile unsigned int*)(USBPHY_BASE + 0x10);
+    volatile unsigned int* usbphy_version = (volatile unsigned int*)(USBPHY_BASE + 0x30);
 
-    volatile unsigned int *usb_id      = (volatile unsigned int *)(USB_BASE + 0x000);
-    volatile unsigned int *usb_usbcmd  = (volatile unsigned int *)(USB_BASE + 0x140);
-    volatile unsigned int *usb_usbsts  = (volatile unsigned int *)(USB_BASE + 0x144);
-    volatile unsigned int *usb_dccparams = (volatile unsigned int *)(USB_BASE + 0x124);
-    volatile unsigned int *usb_portsc1 = (volatile unsigned int *)(USB_BASE + 0x184);
-    volatile unsigned int *usb_usbmode = (volatile unsigned int *)(USB_BASE + 0x1A8);
+    volatile unsigned int* usb_id = (volatile unsigned int*)(USB_BASE + 0x000);
+    volatile unsigned int* usb_usbcmd = (volatile unsigned int*)(USB_BASE + 0x140);
+    volatile unsigned int* usb_usbsts = (volatile unsigned int*)(USB_BASE + 0x144);
+    volatile unsigned int* usb_dccparams = (volatile unsigned int*)(USB_BASE + 0x124);
+    volatile unsigned int* usb_portsc1 = (volatile unsigned int*)(USB_BASE + 0x184);
+    volatile unsigned int* usb_usbmode = (volatile unsigned int*)(USB_BASE + 0x1A8);
 
     UART_CR = CR_UARTEN | CR_TXE;
     failures = 0;
@@ -67,10 +60,10 @@ void run_tests(void) {
     check_eq("USB PORTSC1", *usb_portsc1, 0x1005);
     check_eq("USB USBSTS reset", *usb_usbsts, (1 << 6));
 
-    *usb_usbsts = (1 << 6);  /* write-1-to-clear URI */
+    *usb_usbsts = (1 << 6); /* write-1-to-clear URI */
     check_eq("USB USBSTS after clear", *usb_usbsts, 0);
 
-    *usb_usbcmd = (1 << 1);  /* reset */
+    *usb_usbcmd = (1 << 1); /* reset */
     check_eq("USB USBCMD after reset", *usb_usbcmd, 0);
     check_eq("USB USBSTS after cmd reset", *usb_usbsts, (1 << 6));
 

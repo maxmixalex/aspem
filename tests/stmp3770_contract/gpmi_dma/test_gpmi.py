@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import APBH_BASE, CLKCTRL_BASE, GPMI_BASE, SRAM_BASE
 from helpers.dma import (
     DMA_CHAIN,
@@ -10,7 +9,6 @@ from helpers.dma import (
     DMA_ONE_PIO_WORD,
     DMA_SEMAPHORE,
     DMA_WAIT4ENDCMD,
-    GPMI_RUN_BIT,
     write_descriptor,
 )
 
@@ -152,11 +150,7 @@ async def test_gpmi_compare_sense_contract(machine):
         await machine.writel(GPMI_BASE + 0x010, compare)
         await machine.writel(
             GPMI_BASE + 0x000,
-            (1 << 29)
-            | (2 << 24)
-            | ((1 << 23) if eight_bit else 0)
-            | (cs << 20)
-            | 1,
+            (1 << 29) | (2 << 24) | ((1 << 23) if eight_bit else 0) | (cs << 20) | 1,
         )
 
     async def run_sense_descriptor():
@@ -191,9 +185,7 @@ async def test_gpmi_compare_sense_contract(machine):
         f"GPMI matching compare must keep DEV0_ERROR clear: status=0x{status:x}"
     )
     debug = await machine.readl(GPMI_BASE + 0x0C0)
-    assert (debug & (1 << 20)) == 0, (
-        f"GPMI matching compare must clear SENSE0: debug=0x{debug:x}"
-    )
+    assert (debug & (1 << 20)) == 0, f"GPMI matching compare must clear SENSE0: debug=0x{debug:x}"
     current = await run_sense_descriptor()
     assert current == success_descriptor, (
         f"APBH DMA_SENSE must follow NXTCMDAR when the GPMI sense line is false: got 0x{current:x}"
@@ -201,13 +193,9 @@ async def test_gpmi_compare_sense_contract(machine):
 
     await run_status_compare(0x00FF0040)
     status = await machine.readl(GPMI_BASE + 0x0B0)
-    assert (status & 1) != 0, (
-        f"GPMI compare mismatch must set DEV0_ERROR: status=0x{status:x}"
-    )
+    assert (status & 1) != 0, f"GPMI compare mismatch must set DEV0_ERROR: status=0x{status:x}"
     debug = await machine.readl(GPMI_BASE + 0x0C0)
-    assert (debug & (1 << 20)) != 0, (
-        f"GPMI compare mismatch must set SENSE0: debug=0x{debug:x}"
-    )
+    assert (debug & (1 << 20)) != 0, f"GPMI compare mismatch must set SENSE0: debug=0x{debug:x}"
     current = await run_sense_descriptor()
     assert current == error_descriptor, (
         f"APBH DMA_SENSE must follow BAR when the GPMI sense line is true: got 0x{current:x}"
@@ -406,9 +394,7 @@ async def test_gpmi_data_fifo_contract(machine):
     )
     await machine.writeb(GPMI_BASE + 0x0A0, 0xFF)
     data = await machine.readb(GPMI_BASE + 0x0A0)
-    assert data == 0, (
-        f"GPMI DATA must leave the FIFO unchanged when it is full: got 0x{data:x}"
-    )
+    assert data == 0, f"GPMI DATA must leave the FIFO unchanged when it is full: got 0x{data:x}"
 
     await machine.writel(GPMI_BASE + 0x000, 0)
     for word in range(32):
@@ -458,9 +444,7 @@ async def test_gpmi_run_word_length_xfer_count_contract(machine):
         f"GPMI WORD_LENGTH must be ignored while RUN is set: ctrl0=0x{ctrl0:x}"
     )
     debug = await machine.readl(GPMI_BASE + 0x0C0)
-    assert (debug & (1 << 7)) != 0, (
-        f"GPMI must remain busy while RUN is set: debug=0x{debug:x}"
-    )
+    assert (debug & (1 << 7)) != 0, f"GPMI must remain busy while RUN is set: debug=0x{debug:x}"
 
     await machine.set_irq_in("/machine/soc/gpmi", "rdy-busy", 0, 1)
     ctrl0 = await machine.readl(GPMI_BASE + 0x000)

@@ -39,13 +39,11 @@
 /* SPI receive timeout: 128 HCLK cycles (Reference Manual Table 775) */
 #define SSP_RECV_TIMEOUT_HCLK 128
 
-static inline bool stmp3770_ssp_enabled(STMP3770SSPState *s)
-{
+static inline bool stmp3770_ssp_enabled(STMP3770SSPState* s) {
     return (s->ctrl0 & (SSP_CTRL0_SFTRST | SSP_CTRL0_CLKGATE)) == 0;
 }
 
-static void stmp3770_ssp_apply_sct(uint32_t *reg, uint32_t value, int sct)
-{
+static void stmp3770_ssp_apply_sct(uint32_t* reg, uint32_t value, int sct) {
     switch (sct) {
     case SCT_SET:
         *reg |= value;
@@ -62,67 +60,56 @@ static void stmp3770_ssp_apply_sct(uint32_t *reg, uint32_t value, int sct)
     }
 }
 
-static void stmp3770_ssp_write_timing(STMP3770SSPState *s, uint32_t value, int sct)
-{
+static void stmp3770_ssp_write_timing(STMP3770SSPState* s, uint32_t value, int sct) {
     uint32_t old = s->timing;
     uint32_t divide;
 
     stmp3770_ssp_apply_sct(&s->timing, value, sct);
 
-    divide = (s->timing & SSP_TIMING_CLOCK_DIVIDE_MASK) >>
-             SSP_TIMING_CLOCK_DIVIDE_SHIFT;
+    divide = (s->timing & SSP_TIMING_CLOCK_DIVIDE_MASK) >> SSP_TIMING_CLOCK_DIVIDE_SHIFT;
     if (divide != 0 && (divide < 2 || divide > 254 || (divide & 1))) {
-        s->timing = (s->timing & ~SSP_TIMING_CLOCK_DIVIDE_MASK) |
-                    (old & SSP_TIMING_CLOCK_DIVIDE_MASK);
+        s->timing =
+            (s->timing & ~SSP_TIMING_CLOCK_DIVIDE_MASK) | (old & SSP_TIMING_CLOCK_DIVIDE_MASK);
     }
 }
 
-static void stmp3770_ssp_update_irq(STMP3770SSPState *s)
-{
+static void stmp3770_ssp_update_irq(STMP3770SSPState* s) {
     uint32_t pending = (s->ctrl1 & SSP_CTRL1_ERROR_IRQ_STATUS_MASK) >> 1;
 
-    qemu_set_irq(s->irq_error,
-                 (pending & s->ctrl1 & SSP_CTRL1_ERROR_IRQ_ENABLE_MASK) != 0);
+    qemu_set_irq(s->irq_error, (pending & s->ctrl1 & SSP_CTRL1_ERROR_IRQ_ENABLE_MASK) != 0);
 }
 
-static void stmp3770_ssp_update_debug(STMP3770SSPState *s);
-static void stmp3770_ssp_update_dma_status(STMP3770SSPState *s);
-static void stmp3770_ssp_update_status(STMP3770SSPState *s, uint32_t old_ctrl1);
+static void stmp3770_ssp_update_debug(STMP3770SSPState* s);
+static void stmp3770_ssp_update_dma_status(STMP3770SSPState* s);
+static void stmp3770_ssp_update_status(STMP3770SSPState* s, uint32_t old_ctrl1);
 
-static unsigned int stmp3770_ssp_bytes_per_word(STMP3770SSPState *s)
-{
+static unsigned int stmp3770_ssp_bytes_per_word(STMP3770SSPState* s) {
     unsigned int word_length = (s->ctrl1 >> 4) & 0xFU;
     unsigned int bytes_per_word = (word_length + 7U) / 8U;
 
     return bytes_per_word ? bytes_per_word : 1;
 }
 
-static void stmp3770_ssp_cancel_recv_timeout(STMP3770SSPState *s)
-{
+static void stmp3770_ssp_cancel_recv_timeout(STMP3770SSPState* s) {
     timer_del(s->recv_timeout_timer);
 }
 
-static void stmp3770_ssp_start_recv_timeout(STMP3770SSPState *s)
-{
-    if (s->hclk_hz == 0 || s->fifo_count != 1 ||
-        !(s->ctrl0 & SSP_CTRL0_RUN) || !stmp3770_ssp_enabled(s) ||
-        (s->status & SSP_STATUS_RECV_TIMEOUT_STAT)) {
+static void stmp3770_ssp_start_recv_timeout(STMP3770SSPState* s) {
+    if (s->hclk_hz == 0 || s->fifo_count != 1 || !(s->ctrl0 & SSP_CTRL0_RUN) ||
+        !stmp3770_ssp_enabled(s) || (s->status & SSP_STATUS_RECV_TIMEOUT_STAT)) {
         return;
     }
 
-    uint64_t ns = ((uint64_t)SSP_RECV_TIMEOUT_HCLK * NANOSECONDS_PER_SECOND +
-                   s->hclk_hz - 1) / s->hclk_hz;
+    uint64_t ns =
+        ((uint64_t)SSP_RECV_TIMEOUT_HCLK * NANOSECONDS_PER_SECOND + s->hclk_hz - 1) / s->hclk_hz;
 
-    timer_mod(s->recv_timeout_timer,
-              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ns);
+    timer_mod(s->recv_timeout_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ns);
 }
 
-static void stmp3770_ssp_recv_timeout_expired(void *opaque)
-{
-    STMP3770SSPState *s = STMP3770_SSP(opaque);
+static void stmp3770_ssp_recv_timeout_expired(void* opaque) {
+    STMP3770SSPState* s = STMP3770_SSP(opaque);
 
-    if (s->fifo_count != 1 || !(s->ctrl0 & SSP_CTRL0_RUN) ||
-        !stmp3770_ssp_enabled(s) ||
+    if (s->fifo_count != 1 || !(s->ctrl0 & SSP_CTRL0_RUN) || !stmp3770_ssp_enabled(s) ||
         (s->status & SSP_STATUS_RECV_TIMEOUT_STAT)) {
         return;
     }
@@ -139,41 +126,33 @@ static void stmp3770_ssp_recv_timeout_expired(void *opaque)
 /* Data timeout uses HW_SSP_TIMING.TIMEOUT * 4096 SCK cycles */
 #define SSP_DATA_TIMEOUT_MULTIPLIER 4096
 
-static void stmp3770_ssp_cancel_resp_timeout(STMP3770SSPState *s)
-{
+static void stmp3770_ssp_cancel_resp_timeout(STMP3770SSPState* s) {
     timer_del(s->resp_timeout_timer);
 }
 
-static void stmp3770_ssp_cancel_data_timeout(STMP3770SSPState *s)
-{
+static void stmp3770_ssp_cancel_data_timeout(STMP3770SSPState* s) {
     timer_del(s->data_timeout_timer);
 }
 
-static void stmp3770_ssp_start_resp_timeout(STMP3770SSPState *s)
-{
+static void stmp3770_ssp_start_resp_timeout(STMP3770SSPState* s) {
     unsigned int ssp_mode = s->ctrl1 & SSP_CTRL1_SSP_MODE_MASK;
     bool is_ms = (ssp_mode == 0x4U);
     bool is_sd_mmc = (ssp_mode == 0x3U || ssp_mode == 0x7U);
     uint64_t cycles;
     uint64_t ns;
 
-    if (s->sspclk_rate == 0 || !(s->ctrl0 & SSP_CTRL0_RUN) ||
-        !(s->ctrl0 & SSP_CTRL0_GET_RESP) || (!is_sd_mmc && !is_ms) ||
-        (s->status & SSP_STATUS_RESP_TIMEOUT)) {
+    if (s->sspclk_rate == 0 || !(s->ctrl0 & SSP_CTRL0_RUN) || !(s->ctrl0 & SSP_CTRL0_GET_RESP) ||
+        (!is_sd_mmc && !is_ms) || (s->status & SSP_STATUS_RESP_TIMEOUT)) {
         return;
     }
 
-    cycles = is_ms ? SSP_RESP_TIMEOUT_CYCLES_MS :
-                     SSP_RESP_TIMEOUT_CYCLES_SD;
-    ns = (cycles * NANOSECONDS_PER_SECOND + s->sspclk_rate - 1) /
-         s->sspclk_rate;
+    cycles = is_ms ? SSP_RESP_TIMEOUT_CYCLES_MS : SSP_RESP_TIMEOUT_CYCLES_SD;
+    ns = (cycles * NANOSECONDS_PER_SECOND + s->sspclk_rate - 1) / s->sspclk_rate;
 
-    timer_mod(s->resp_timeout_timer,
-              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ns);
+    timer_mod(s->resp_timeout_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ns);
 }
 
-static void stmp3770_ssp_start_data_timeout(STMP3770SSPState *s)
-{
+static void stmp3770_ssp_start_data_timeout(STMP3770SSPState* s) {
     unsigned int ssp_mode = s->ctrl1 & SSP_CTRL1_SSP_MODE_MASK;
     bool is_ms = (ssp_mode == 0x4U);
     bool is_sd_mmc = (ssp_mode == 0x3U || ssp_mode == 0x7U);
@@ -181,9 +160,8 @@ static void stmp3770_ssp_start_data_timeout(STMP3770SSPState *s)
     uint64_t cycles;
     uint64_t ns;
 
-    if (s->sspclk_rate == 0 || timeout_count == 0 ||
-        !(s->ctrl0 & SSP_CTRL0_RUN) || (!is_sd_mmc && !is_ms) ||
-        (s->status & SSP_STATUS_TIMEOUT)) {
+    if (s->sspclk_rate == 0 || timeout_count == 0 || !(s->ctrl0 & SSP_CTRL0_RUN) ||
+        (!is_sd_mmc && !is_ms) || (s->status & SSP_STATUS_TIMEOUT)) {
         return;
     }
 
@@ -192,16 +170,13 @@ static void stmp3770_ssp_start_data_timeout(STMP3770SSPState *s)
     }
 
     cycles = (uint64_t)timeout_count * SSP_DATA_TIMEOUT_MULTIPLIER;
-    ns = (cycles * NANOSECONDS_PER_SECOND + s->sspclk_rate - 1) /
-         s->sspclk_rate;
+    ns = (cycles * NANOSECONDS_PER_SECOND + s->sspclk_rate - 1) / s->sspclk_rate;
 
-    timer_mod(s->data_timeout_timer,
-              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ns);
+    timer_mod(s->data_timeout_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ns);
 }
 
-static void stmp3770_ssp_resp_timeout_expired(void *opaque)
-{
-    STMP3770SSPState *s = STMP3770_SSP(opaque);
+static void stmp3770_ssp_resp_timeout_expired(void* opaque) {
+    STMP3770SSPState* s = STMP3770_SSP(opaque);
 
     if (!(s->ctrl0 & SSP_CTRL0_RUN) || (s->status & SSP_STATUS_RESP_TIMEOUT)) {
         return;
@@ -213,9 +188,8 @@ static void stmp3770_ssp_resp_timeout_expired(void *opaque)
     stmp3770_ssp_update_irq(s);
 }
 
-static void stmp3770_ssp_data_timeout_expired(void *opaque)
-{
-    STMP3770SSPState *s = STMP3770_SSP(opaque);
+static void stmp3770_ssp_data_timeout_expired(void* opaque) {
+    STMP3770SSPState* s = STMP3770_SSP(opaque);
 
     if (!(s->ctrl0 & SSP_CTRL0_RUN) || (s->status & SSP_STATUS_TIMEOUT)) {
         return;
@@ -229,21 +203,20 @@ static void stmp3770_ssp_data_timeout_expired(void *opaque)
 }
 
 /* DEBUG/DMA state machine values */
-#define SSP_DEBUG_CSM_INDEX  (1U << 10)
-#define SSP_DEBUG_MMC_CMD    (1U << 12)
-#define SSP_DEBUG_MMC_RESP   (3U << 12)
-#define SSP_DEBUG_MMC_TX     (5U << 12)
-#define SSP_DEBUG_MMC_RX     (7U << 12)
-#define SSP_DEBUG_DMA_IDLE   (0U << 16)
-#define SSP_DEBUG_DMA_BUSY   (4U << 16)
-#define SSP_DEBUG_DMA_DONE   (5U << 16)
-#define SSP_DEBUG_CMD_OE     (1U << 19)
-#define SSP_DEBUG_MSTK_TPC   (3U << 20)
-#define SSP_DEBUG_MSTK_RW    (7U << 20)
-#define SSP_DEBUG_DSM_WORD   (2U << 24)
+#define SSP_DEBUG_CSM_INDEX (1U << 10)
+#define SSP_DEBUG_MMC_CMD (1U << 12)
+#define SSP_DEBUG_MMC_RESP (3U << 12)
+#define SSP_DEBUG_MMC_TX (5U << 12)
+#define SSP_DEBUG_MMC_RX (7U << 12)
+#define SSP_DEBUG_DMA_IDLE (0U << 16)
+#define SSP_DEBUG_DMA_BUSY (4U << 16)
+#define SSP_DEBUG_DMA_DONE (5U << 16)
+#define SSP_DEBUG_CMD_OE (1U << 19)
+#define SSP_DEBUG_MSTK_TPC (3U << 20)
+#define SSP_DEBUG_MSTK_RW (7U << 20)
+#define SSP_DEBUG_DSM_WORD (2U << 24)
 
-static void stmp3770_ssp_update_debug(STMP3770SSPState *s)
-{
+static void stmp3770_ssp_update_debug(STMP3770SSPState* s) {
     uint32_t debug = 0;
     bool run = s->ctrl0 & SSP_CTRL0_RUN;
     bool enable = s->ctrl0 & SSP_CTRL0_ENABLE;
@@ -300,13 +273,11 @@ static void stmp3770_ssp_update_debug(STMP3770SSPState *s)
     s->debug = debug;
 }
 
-static void stmp3770_ssp_update_dma_status(STMP3770SSPState *s)
-{
+static void stmp3770_ssp_update_dma_status(STMP3770SSPState* s) {
     uint32_t dma_bits = 0;
     bool run = s->ctrl0 & SSP_CTRL0_RUN;
     bool dma_enable = s->ctrl1 & SSP_CTRL1_DMA_ENABLE;
-    uint32_t dma_err = SSP_STATUS_TIMEOUT | SSP_STATUS_DATA_CRC_ERR |
-                       SSP_STATUS_CEATA_CCS_ERR;
+    uint32_t dma_err = SSP_STATUS_TIMEOUT | SSP_STATUS_DATA_CRC_ERR | SSP_STATUS_CEATA_CCS_ERR;
 
     if (dma_enable) {
         if (run) {
@@ -319,14 +290,12 @@ static void stmp3770_ssp_update_dma_status(STMP3770SSPState *s)
         }
     }
 
-    s->status &= ~(SSP_STATUS_DMASENSE | SSP_STATUS_DMATERM |
-                   SSP_STATUS_DMAREQ | SSP_STATUS_DMAEND);
+    s->status &=
+        ~(SSP_STATUS_DMASENSE | SSP_STATUS_DMATERM | SSP_STATUS_DMAREQ | SSP_STATUS_DMAEND);
     s->status |= dma_bits;
 }
 
-static void stmp3770_ssp_update_status(STMP3770SSPState *s,
-                                        uint32_t old_ctrl1)
-{
+static void stmp3770_ssp_update_status(STMP3770SSPState* s, uint32_t old_ctrl1) {
     uint32_t new_ctrl1 = s->ctrl1;
     uint32_t changed_to_1 = ~old_ctrl1 & new_ctrl1;
 
@@ -353,8 +322,7 @@ static void stmp3770_ssp_update_status(STMP3770SSPState *s,
     }
 }
 
-static void stmp3770_ssp_fifo_set_empty(STMP3770SSPState *s)
-{
+static void stmp3770_ssp_fifo_set_empty(STMP3770SSPState* s) {
     s->fifo_count = 0;
     s->status |= SSP_STATUS_FIFO_EMPTY;
     s->status &= ~SSP_STATUS_FIFO_FULL;
@@ -362,8 +330,7 @@ static void stmp3770_ssp_fifo_set_empty(STMP3770SSPState *s)
     stmp3770_ssp_cancel_recv_timeout(s);
 }
 
-static void stmp3770_ssp_fifo_load(STMP3770SSPState *s)
-{
+static void stmp3770_ssp_fifo_load(STMP3770SSPState* s) {
     if (s->fifo_count) {
         s->status |= SSP_STATUS_FIFO_OVRFLW;
         s->ctrl1 |= SSP_CTRL1_FIFO_OVERRUN_IRQ;
@@ -375,8 +342,7 @@ static void stmp3770_ssp_fifo_load(STMP3770SSPState *s)
     s->status &= ~SSP_STATUS_FIFO_EMPTY;
 }
 
-static void stmp3770_ssp_complete_data_word(STMP3770SSPState *s)
-{
+static void stmp3770_ssp_complete_data_word(STMP3770SSPState* s) {
     if (s->words_remaining == 0) {
         return;
     }
@@ -387,8 +353,7 @@ static void stmp3770_ssp_complete_data_word(STMP3770SSPState *s)
 
     if (s->words_remaining == 0) {
         s->ctrl0 &= ~SSP_CTRL0_RUN;
-        s->status &= ~(SSP_STATUS_BUSY | SSP_STATUS_CMD_BUSY |
-                       SSP_STATUS_DATA_BUSY);
+        s->status &= ~(SSP_STATUS_BUSY | SSP_STATUS_CMD_BUSY | SSP_STATUS_DATA_BUSY);
         stmp3770_ssp_cancel_resp_timeout(s);
         stmp3770_ssp_cancel_data_timeout(s);
     }
@@ -398,14 +363,12 @@ static void stmp3770_ssp_complete_data_word(STMP3770SSPState *s)
     stmp3770_ssp_update_dma_status(s);
 }
 
-static bool stmp3770_ssp_has_sct_alias(hwaddr offset)
-{
+static bool stmp3770_ssp_has_sct_alias(hwaddr offset) {
     return offset == SSP_CTRL0 || offset == SSP_CMD0 || offset == SSP_CTRL1;
 }
 
-static void stmp3770_ssp_reset(DeviceState *dev)
-{
-    STMP3770SSPState *s = STMP3770_SSP(dev);
+static void stmp3770_ssp_reset(DeviceState* dev) {
+    STMP3770SSPState* s = STMP3770_SSP(dev);
 
     s->ctrl0 = SSP_CTRL0_RESET_VALUE;
     s->ctrl1 = SSP_CTRL1_RESET_VALUE;
@@ -432,15 +395,14 @@ static void stmp3770_ssp_reset(DeviceState *dev)
     stmp3770_ssp_update_irq(s);
 }
 
-static uint64_t stmp3770_ssp_read(void *opaque, hwaddr offset, unsigned size)
-{
-    STMP3770SSPState *s = STMP3770_SSP(opaque);
+static uint64_t stmp3770_ssp_read(void* opaque, hwaddr offset, unsigned size) {
+    STMP3770SSPState* s = STMP3770_SSP(opaque);
     hwaddr reg = offset & ~0xFULL;
 
     if (size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-ssp: unsupported read size %u at offset "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-ssp: unsupported read size %u at offset " HWADDR_FMT_plx "\n", size,
+                      offset);
         return 0;
     }
 
@@ -464,8 +426,7 @@ static uint64_t stmp3770_ssp_read(void *opaque, hwaddr offset, unsigned size)
     case SSP_TIMING:
         return s->timing;
     case SSP_DATA:
-        if ((s->ctrl0 & SSP_CTRL0_RUN) && stmp3770_ssp_enabled(s) &&
-            s->fifo_count == 0) {
+        if ((s->ctrl0 & SSP_CTRL0_RUN) && stmp3770_ssp_enabled(s) && s->fifo_count == 0) {
             s->status |= SSP_STATUS_FIFO_UNDRFLW;
             s->ctrl1 |= SSP_CTRL1_FIFO_UNDERRUN_IRQ;
             stmp3770_ssp_update_irq(s);
@@ -491,30 +452,26 @@ static uint64_t stmp3770_ssp_read(void *opaque, hwaddr offset, unsigned size)
         return SSP_VERSION_VALUE;
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-ssp: read from unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-ssp: read from unimplemented offset " HWADDR_FMT_plx "\n", offset);
         return 0;
     }
 }
 
-static void stmp3770_ssp_write(void *opaque, hwaddr offset,
-                               uint64_t value, unsigned size)
-{
-    STMP3770SSPState *s = STMP3770_SSP(opaque);
+static void stmp3770_ssp_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
+    STMP3770SSPState* s = STMP3770_SSP(opaque);
     int sct = offset & 0xF;
     hwaddr reg = offset & ~0xFULL;
 
     if (size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-ssp: unsupported write size %u at offset "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-ssp: unsupported write size %u at offset " HWADDR_FMT_plx "\n",
+                      size, offset);
         return;
     }
 
     if (sct && !stmp3770_ssp_has_sct_alias(reg)) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-ssp: register has no SCT alias at "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-ssp: register has no SCT alias at " HWADDR_FMT_plx "\n", offset);
         return;
     }
     if (reg != SSP_CTRL0 && (s->ctrl0 & SSP_CTRL0_SFTRST)) {
@@ -522,24 +479,20 @@ static void stmp3770_ssp_write(void *opaque, hwaddr offset,
     }
 
     switch (reg) {
-    case SSP_CTRL0:
-    {
+    case SSP_CTRL0: {
         uint32_t old_ctrl0 = s->ctrl0;
         uint32_t old_ctrl1 = s->ctrl1;
 
         stmp3770_ssp_apply_sct(&s->ctrl0, (uint32_t)value, sct);
         if (s->ctrl0 & SSP_CTRL0_SFTRST) {
             stmp3770_ssp_reset(DEVICE(s));
-        } else if (!(old_ctrl0 & SSP_CTRL0_RUN) &&
-                   (s->ctrl0 & SSP_CTRL0_RUN)) {
+        } else if (!(old_ctrl0 & SSP_CTRL0_RUN) && (s->ctrl0 & SSP_CTRL0_RUN)) {
             s->words_remaining = s->ctrl0 & 0xffffU;
             if (s->words_remaining == 0) {
                 s->ctrl0 &= ~SSP_CTRL0_RUN;
             } else {
-                s->status = SSP_STATUS_PRESENT | SSP_STATUS_MS_PRESENT |
-                            SSP_STATUS_SD_PRESENT |
-                            SSP_STATUS_BUSY | SSP_STATUS_CMD_BUSY |
-                            SSP_STATUS_DATA_BUSY;
+                s->status = SSP_STATUS_PRESENT | SSP_STATUS_MS_PRESENT | SSP_STATUS_SD_PRESENT |
+                            SSP_STATUS_BUSY | SSP_STATUS_CMD_BUSY | SSP_STATUS_DATA_BUSY;
                 if (s->fifo_count) {
                     s->status |= SSP_STATUS_FIFO_FULL;
                 } else {
@@ -551,10 +504,8 @@ static void stmp3770_ssp_write(void *opaque, hwaddr offset,
                 stmp3770_ssp_start_resp_timeout(s);
                 stmp3770_ssp_start_data_timeout(s);
             }
-        } else if ((old_ctrl0 & SSP_CTRL0_RUN) &&
-                   !(s->ctrl0 & SSP_CTRL0_RUN)) {
-            s->status &= ~(SSP_STATUS_BUSY | SSP_STATUS_CMD_BUSY |
-                           SSP_STATUS_DATA_BUSY);
+        } else if ((old_ctrl0 & SSP_CTRL0_RUN) && !(s->ctrl0 & SSP_CTRL0_RUN)) {
+            s->status &= ~(SSP_STATUS_BUSY | SSP_STATUS_CMD_BUSY | SSP_STATUS_DATA_BUSY);
             stmp3770_ssp_cancel_recv_timeout(s);
             stmp3770_ssp_cancel_resp_timeout(s);
             stmp3770_ssp_cancel_data_timeout(s);
@@ -565,8 +516,7 @@ static void stmp3770_ssp_write(void *opaque, hwaddr offset,
         stmp3770_ssp_update_dma_status(s);
         break;
     }
-    case SSP_CTRL1:
-    {
+    case SSP_CTRL1: {
         uint32_t old_ctrl1 = s->ctrl1;
 
         stmp3770_ssp_apply_sct(&s->ctrl1, (uint32_t)value, sct);
@@ -613,8 +563,7 @@ static void stmp3770_ssp_write(void *opaque, hwaddr offset,
     case SSP_VERSION:
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-ssp: write to unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-ssp: write to unimplemented offset " HWADDR_FMT_plx "\n", offset);
         break;
     }
 }
@@ -623,45 +572,39 @@ static const MemoryRegionOps stmp3770_ssp_ops = {
     .read = stmp3770_ssp_read,
     .write = stmp3770_ssp_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid = {
-        .min_access_size = 1,
-        .max_access_size = 4,
-    },
+    .valid =
+        {
+            .min_access_size = 1,
+            .max_access_size = 4,
+        },
 };
 
-static void stmp3770_ssp_init(Object *obj)
-{
-    STMP3770SSPState *s = STMP3770_SSP(obj);
-    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
+static void stmp3770_ssp_init(Object* obj) {
+    STMP3770SSPState* s = STMP3770_SSP(obj);
+    SysBusDevice* sbd = SYS_BUS_DEVICE(obj);
 
     s->sspclk_rate = 0;
     s->hclk_hz = 0;
-    s->recv_timeout_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
-                                         stmp3770_ssp_recv_timeout_expired, s);
-    s->resp_timeout_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
-                                         stmp3770_ssp_resp_timeout_expired, s);
-    s->data_timeout_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
-                                         stmp3770_ssp_data_timeout_expired, s);
+    s->recv_timeout_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stmp3770_ssp_recv_timeout_expired, s);
+    s->resp_timeout_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stmp3770_ssp_resp_timeout_expired, s);
+    s->data_timeout_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stmp3770_ssp_data_timeout_expired, s);
 
-    memory_region_init_io(&s->iomem, obj, &stmp3770_ssp_ops, s,
-                          TYPE_STMP3770_SSP, 0x2000);
+    memory_region_init_io(&s->iomem, obj, &stmp3770_ssp_ops, s, TYPE_STMP3770_SSP, 0x2000);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq_dma);
     sysbus_init_irq(sbd, &s->irq_error);
 }
 
-static void stmp3770_ssp_finalize(Object *obj)
-{
-    STMP3770SSPState *s = STMP3770_SSP(obj);
+static void stmp3770_ssp_finalize(Object* obj) {
+    STMP3770SSPState* s = STMP3770_SSP(obj);
 
     timer_free(s->recv_timeout_timer);
     timer_free(s->resp_timeout_timer);
     timer_free(s->data_timeout_timer);
 }
 
-static int stmp3770_ssp_post_load(void *opaque, int version_id)
-{
-    STMP3770SSPState *s = STMP3770_SSP(opaque);
+static int stmp3770_ssp_post_load(void* opaque, int version_id) {
+    STMP3770SSPState* s = STMP3770_SSP(opaque);
 
     if (version_id < 2 && (s->ctrl0 & SSP_CTRL0_RUN)) {
         s->words_remaining = s->ctrl0 & 0xffffU;
@@ -685,17 +628,12 @@ static const VMStateDescription vmstate_stmp3770_ssp = {
     .version_id = 6,
     .minimum_version_id = 1,
     .post_load = stmp3770_ssp_post_load,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT32(ctrl0, STMP3770SSPState),
-        VMSTATE_UINT32(ctrl1, STMP3770SSPState),
-        VMSTATE_UINT32(cmd0, STMP3770SSPState),
-        VMSTATE_UINT32(cmd1, STMP3770SSPState),
-        VMSTATE_UINT32(compref, STMP3770SSPState),
-        VMSTATE_UINT32(compmask, STMP3770SSPState),
-        VMSTATE_UINT32(timing, STMP3770SSPState),
-        VMSTATE_UINT32(data, STMP3770SSPState),
-        VMSTATE_UINT32_ARRAY(sdresp, STMP3770SSPState, 4),
-        VMSTATE_UINT32(status, STMP3770SSPState),
+    .fields = (const VMStateField[]){
+        VMSTATE_UINT32(ctrl0, STMP3770SSPState), VMSTATE_UINT32(ctrl1, STMP3770SSPState),
+        VMSTATE_UINT32(cmd0, STMP3770SSPState), VMSTATE_UINT32(cmd1, STMP3770SSPState),
+        VMSTATE_UINT32(compref, STMP3770SSPState), VMSTATE_UINT32(compmask, STMP3770SSPState),
+        VMSTATE_UINT32(timing, STMP3770SSPState), VMSTATE_UINT32(data, STMP3770SSPState),
+        VMSTATE_UINT32_ARRAY(sdresp, STMP3770SSPState, 4), VMSTATE_UINT32(status, STMP3770SSPState),
         VMSTATE_UINT32(debug, STMP3770SSPState),
         VMSTATE_UINT32_V(words_remaining, STMP3770SSPState, 2),
         VMSTATE_UINT32_V(sspclk_rate, STMP3770SSPState, 3),
@@ -703,32 +641,26 @@ static const VMStateDescription vmstate_stmp3770_ssp = {
         VMSTATE_UINT32_V(hclk_hz, STMP3770SSPState, 5),
         VMSTATE_TIMER_PTR(recv_timeout_timer, STMP3770SSPState),
         VMSTATE_TIMER_PTR_V(resp_timeout_timer, STMP3770SSPState, 6),
-        VMSTATE_TIMER_PTR_V(data_timeout_timer, STMP3770SSPState, 6),
-        VMSTATE_END_OF_LIST()
-    }
-};
+        VMSTATE_TIMER_PTR_V(data_timeout_timer, STMP3770SSPState, 6), VMSTATE_END_OF_LIST()}};
 
-static void stmp3770_ssp_class_init(ObjectClass *oc, const void *data)
-{
-    DeviceClass *dc = DEVICE_CLASS(oc);
+static void stmp3770_ssp_class_init(ObjectClass* oc, const void* data) {
+    DeviceClass* dc = DEVICE_CLASS(oc);
 
     device_class_set_legacy_reset(dc, stmp3770_ssp_reset);
     dc->vmsd = &vmstate_stmp3770_ssp;
 }
 
 static const TypeInfo stmp3770_ssp_type_info = {
-    .name          = TYPE_STMP3770_SSP,
-    .parent        = TYPE_SYS_BUS_DEVICE,
+    .name = TYPE_STMP3770_SSP,
+    .parent = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(STMP3770SSPState),
     .instance_init = stmp3770_ssp_init,
     .instance_finalize = stmp3770_ssp_finalize,
-    .class_init    = stmp3770_ssp_class_init,
+    .class_init = stmp3770_ssp_class_init,
 };
 
-static void stmp3770_ssp_dma_load_word(STMP3770SSPState *s,
-                                        const uint8_t *src,
-                                        unsigned int bytes_per_word)
-{
+static void stmp3770_ssp_dma_load_word(STMP3770SSPState* s, const uint8_t* src,
+                                       unsigned int bytes_per_word) {
     uint32_t word = 0;
     unsigned int b;
 
@@ -738,9 +670,8 @@ static void stmp3770_ssp_dma_load_word(STMP3770SSPState *s,
     s->data = word;
 }
 
-static void stmp3770_ssp_dma_store_word(STMP3770SSPState *s, uint8_t *dst,
-                                        unsigned int bytes_per_word)
-{
+static void stmp3770_ssp_dma_store_word(STMP3770SSPState* s, uint8_t* dst,
+                                        unsigned int bytes_per_word) {
     uint32_t word = s->data;
     unsigned int b;
 
@@ -749,16 +680,14 @@ static void stmp3770_ssp_dma_store_word(STMP3770SSPState *s, uint8_t *dst,
     }
 }
 
-static int stmp3770_ssp_dma_handler(STMP3770DMAState *dma, int channel,
-                                    STMP3770DMAEvent event, void *buf,
-                                    size_t len, void *opaque)
-{
-    STMP3770SSPState *s = STMP3770_SSP(opaque);
+static int stmp3770_ssp_dma_handler(STMP3770DMAState* dma, int channel, STMP3770DMAEvent event,
+                                    void* buf, size_t len, void* opaque) {
+    STMP3770SSPState* s = STMP3770_SSP(opaque);
     unsigned int bytes_per_word = stmp3770_ssp_bytes_per_word(s);
     size_t i;
 
     if (event == STMP3770_DMA_EVENT_PIO) {
-        uint32_t *pio = (uint32_t *)buf;
+        uint32_t* pio = (uint32_t*)buf;
 
         if (len >= sizeof(uint32_t)) {
             stmp3770_ssp_write(s, SSP_CTRL0, pio[0], 4);
@@ -767,7 +696,7 @@ static int stmp3770_ssp_dma_handler(STMP3770DMAState *dma, int channel,
     }
 
     if (event == STMP3770_DMA_EVENT_DATA_WRITE) {
-        const uint8_t *src = (const uint8_t *)buf;
+        const uint8_t* src = (const uint8_t*)buf;
 
         for (i = 0; i + bytes_per_word <= len; i += bytes_per_word) {
             if (s->words_remaining == 0) {
@@ -785,7 +714,7 @@ static int stmp3770_ssp_dma_handler(STMP3770DMAState *dma, int channel,
     }
 
     if (event == STMP3770_DMA_EVENT_DATA_READ) {
-        uint8_t *dst = (uint8_t *)buf;
+        uint8_t* dst = (uint8_t*)buf;
 
         for (i = 0; i + bytes_per_word <= len; i += bytes_per_word) {
             if (s->words_remaining == 0) {
@@ -804,8 +733,7 @@ static int stmp3770_ssp_dma_handler(STMP3770DMAState *dma, int channel,
     return 0;
 }
 
-void stmp3770_ssp_set_clk_rate(STMP3770SSPState *s, uint32_t sspclk_hz)
-{
+void stmp3770_ssp_set_clk_rate(STMP3770SSPState* s, uint32_t sspclk_hz) {
     s->sspclk_rate = sspclk_hz;
 
     stmp3770_ssp_cancel_resp_timeout(s);
@@ -814,16 +742,13 @@ void stmp3770_ssp_set_clk_rate(STMP3770SSPState *s, uint32_t sspclk_hz)
     stmp3770_ssp_start_data_timeout(s);
 }
 
-void stmp3770_ssp_set_hclk_rate(STMP3770SSPState *s, uint32_t hclk_hz)
-{
+void stmp3770_ssp_set_hclk_rate(STMP3770SSPState* s, uint32_t hclk_hz) {
     s->hclk_hz = hclk_hz;
     stmp3770_ssp_cancel_recv_timeout(s);
     stmp3770_ssp_start_recv_timeout(s);
 }
 
-void stmp3770_ssp_set_dma(STMP3770SSPState *s, STMP3770DMAState *dma,
-                          int channel)
-{
+void stmp3770_ssp_set_dma(STMP3770SSPState* s, STMP3770DMAState* dma, int channel) {
     s->dma = dma;
     s->dma_channel = channel;
 
@@ -831,12 +756,10 @@ void stmp3770_ssp_set_dma(STMP3770SSPState *s, STMP3770DMAState *dma,
         return;
     }
 
-    stmp3770_dma_set_channel_handler(dma, channel, stmp3770_ssp_dma_handler,
-                                     s);
+    stmp3770_dma_set_channel_handler(dma, channel, stmp3770_ssp_dma_handler, s);
 }
 
-static void stmp3770_ssp_register_types(void)
-{
+static void stmp3770_ssp_register_types(void) {
     type_register_static(&stmp3770_ssp_type_info);
 }
 

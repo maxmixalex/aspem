@@ -122,8 +122,7 @@ def resolve_windows_dll_dependencies(
     while queued:
         name = queued.pop(0)
         key = name.lower()
-        if (key in seen_names or key in WINDOWS_SYSTEM_DLLS or
-                key.startswith("api-ms-win-")):
+        if key in seen_names or key in WINDOWS_SYSTEM_DLLS or key.startswith("api-ms-win-"):
             continue
         seen_names.add(key)
 
@@ -213,9 +212,12 @@ def find_executable(name: str, path_env: str | None = None) -> str:
 
 
 def collect_release_files(
-    build_dir: PathLike, dependency_names: Iterable[str] | None = None,
-    path_env: str | None = None, os_name: str | None = None,
-    import_reader: ImportReader | None = None, binary_dest_name: PathLike | None = None,
+    build_dir: PathLike,
+    dependency_names: Iterable[str] | None = None,
+    path_env: str | None = None,
+    os_name: str | None = None,
+    import_reader: ImportReader | None = None,
+    binary_dest_name: PathLike | None = None,
     dependency_dest_dir: PathLike | None = None,
 ) -> list[tuple[Path, Path]]:
     """Return (source, relative_dest) files needed by the runnable release dir."""
@@ -227,8 +229,9 @@ def collect_release_files(
     files: list[tuple[Path, Path]] = []
     seen: set[str] = set()
 
-    def add_file(path: Path, dest_name: PathLike | None = None,
-                 dest_dir: PathLike | None = None) -> None:
+    def add_file(
+        path: Path, dest_name: PathLike | None = None, dest_dir: PathLike | None = None
+    ) -> None:
         dest = Path(dest_name or path.name)
         if dest_dir and len(dest.parts) == 1:
             dest = Path(dest_dir) / dest
@@ -287,14 +290,8 @@ def _path_bash_candidates(path: str) -> Iterator[str]:
 
         ancestors = [base] + list(base.parents[:3])
         for ancestor in ancestors:
-            derived.extend([
-                ancestor / "msys64" / "usr" / "bin" / name
-                for name in names
-            ])
-            derived.extend([
-                ancestor / "Git" / "bin" / name
-                for name in names
-            ])
+            derived.extend([ancestor / "msys64" / "usr" / "bin" / name for name in names])
+            derived.extend([ancestor / "Git" / "bin" / name for name in names])
 
         for candidate in derived:
             if not candidate.is_file():
@@ -308,8 +305,8 @@ def _path_bash_candidates(path: str) -> Iterator[str]:
 def _is_msys_compatible_bash(bash: str) -> bool:
     probe = (
         'case "$(uname -s 2>/dev/null)" in '
-        'MINGW*|MSYS*) ;; *) exit 1 ;; esac; '
-        'command -v cygpath >/dev/null'
+        "MINGW*|MSYS*) ;; *) exit 1 ;; esac; "
+        "command -v cygpath >/dev/null"
     )
     try:
         result = subprocess.run(
@@ -372,6 +369,4 @@ def resolve_bash(
     if fallback:
         return fallback
 
-    raise FileNotFoundError(
-        "MSYS2/MINGW bash was not found. Add it to PATH or set ASPEM_BASH."
-    )
+    raise FileNotFoundError("MSYS2/MINGW bash was not found. Add it to PATH or set ASPEM_BASH.")

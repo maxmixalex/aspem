@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import CLKCTRL_BASE, ICOLL_BASE, RTC_BASE
 
 
@@ -15,12 +14,8 @@ async def test_rtc_1ms_irq_routing(machine):
     raw1 = await machine.readl(ICOLL_BASE + 0x050)
 
     assert ctrl & (1 << 3), f"RTC 1ms status bit missing: ctrl=0x{ctrl:x}"
-    assert raw0 & (1 << 22) == 0, (
-        f"RTC alarm line asserted unexpectedly: raw0=0x{raw0:x}"
-    )
-    assert raw1 & (1 << 16), (
-        f"RTC 1ms line not asserted on ICOLL source 48: raw1=0x{raw1:x}"
-    )
+    assert raw0 & (1 << 22) == 0, f"RTC alarm line asserted unexpectedly: raw0=0x{raw0:x}"
+    assert raw1 & (1 << 16), f"RTC 1ms line not asserted on ICOLL source 48: raw1=0x{raw1:x}"
 
 
 @pytest.mark.asyncio

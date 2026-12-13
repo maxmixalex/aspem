@@ -20,53 +20,53 @@
 #include "qemu/module.h"
 #include "qemu/timer.h"
 
-#define SPDIF_MMIO_SIZE         0x2000
+#define SPDIF_MMIO_SIZE 0x2000
 
-#define REG_CTRL                0x000
-#define REG_STAT                0x010
-#define REG_FRAMECTRL           0x020
-#define REG_SRR                 0x030
-#define REG_DEBUG               0x040
-#define REG_DATA                0x050
-#define REG_VERSION             0x060
+#define REG_CTRL 0x000
+#define REG_STAT 0x010
+#define REG_FRAMECTRL 0x020
+#define REG_SRR 0x030
+#define REG_DEBUG 0x040
+#define REG_DATA 0x050
+#define REG_VERSION 0x060
 
-#define REG_SET                 0x4
-#define REG_CLR                 0x8
-#define REG_TOG                 0xc
+#define REG_SET 0x4
+#define REG_CLR 0x8
+#define REG_TOG 0xc
 
-#define CTRL_RUN                (1U << 0)
-#define CTRL_FIFO_ERROR_IRQ_EN  (1U << 1)
-#define CTRL_FIFO_OVERFLOW_IRQ  (1U << 2)
+#define CTRL_RUN (1U << 0)
+#define CTRL_FIFO_ERROR_IRQ_EN (1U << 1)
+#define CTRL_FIFO_OVERFLOW_IRQ (1U << 2)
 #define CTRL_FIFO_UNDERFLOW_IRQ (1U << 3)
-#define CTRL_WORD_LENGTH        (1U << 4)
-#define CTRL_WAIT_END_XFER      (1U << 5)
-#define CTRL_DMAWAIT_COUNT      (0x1fU << 16)
-#define CTRL_CLKGATE            (1U << 30)
-#define CTRL_SFTRST             (1U << 31)
+#define CTRL_WORD_LENGTH (1U << 4)
+#define CTRL_WAIT_END_XFER (1U << 5)
+#define CTRL_DMAWAIT_COUNT (0x1fU << 16)
+#define CTRL_CLKGATE (1U << 30)
+#define CTRL_SFTRST (1U << 31)
 
-#define CTRL_WRITABLE_MASK      0xc01f003fU
-#define CTRL_RESET              0xc0000020U
+#define CTRL_WRITABLE_MASK 0xc01f003fU
+#define CTRL_RESET 0xc0000020U
 #define FRAMECTRL_WRITABLE_MASK 0x000377ffU
-#define FRAMECTRL_RESET         0x00020000U
-#define SRR_WRITABLE_MASK       0x700fffffU
-#define SRR_RESET               0x10000000U
+#define FRAMECTRL_RESET 0x00020000U
+#define SRR_WRITABLE_MASK 0x700fffffU
+#define SRR_RESET 0x10000000U
 
-#define FRAMECTRL_AUTO_MUTE     (1U << 16)
+#define FRAMECTRL_AUTO_MUTE (1U << 16)
 
-#define STAT_PRESENT            (1U << 31)
-#define STAT_END_XFER           (1U << 0)
+#define STAT_PRESENT (1U << 31)
+#define STAT_END_XFER (1U << 0)
 
 /* Bits 3:2 of CTRL are W1C status bits (PDF Tables 1026/1027). */
-#define CTRL_IRQ_STATUS_BITS    (CTRL_FIFO_UNDERFLOW_IRQ | CTRL_FIFO_OVERFLOW_IRQ)
+#define CTRL_IRQ_STATUS_BITS (CTRL_FIFO_UNDERFLOW_IRQ | CTRL_FIFO_OVERFLOW_IRQ)
 
 struct STMP3770SPDIFState {
     SysBusDevice parent_obj;
 
     MemoryRegion iomem;
     qemu_irq irq;
-    STMP3770DMAState *dma;
+    STMP3770DMAState* dma;
     int dma_channel;
-    QEMUTimer *frame_timer;
+    QEMUTimer* frame_timer;
 
     uint32_t ctrl;
     uint32_t framectrl;
@@ -78,20 +78,17 @@ struct STMP3770SPDIFState {
     bool dma_preq;
 };
 
-static uint32_t spdif_fifo_capacity(const STMP3770SPDIFState *s)
-{
+static uint32_t spdif_fifo_capacity(const STMP3770SPDIFState* s) {
     /* PDF Table 1027: 8 words in 16-bit mode, 4 words in 32-bit mode. */
     return (s->ctrl & CTRL_WORD_LENGTH) ? 8 : 4;
 }
 
-static uint32_t spdif_frame_words(const STMP3770SPDIFState *s)
-{
+static uint32_t spdif_frame_words(const STMP3770SPDIFState* s) {
     /* One SPDIF frame carries one left and one right sample. */
     return (s->ctrl & CTRL_WORD_LENGTH) ? 1 : 2;
 }
 
-static uint32_t spdif_sample_rate(const STMP3770SPDIFState *s)
-{
+static uint32_t spdif_sample_rate(const STMP3770SPDIFState* s) {
     uint32_t rate = 48000;
 
     switch (s->srr & 0xfffffU) {
@@ -113,12 +110,10 @@ static uint32_t spdif_sample_rate(const STMP3770SPDIFState *s)
     return rate;
 }
 
-static void spdif_update_timer(STMP3770SPDIFState *s)
-{
+static void spdif_update_timer(STMP3770SPDIFState* s) {
     uint64_t period;
 
-    if (!(s->ctrl & CTRL_RUN) || (s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) ||
-        !s->converting) {
+    if (!(s->ctrl & CTRL_RUN) || (s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) || !s->converting) {
         timer_del(s->frame_timer);
         return;
     }
@@ -126,16 +121,12 @@ static void spdif_update_timer(STMP3770SPDIFState *s)
     timer_mod(s->frame_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + period);
 }
 
-static void spdif_update_irq(STMP3770SPDIFState *s)
-{
-    qemu_set_irq(s->irq,
-                 (s->ctrl & CTRL_FIFO_ERROR_IRQ_EN) &&
-                 (s->ctrl & CTRL_IRQ_STATUS_BITS));
+static void spdif_update_irq(STMP3770SPDIFState* s) {
+    qemu_set_irq(s->irq, (s->ctrl & CTRL_FIFO_ERROR_IRQ_EN) && (s->ctrl & CTRL_IRQ_STATUS_BITS));
 }
 
-static void spdif_frame_tick(void *opaque)
-{
-    STMP3770SPDIFState *s = opaque;
+static void spdif_frame_tick(void* opaque) {
+    STMP3770SPDIFState* s = opaque;
     uint32_t frame = spdif_frame_words(s);
 
     if (!(s->ctrl & CTRL_RUN) || !s->converting) {
@@ -158,8 +149,7 @@ static void spdif_frame_tick(void *opaque)
     spdif_update_timer(s);
 }
 
-static void spdif_reset_registers(STMP3770SPDIFState *s)
-{
+static void spdif_reset_registers(STMP3770SPDIFState* s) {
     s->ctrl = CTRL_RESET;
     s->framectrl = FRAMECTRL_RESET;
     s->srr = SRR_RESET;
@@ -172,8 +162,7 @@ static void spdif_reset_registers(STMP3770SPDIFState *s)
 }
 
 static uint32_t spdif_apply_sct(uint32_t old, uint32_t value, uint32_t mask,
-                                unsigned int modifier)
-{
+                                unsigned int modifier) {
     uint32_t writable = old & mask;
 
     switch (modifier) {
@@ -194,8 +183,7 @@ static uint32_t spdif_apply_sct(uint32_t old, uint32_t value, uint32_t mask,
     return (old & ~mask) | writable;
 }
 
-static void spdif_fifo_push(STMP3770SPDIFState *s, uint32_t value)
-{
+static void spdif_fifo_push(STMP3770SPDIFState* s, uint32_t value) {
     if (s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) {
         return;
     }
@@ -213,15 +201,13 @@ static void spdif_fifo_push(STMP3770SPDIFState *s, uint32_t value)
     }
 }
 
-static uint64_t spdif_read(void *opaque, hwaddr offset, unsigned size)
-{
-    STMP3770SPDIFState *s = STMP3770_SPDIF(opaque);
+static uint64_t spdif_read(void* opaque, hwaddr offset, unsigned size) {
+    STMP3770SPDIFState* s = STMP3770_SPDIF(opaque);
     hwaddr base = offset & ~0xfULL;
     unsigned int modifier = offset & 0xf;
 
     if (size != 4) {
-        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-spdif: unsupported read size %u\n",
-                      size);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-spdif: unsupported read size %u\n", size);
         return 0;
     }
     if (modifier) {
@@ -239,31 +225,27 @@ static uint64_t spdif_read(void *opaque, hwaddr offset, unsigned size)
     case REG_SRR:
         return s->srr;
     case REG_DEBUG:
-        return (s->dma_preq ? 2 : 0) |
-               (s->fifo_count < spdif_fifo_capacity(s) ? 1 : 0);
+        return (s->dma_preq ? 2 : 0) | (s->fifo_count < spdif_fifo_capacity(s) ? 1 : 0);
     case REG_DATA:
         return 0;
     case REG_VERSION:
         return 0x01010000;
     default:
-        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-spdif: read from offset 0x%"
-                      HWADDR_PRIx "\n", offset);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-spdif: read from offset 0x%" HWADDR_PRIx "\n",
+                      offset);
         return 0;
     }
 }
 
-static void spdif_write(void *opaque, hwaddr offset, uint64_t value,
-                        unsigned size)
-{
-    STMP3770SPDIFState *s = STMP3770_SPDIF(opaque);
+static void spdif_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
+    STMP3770SPDIFState* s = STMP3770_SPDIF(opaque);
     uint32_t val = value;
     hwaddr base = offset & ~0xfULL;
     unsigned int modifier = offset & 0xf;
     uint32_t old_ctrl;
 
     if (size != 4) {
-        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-spdif: unsupported write size %u\n",
-                      size);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-spdif: unsupported write size %u\n", size);
         return;
     }
 
@@ -276,8 +258,7 @@ static void spdif_write(void *opaque, hwaddr offset, uint64_t value,
             s->ctrl |= old_ctrl & CTRL_IRQ_STATUS_BITS;
             s->ctrl |= val & CTRL_IRQ_STATUS_BITS;
         } else if (modifier == 0 || modifier == REG_TOG) {
-            s->ctrl = (s->ctrl & ~CTRL_IRQ_STATUS_BITS) |
-                      (old_ctrl & CTRL_IRQ_STATUS_BITS);
+            s->ctrl = (s->ctrl & ~CTRL_IRQ_STATUS_BITS) | (old_ctrl & CTRL_IRQ_STATUS_BITS);
         }
         if (s->ctrl & CTRL_SFTRST) {
             spdif_reset_registers(s);
@@ -306,8 +287,7 @@ static void spdif_write(void *opaque, hwaddr offset, uint64_t value,
         /* Read-only registers; writes (and SCT aliases) are ignored. */
         return;
     case REG_FRAMECTRL:
-        s->framectrl = spdif_apply_sct(s->framectrl, val,
-                                       FRAMECTRL_WRITABLE_MASK, modifier);
+        s->framectrl = spdif_apply_sct(s->framectrl, val, FRAMECTRL_WRITABLE_MASK, modifier);
         return;
     case REG_SRR:
         s->srr = spdif_apply_sct(s->srr, val, SRR_WRITABLE_MASK, modifier);
@@ -318,8 +298,8 @@ static void spdif_write(void *opaque, hwaddr offset, uint64_t value,
         spdif_fifo_push(s, val);
         return;
     default:
-        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-spdif: write to offset 0x%"
-                      HWADDR_PRIx "\n", offset);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-spdif: write to offset 0x%" HWADDR_PRIx "\n",
+                      offset);
         return;
     }
 }
@@ -328,18 +308,17 @@ static const MemoryRegionOps spdif_ops = {
     .read = spdif_read,
     .write = spdif_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid = {
-        .min_access_size = 4,
-        .max_access_size = 4,
-    },
+    .valid =
+        {
+            .min_access_size = 4,
+            .max_access_size = 4,
+        },
 };
 
-static int stmp3770_spdif_dma_handler(STMP3770DMAState *dma, int channel,
-                                      STMP3770DMAEvent event, void *buf,
-                                      size_t len, void *opaque)
-{
-    STMP3770SPDIFState *s = STMP3770_SPDIF(opaque);
-    uint32_t *pio = (uint32_t *)buf;
+static int stmp3770_spdif_dma_handler(STMP3770DMAState* dma, int channel, STMP3770DMAEvent event,
+                                      void* buf, size_t len, void* opaque) {
+    STMP3770SPDIFState* s = STMP3770_SPDIF(opaque);
+    uint32_t* pio = (uint32_t*)buf;
     size_t i;
 
     if (event == STMP3770_DMA_EVENT_PIO) {
@@ -357,38 +336,32 @@ static int stmp3770_spdif_dma_handler(STMP3770DMAState *dma, int channel,
     return 0;
 }
 
-void stmp3770_spdif_set_dma(STMP3770SPDIFState *s, STMP3770DMAState *dma,
-                            int channel)
-{
+void stmp3770_spdif_set_dma(STMP3770SPDIFState* s, STMP3770DMAState* dma, int channel) {
     s->dma = dma;
     s->dma_channel = channel;
 
     if (!dma) {
         return;
     }
-    stmp3770_dma_set_channel_handler(dma, channel,
-                                     stmp3770_spdif_dma_handler, s);
+    stmp3770_dma_set_channel_handler(dma, channel, stmp3770_spdif_dma_handler, s);
 }
 
-static void spdif_reset(DeviceState *dev)
-{
+static void spdif_reset(DeviceState* dev) {
     spdif_reset_registers(STMP3770_SPDIF(dev));
 }
 
-static void spdif_realize(DeviceState *dev, Error **errp)
-{
-    STMP3770SPDIFState *s = STMP3770_SPDIF(dev);
-    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+static void spdif_realize(DeviceState* dev, Error** errp) {
+    STMP3770SPDIFState* s = STMP3770_SPDIF(dev);
+    SysBusDevice* sbd = SYS_BUS_DEVICE(dev);
 
-    memory_region_init_io(&s->iomem, OBJECT(dev), &spdif_ops, s,
-                          TYPE_STMP3770_SPDIF, SPDIF_MMIO_SIZE);
+    memory_region_init_io(&s->iomem, OBJECT(dev), &spdif_ops, s, TYPE_STMP3770_SPDIF,
+                          SPDIF_MMIO_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
     s->frame_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, spdif_frame_tick, s);
 }
 
-static int spdif_post_load(void *opaque, int version_id)
-{
+static int spdif_post_load(void* opaque, int version_id) {
     spdif_update_timer(STMP3770_SPDIF(opaque));
     return 0;
 }
@@ -398,22 +371,15 @@ static const VMStateDescription vmstate_spdif = {
     .version_id = 1,
     .minimum_version_id = 1,
     .post_load = spdif_post_load,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT32(ctrl, STMP3770SPDIFState),
-        VMSTATE_UINT32(framectrl, STMP3770SPDIFState),
-        VMSTATE_UINT32(srr, STMP3770SPDIFState),
-        VMSTATE_UINT32_ARRAY(fifo, STMP3770SPDIFState, 8),
+    .fields = (const VMStateField[]){
+        VMSTATE_UINT32(ctrl, STMP3770SPDIFState), VMSTATE_UINT32(framectrl, STMP3770SPDIFState),
+        VMSTATE_UINT32(srr, STMP3770SPDIFState), VMSTATE_UINT32_ARRAY(fifo, STMP3770SPDIFState, 8),
         VMSTATE_UINT32(fifo_count, STMP3770SPDIFState),
-        VMSTATE_BOOL(converting, STMP3770SPDIFState),
-        VMSTATE_BOOL(end_xfer, STMP3770SPDIFState),
-        VMSTATE_BOOL(dma_preq, STMP3770SPDIFState),
-        VMSTATE_END_OF_LIST()
-    }
-};
+        VMSTATE_BOOL(converting, STMP3770SPDIFState), VMSTATE_BOOL(end_xfer, STMP3770SPDIFState),
+        VMSTATE_BOOL(dma_preq, STMP3770SPDIFState), VMSTATE_END_OF_LIST()}};
 
-static void spdif_class_init(ObjectClass *oc, const void *data)
-{
-    DeviceClass *dc = DEVICE_CLASS(oc);
+static void spdif_class_init(ObjectClass* oc, const void* data) {
+    DeviceClass* dc = DEVICE_CLASS(oc);
 
     dc->realize = spdif_realize;
     device_class_set_legacy_reset(dc, spdif_reset);
@@ -427,8 +393,7 @@ static const TypeInfo spdif_type_info = {
     .class_init = spdif_class_init,
 };
 
-static void spdif_register_types(void)
-{
+static void spdif_register_types(void) {
     type_register_static(&spdif_type_info);
 }
 

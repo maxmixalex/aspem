@@ -33,6 +33,6 @@
 OBJECT_DECLARE_SIMPLE_TYPE(STMP3770PowerState, STMP3770_POWER)
 
 /* LRADC AUTOMATIC battery-conversion result, in 8 mV units. */
-void stmp3770_power_battery_update(void *opaque, uint32_t scaled_value);
+void stmp3770_power_battery_update(void* opaque, uint32_t scaled_value);
 
 #endif /* HW_MISC_STMP3770_POWER_H */

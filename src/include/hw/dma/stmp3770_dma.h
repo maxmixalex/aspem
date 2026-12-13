@@ -16,9 +16,9 @@
 
 #include "hw/sysbus.h"
 
-#define TYPE_STMP3770_DMA        "stmp3770-dma"
-#define TYPE_STMP3770_APBH_DMA   "stmp3770-apbh-dma"
-#define TYPE_STMP3770_APBX_DMA   "stmp3770-apbx-dma"
+#define TYPE_STMP3770_DMA "stmp3770-dma"
+#define TYPE_STMP3770_APBH_DMA "stmp3770-apbh-dma"
+#define TYPE_STMP3770_APBX_DMA "stmp3770-apbx-dma"
 
 #define STMP3770_DMA_NUM_CHANNELS 8
 
@@ -28,9 +28,9 @@ struct STMP3770DMAState;
 
 typedef enum {
     STMP3770_DMA_EVENT_PIO,
-    STMP3770_DMA_EVENT_DATA_READ,   /* DMA reads data from peripheral into buf */
-    STMP3770_DMA_EVENT_DATA_WRITE,  /* DMA writes data from buf to peripheral */
-    STMP3770_DMA_EVENT_SENSE,       /* DMA samples the peripheral sense line */
+    STMP3770_DMA_EVENT_DATA_READ,  /* DMA reads data from peripheral into buf */
+    STMP3770_DMA_EVENT_DATA_WRITE, /* DMA writes data from buf to peripheral */
+    STMP3770_DMA_EVENT_SENSE,      /* DMA samples the peripheral sense line */
 } STMP3770DMAEvent;
 
 /*
@@ -40,15 +40,13 @@ typedef enum {
  * For PIO events @buf points to the PIO words and @len is the number of
  * PIO words times four.
  */
-typedef int (*STMP3770DMAHandler)(struct STMP3770DMAState *dma,
-                                  int channel, STMP3770DMAEvent event,
-                                  void *buf, size_t len, void *opaque);
-typedef void (*STMP3770DMACompletionFn)(struct STMP3770DMAState *dma,
-                                        int channel, void *opaque);
+typedef int (*STMP3770DMAHandler)(struct STMP3770DMAState* dma, int channel, STMP3770DMAEvent event,
+                                  void* buf, size_t len, void* opaque);
+typedef void (*STMP3770DMACompletionFn)(struct STMP3770DMAState* dma, int channel, void* opaque);
 
 typedef struct STMP3770DMAChannelHandler {
     STMP3770DMAHandler handler;
-    void *opaque;
+    void* opaque;
     bool sense_capable;
 } STMP3770DMAChannelHandler;
 
@@ -86,7 +84,7 @@ typedef struct STMP3770DMAChannel {
     /* Pre-allocated transfer buffer reused for this channel to avoid
      * a g_malloc0/g_free cycle on every DMA command.
      */
-    uint8_t *xfer_buf;
+    uint8_t* xfer_buf;
     size_t xfer_buf_size;
 } STMP3770DMAChannel;
 
@@ -106,21 +104,18 @@ struct STMP3770DMAState {
     /* Optional per-channel peripheral callbacks */
     STMP3770DMAChannelHandler ch_handler[STMP3770_DMA_NUM_CHANNELS];
     STMP3770DMACompletionFn completion_cb[STMP3770_DMA_NUM_CHANNELS];
-    void *completion_opaque[STMP3770_DMA_NUM_CHANNELS];
+    void* completion_opaque[STMP3770_DMA_NUM_CHANNELS];
 
     /* true for APBX, false for APBH */
     bool is_apbx;
 };
 
 /* Register a callback for a DMA channel (e.g. GPMI on APBH channels 4-7) */
-void stmp3770_dma_set_channel_handler(STMP3770DMAState *s, int channel,
-                                      STMP3770DMAHandler handler, void *opaque);
-void stmp3770_dma_set_channel_sense_capable(STMP3770DMAState *s,
-                                            int channel, bool capable);
-void stmp3770_dma_set_channel_completion_callback(STMP3770DMAState *s,
-                                                  int channel,
-                                                  STMP3770DMACompletionFn cb,
-                                                  void *opaque);
-void stmp3770_dma_complete_channel_command(STMP3770DMAState *s, int channel);
+void stmp3770_dma_set_channel_handler(STMP3770DMAState* s, int channel, STMP3770DMAHandler handler,
+                                      void* opaque);
+void stmp3770_dma_set_channel_sense_capable(STMP3770DMAState* s, int channel, bool capable);
+void stmp3770_dma_set_channel_completion_callback(STMP3770DMAState* s, int channel,
+                                                  STMP3770DMACompletionFn cb, void* opaque);
+void stmp3770_dma_complete_channel_command(STMP3770DMAState* s, int channel);
 
 #endif /* STMP3770_DMA_H */

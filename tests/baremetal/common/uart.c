@@ -1,15 +1,13 @@
 /* Common Debug UART helpers for bare-metal STMP3770 tests */
 #include "uart.h"
 
-void uart_putc(char c)
-{
+void uart_putc(char c) {
     while (UART_FR & UART_FR_TXFF) {
     }
     UART_DR = c;
 }
 
-void uart_puts(const char *s)
-{
+void uart_puts(const char* s) {
     while (*s) {
         if (*s == '\n') {
             uart_putc('\r');
@@ -18,8 +16,7 @@ void uart_puts(const char *s)
     }
 }
 
-void uart_puthex(unsigned int v)
-{
+void uart_puthex(unsigned int v) {
     int i;
 
     uart_puts("0x");

@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import BCH_BASE, DIGCTL_BASE, GPMI_BASE, ICOLL_BASE, SRAM_BASE
 
 
@@ -102,9 +101,7 @@ async def test_ecc8_register_contract(machine):
     await machine.writel(GPMI_BASE + 0x020, 0x0000110F)
     await machine.writel(GPMI_BASE + 0x000, (1 << 29) | (1 << 24) | 1)
     ctrl = await machine.readl(BCH_BASE + 0x000)
-    assert (ctrl & 1) == 0, (
-        f"ECC8 must not complete while SFTRST is asserted: ctrl=0x{ctrl:x}"
-    )
+    assert (ctrl & 1) == 0, f"ECC8 must not complete while SFTRST is asserted: ctrl=0x{ctrl:x}"
 
     await machine.writel(BCH_BASE + 0x008, 0x80000000)
     await machine.writel(GPMI_BASE + 0x000, (1 << 29) | (1 << 24) | 1)
@@ -140,15 +137,11 @@ async def test_ecc8_register_contract(machine):
         f"ECC8 completion must update STATUS0: got 0x{completed_status:x}"
     )
     ctrl = await machine.readl(BCH_BASE + 0x000)
-    assert (ctrl & 1) != 0, (
-        f"ECC8 completion must set COMPLETE_IRQ: ctrl=0x{ctrl:x}"
-    )
+    assert (ctrl & 1) != 0, f"ECC8 completion must set COMPLETE_IRQ: ctrl=0x{ctrl:x}"
 
     await machine.writel(BCH_BASE + 0x010, 0xFFFFFFFF)
     status0 = await machine.readl(BCH_BASE + 0x010)
-    assert status0 == completed_status, (
-        f"ECC8 STATUS0 must be read-only: got 0x{status0:x}"
-    )
+    assert status0 == completed_status, f"ECC8 STATUS0 must be read-only: got 0x{status0:x}"
     await machine.writel(BCH_BASE + 0x014, 0xFFFFFFFF)
     status0 = await machine.readl(BCH_BASE + 0x010)
     assert status0 == completed_status, (
@@ -157,40 +150,26 @@ async def test_ecc8_register_contract(machine):
 
     await machine.writel(BCH_BASE + 0x000, 1)
     ctrl = await machine.readl(BCH_BASE + 0x000)
-    assert (ctrl & 1) != 0, (
-        f"ECC8 base CTRL write must not clear COMPLETE_IRQ: ctrl=0x{ctrl:x}"
-    )
+    assert (ctrl & 1) != 0, f"ECC8 base CTRL write must not clear COMPLETE_IRQ: ctrl=0x{ctrl:x}"
     await machine.writel(BCH_BASE + 0x008, 1)
     ctrl = await machine.readl(BCH_BASE + 0x000)
-    assert (ctrl & 1) == 0, (
-        f"ECC8 CTRL_CLR must clear COMPLETE_IRQ: ctrl=0x{ctrl:x}"
-    )
+    assert (ctrl & 1) == 0, f"ECC8 CTRL_CLR must clear COMPLETE_IRQ: ctrl=0x{ctrl:x}"
 
     await machine.writel(BCH_BASE + 0x030, 0x01FFFF3F)
     await machine.writel(BCH_BASE + 0x004, 0x80000000)
     status0 = await machine.readl(BCH_BASE + 0x010)
-    assert status0 == 0x0000FC10, (
-        f"ECC8 SFTRST must restore STATUS0 defaults: got 0x{status0:x}"
-    )
+    assert status0 == 0x0000FC10, f"ECC8 SFTRST must restore STATUS0 defaults: got 0x{status0:x}"
     status1 = await machine.readl(BCH_BASE + 0x020)
-    assert status1 == 0xCCCCCCCC, (
-        f"ECC8 SFTRST must restore STATUS1 defaults: got 0x{status1:x}"
-    )
+    assert status1 == 0xCCCCCCCC, f"ECC8 SFTRST must restore STATUS1 defaults: got 0x{status1:x}"
     debug0 = await machine.readl(BCH_BASE + 0x030)
-    assert debug0 == 0, (
-        f"ECC8 SFTRST must reset DEBUG0: got 0x{debug0:x}"
-    )
+    assert debug0 == 0, f"ECC8 SFTRST must reset DEBUG0: got 0x{debug0:x}"
 
     for offset in [0x080, 0x084, 0x088, 0x08C, 0x0A0, 0x0A4, 0x0A8, 0x0AC]:
         await machine.writel(BCH_BASE + offset, 0xFFFFFFFF)
     blockname = await machine.readl(BCH_BASE + 0x080)
-    assert blockname == 0x38434345, (
-        f"ECC8 BLOCKNAME must remain read-only: got 0x{blockname:x}"
-    )
+    assert blockname == 0x38434345, f"ECC8 BLOCKNAME must remain read-only: got 0x{blockname:x}"
     version = await machine.readl(BCH_BASE + 0x0A0)
-    assert version == 0x01000000, (
-        f"ECC8 VERSION must remain read-only: got 0x{version:x}"
-    )
+    assert version == 0x01000000, f"ECC8 VERSION must remain read-only: got 0x{version:x}"
 
 
 @pytest.mark.asyncio
@@ -225,9 +204,7 @@ async def test_ecc8_ahb_bus_error_contract(machine):
 
     await machine.writel(BCH_BASE + 0x008, 1 << 3)
     ctrl = await machine.readl(BCH_BASE + 0x000)
-    assert (ctrl & (1 << 3)) == 0, (
-        f"ECC8 BM_ERROR_IRQ must clear with CTRL_CLR: ctrl=0x{ctrl:x}"
-    )
+    assert (ctrl & (1 << 3)) == 0, f"ECC8 BM_ERROR_IRQ must clear with CTRL_CLR: ctrl=0x{ctrl:x}"
 
 
 @pytest.mark.asyncio
@@ -308,6 +285,4 @@ async def test_ecc8_throttle_contract(machine):
     )
 
     ctrl = await machine.readl(BCH_BASE + 0x000)
-    assert (ctrl & 1) != 0, (
-        f"ECC8 must complete after THROTTLE delays: ctrl=0x{ctrl:x}"
-    )
+    assert (ctrl & 1) != 0, f"ECC8 must complete after THROTTLE delays: ctrl=0x{ctrl:x}"

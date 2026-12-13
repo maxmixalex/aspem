@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import PINCTRL_BASE
 
 

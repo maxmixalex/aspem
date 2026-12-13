@@ -2,7 +2,6 @@ import re
 import struct
 
 import pytest
-
 from framework.machine import with_machine
 from helpers.images import build_plaintext_header_sb_image, build_sb_fill_image, build_sb_image
 
@@ -22,9 +21,7 @@ async def test_sb_image_load_and_jump(tmp_path):
     try:
         async with with_machine(["-M", f"stmp3770,sb-image={sb_path}"]) as machine:
             loaded = await machine.readl(0x00001000)
-            assert loaded == 0xDEADBEEF, (
-                f"SB LOAD did not write payload: got 0x{loaded:x}"
-            )
+            assert loaded == 0xDEADBEEF, f"SB LOAD did not write payload: got 0x{loaded:x}"
             assert re.search(
                 r"STMP3770 SB: JUMP to 0x00002000",
                 machine.stderr,

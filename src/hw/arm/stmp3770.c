@@ -31,19 +31,17 @@
 #include "target/arm/cpu-qom.h"
 #include "qemu/module.h"
 
-#define DFLPT_NUM_MPTES          8
-#define DFLPT_PTE2048_OFFSET     0x2000
-#define DFLPT_PTE2048_POINTER    0x80000000U
-#define DFLPT_PTE2048_AP_MASK    (0x3U << 10)
+#define DFLPT_NUM_MPTES 8
+#define DFLPT_PTE2048_OFFSET 0x2000
+#define DFLPT_PTE2048_POINTER 0x80000000U
+#define DFLPT_PTE2048_AP_MASK (0x3U << 10)
 #define DFLPT_PTE2048_DOMAIN_MASK (0xFU << 5)
 #define DFLPT_PTE2048_BUFFERABLE (1U << 2)
-#define DFLPT_PTE2048_RW_MASK    (DFLPT_PTE2048_AP_MASK | \
-                                  DFLPT_PTE2048_DOMAIN_MASK | \
-                                  DFLPT_PTE2048_BUFFERABLE)
+#define DFLPT_PTE2048_RW_MASK                                                                      \
+    (DFLPT_PTE2048_AP_MASK | DFLPT_PTE2048_DOMAIN_MASK | DFLPT_PTE2048_BUFFERABLE)
 #define DFLPT_PTE2048_FIXED_BITS (DFLPT_PTE2048_POINTER | (1U << 4) | 0x2U)
 
-static int stmp3770_dflpt_find_mpte(STMP3770State *s, hwaddr addr)
-{
+static int stmp3770_dflpt_find_mpte(STMP3770State* s, hwaddr addr) {
     hwaddr entry = addr >> 2;
     int i;
 
@@ -56,11 +54,9 @@ static int stmp3770_dflpt_find_mpte(STMP3770State *s, hwaddr addr)
     return -1;
 }
 
-static MemTxResult stmp3770_dflpt_read(void *opaque, hwaddr addr,
-                                       uint64_t *data, unsigned size,
-                                       MemTxAttrs attrs)
-{
-    STMP3770State *s = opaque;
+static MemTxResult stmp3770_dflpt_read(void* opaque, hwaddr addr, uint64_t* data, unsigned size,
+                                       MemTxAttrs attrs) {
+    STMP3770State* s = opaque;
     int idx;
 
     if (addr == DFLPT_PTE2048_OFFSET) {
@@ -78,16 +74,13 @@ static MemTxResult stmp3770_dflpt_read(void *opaque, hwaddr addr,
     return MEMTX_OK;
 }
 
-static MemTxResult stmp3770_dflpt_write(void *opaque, hwaddr addr,
-                                        uint64_t data, unsigned size,
-                                        MemTxAttrs attrs)
-{
-    STMP3770State *s = opaque;
+static MemTxResult stmp3770_dflpt_write(void* opaque, hwaddr addr, uint64_t data, unsigned size,
+                                        MemTxAttrs attrs) {
+    STMP3770State* s = opaque;
     int idx;
 
     if (addr == DFLPT_PTE2048_OFFSET) {
-        s->dflpt_pte_2048 = DFLPT_PTE2048_FIXED_BITS |
-                            ((uint32_t)data & DFLPT_PTE2048_RW_MASK);
+        s->dflpt_pte_2048 = DFLPT_PTE2048_FIXED_BITS | ((uint32_t)data & DFLPT_PTE2048_RW_MASK);
         return MEMTX_OK;
     }
 
@@ -108,12 +101,10 @@ static const MemoryRegionOps stmp3770_dflpt_ops = {
     .valid.max_access_size = 4,
 };
 
-static MemTxResult stmp3770_sram_mirror_read(void *opaque, hwaddr addr,
-                                              uint64_t *data, unsigned size,
-                                              MemTxAttrs attrs)
-{
-    STMP3770State *s = opaque;
-    uint8_t *ram = memory_region_get_ram_ptr(&s->sram);
+static MemTxResult stmp3770_sram_mirror_read(void* opaque, hwaddr addr, uint64_t* data,
+                                             unsigned size, MemTxAttrs attrs) {
+    STMP3770State* s = opaque;
+    uint8_t* ram = memory_region_get_ram_ptr(&s->sram);
     hwaddr offset = addr % STMP3770_SRAM_SIZE;
     unsigned i;
 
@@ -126,12 +117,10 @@ static MemTxResult stmp3770_sram_mirror_read(void *opaque, hwaddr addr,
     return MEMTX_OK;
 }
 
-static MemTxResult stmp3770_sram_mirror_write(void *opaque, hwaddr addr,
-                                               uint64_t data, unsigned size,
-                                               MemTxAttrs attrs)
-{
-    STMP3770State *s = opaque;
-    uint8_t *ram = memory_region_get_ram_ptr(&s->sram);
+static MemTxResult stmp3770_sram_mirror_write(void* opaque, hwaddr addr, uint64_t data,
+                                              unsigned size, MemTxAttrs attrs) {
+    STMP3770State* s = opaque;
+    uint8_t* ram = memory_region_get_ram_ptr(&s->sram);
     hwaddr offset = addr % STMP3770_SRAM_SIZE;
     hwaddr first_chunk = MIN((hwaddr)size, STMP3770_SRAM_SIZE - offset);
     unsigned i;
@@ -156,17 +145,15 @@ static const MemoryRegionOps stmp3770_sram_mirror_ops = {
     .valid.max_access_size = 4,
 };
 
-static void stmp3770_reset(DeviceState *dev)
-{
-    STMP3770State *s = STMP3770(dev);
+static void stmp3770_reset(DeviceState* dev) {
+    STMP3770State* s = STMP3770(dev);
 
     memset(s->dflpt_mpte, 0, sizeof(s->dflpt_mpte));
     s->dflpt_pte_2048 = DFLPT_PTE2048_FIXED_BITS | (0x3U << 10);
 }
 
-static void stmp3770_dig_reset(void *opaque)
-{
-    STMP3770State *s = opaque;
+static void stmp3770_dig_reset(void* opaque) {
+    STMP3770State* s = opaque;
 
     device_cold_reset(DEVICE(s->icoll));
     device_cold_reset(DEVICE(s->clkctrl));
@@ -196,19 +183,16 @@ static void stmp3770_dig_reset(void *opaque)
     device_cold_reset(DEVICE(s));
 }
 
-static void stmp3770_gpmi_rate_update(void *opaque, uint32_t gpmi_hz)
-{
+static void stmp3770_gpmi_rate_update(void* opaque, uint32_t gpmi_hz) {
     stmp3770_gpmi_set_gpmi_rate(STMP3770_GPMI(opaque), gpmi_hz);
 }
 
-static void stmp3770_ssp_rate_update(void *opaque, uint32_t ssp_hz)
-{
+static void stmp3770_ssp_rate_update(void* opaque, uint32_t ssp_hz) {
     stmp3770_ssp_set_clk_rate(STMP3770_SSP(opaque), ssp_hz);
 }
 
-static void stmp3770_ssp_hclk_rate_update(void *opaque, uint32_t hclk_hz)
-{
-    STMP3770State *s = STMP3770(opaque);
+static void stmp3770_ssp_hclk_rate_update(void* opaque, uint32_t hclk_hz) {
+    STMP3770State* s = STMP3770(opaque);
     int i;
 
     for (i = 0; i < STMP3770_NUM_SSPS; i++) {
@@ -216,15 +200,13 @@ static void stmp3770_ssp_hclk_rate_update(void *opaque, uint32_t hclk_hz)
     }
 }
 
-static void stmp3770_init(Object *obj)
-{
-    STMP3770State *s = STMP3770(obj);
+static void stmp3770_init(Object* obj) {
+    STMP3770State* s = STMP3770(obj);
     int i;
 
     /* Initialize ARM926EJ-S CPU */
     object_initialize_child(obj, "cpu", &s->cpu, ARM_CPU_TYPE_NAME("arm926"));
-    object_property_set_bool(OBJECT(&s->cpu), "reset-hivecs", true,
-                             &error_abort);
+    object_property_set_bool(OBJECT(&s->cpu), "reset-hivecs", true, &error_abort);
 
     /* Initialize interrupt controller (ICOLL) */
     s->icoll = STMP3770_ICOLL(object_new(TYPE_STMP3770_ICOLL));
@@ -352,11 +334,10 @@ static void stmp3770_init(Object *obj)
     object_unref(OBJECT(s->uartapp));
 }
 
-static void stmp3770_realize(DeviceState *dev, Error **errp)
-{
-    STMP3770State *s = STMP3770(dev);
-    MemoryRegion *system_memory = get_system_memory();
-    DeviceState *gpmi_dma_irq;
+static void stmp3770_realize(DeviceState* dev, Error** errp) {
+    STMP3770State* s = STMP3770(dev);
+    MemoryRegion* system_memory = get_system_memory();
+    DeviceState* gpmi_dma_irq;
     int i;
 
     /* Realize the CPU */
@@ -365,20 +346,16 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
     }
 
     /* Create and map on-chip SRAM (512KB at 0x00000000) */
-    if (!memory_region_init_ram(&s->sram, OBJECT(dev), "stmp3770.sram",
-                                STMP3770_SRAM_SIZE, errp)) {
+    if (!memory_region_init_ram(&s->sram, OBJECT(dev), "stmp3770.sram", STMP3770_SRAM_SIZE, errp)) {
         return;
     }
     memory_region_add_subregion(system_memory, STMP3770_SRAM_ADDR, &s->sram);
 
-    memory_region_init_io(&s->sram_mirror, OBJECT(dev),
-                          &stmp3770_sram_mirror_ops, s,
+    memory_region_init_io(&s->sram_mirror, OBJECT(dev), &stmp3770_sram_mirror_ops, s,
                           "stmp3770.sram-mirror", STMP3770_SRAM_MIRROR_SIZE);
-    memory_region_add_subregion_overlap(system_memory, STMP3770_SRAM_ADDR,
-                                        &s->sram_mirror, -1);
+    memory_region_add_subregion_overlap(system_memory, STMP3770_SRAM_ADDR, &s->sram_mirror, -1);
 
-    if (!memory_region_init_rom(&s->rom, OBJECT(dev), "stmp3770.rom",
-                                STMP3770_ROM_SIZE, errp)) {
+    if (!memory_region_init_rom(&s->rom, OBJECT(dev), "stmp3770.rom", STMP3770_ROM_SIZE, errp)) {
         return;
     }
     memory_region_add_subregion(system_memory, STMP3770_ROM_ADDR, &s->rom);
@@ -387,8 +364,8 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
      * STMP37xx exposes a sparse hardware first-level page-table window:
      * 8 movable MPTEs plus a semi-programmable fixed PTE at entry 2048.
      */
-    memory_region_init_io(&s->dflpt, OBJECT(dev), &stmp3770_dflpt_ops, s,
-                          "stmp3770.dflpt", STMP3770_DFLPT_SIZE);
+    memory_region_init_io(&s->dflpt, OBJECT(dev), &stmp3770_dflpt_ops, s, "stmp3770.dflpt",
+                          STMP3770_DFLPT_SIZE);
     memory_region_add_subregion(system_memory, STMP3770_DFLPT_ADDR, &s->dflpt);
 
     /* Realize interrupt controller (ICOLL) */
@@ -398,10 +375,8 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(s->icoll), 0, STMP3770_ICOLL_ADDR);
 
     /* Connect ICOLL IRQ and FIQ to CPU */
-    sysbus_connect_irq(SYS_BUS_DEVICE(s->icoll), 0,
-                       qdev_get_gpio_in(DEVICE(&s->cpu), ARM_CPU_IRQ));
-    sysbus_connect_irq(SYS_BUS_DEVICE(s->icoll), 1,
-                       qdev_get_gpio_in(DEVICE(&s->cpu), ARM_CPU_FIQ));
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->icoll), 0, qdev_get_gpio_in(DEVICE(&s->cpu), ARM_CPU_IRQ));
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->icoll), 1, qdev_get_gpio_in(DEVICE(&s->cpu), ARM_CPU_FIQ));
 
     /* Realize clock controller (CLKCTRL) */
     if (!sysbus_realize(SYS_BUS_DEVICE(s->clkctrl), errp)) {
@@ -415,11 +390,8 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
      * INTERRUPT_WAIT/WFI, and propagate HCLK rate changes to ICOLL
      * so reset/multicycle delays use the real APBH/HCLK frequency.
      */
-    sysbus_connect_irq(SYS_BUS_DEVICE(s->icoll), 2,
-                       qdev_get_gpio_in(DEVICE(s->clkctrl), 0));
-    stmp3770_clkctrl_set_hclk_rate_callback(s->clkctrl,
-                                            stmp3770_icoll_set_hclk_rate,
-                                            s->icoll);
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->icoll), 2, qdev_get_gpio_in(DEVICE(s->clkctrl), 0));
+    stmp3770_clkctrl_set_hclk_rate_callback(s->clkctrl, stmp3770_icoll_set_hclk_rate, s->icoll);
 
     /* Realize power supply controller (POWER) */
     if (!sysbus_realize(SYS_BUS_DEVICE(s->power), errp)) {
@@ -447,9 +419,7 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(s->digctl), 0, STMP3770_DIGCTL_ADDR);
     sysbus_connect_irq(SYS_BUS_DEVICE(s->digctl), 0,
                        qdev_get_gpio_in(DEVICE(s->icoll), STMP3770_IRQ_DIGCTL_TRAP));
-    stmp3770_clkctrl_set_hclk_rate_callback(s->clkctrl,
-                                             stmp3770_digctl_set_hclk_rate,
-                                             s->digctl);
+    stmp3770_clkctrl_set_hclk_rate_callback(s->clkctrl, stmp3770_digctl_set_hclk_rate, s->digctl);
 
     /* Realize pin control and GPIO (PINCTRL) */
     if (!sysbus_realize(SYS_BUS_DEVICE(s->pinctrl), errp)) {
@@ -523,11 +493,10 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
         return;
     }
     for (i = 4; i < 8; i++) {
-        sysbus_connect_irq(SYS_BUS_DEVICE(s->apbh_dma), i,
-                           qdev_get_gpio_in(gpmi_dma_irq, i - 4));
+        sysbus_connect_irq(SYS_BUS_DEVICE(s->apbh_dma), i, qdev_get_gpio_in(gpmi_dma_irq, i - 4));
     }
     qdev_connect_gpio_out(gpmi_dma_irq, 0,
-                         qdev_get_gpio_in(DEVICE(s->icoll), STMP3770_IRQ_GPMI_DMA));
+                          qdev_get_gpio_in(DEVICE(s->icoll), STMP3770_IRQ_GPMI_DMA));
 
     /* Realize APBX DMA */
     if (!sysbus_realize(SYS_BUS_DEVICE(s->apbx_dma), errp)) {
@@ -543,9 +512,7 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
 
     /* Connect GPMI to APBH DMA channels 4-7 */
     stmp3770_gpmi_set_dma(s->gpmi, s->apbh_dma, 4);
-    stmp3770_clkctrl_set_gpmi_rate_callback(s->clkctrl,
-                                            stmp3770_gpmi_rate_update,
-                                            s->gpmi);
+    stmp3770_clkctrl_set_gpmi_rate_callback(s->clkctrl, stmp3770_gpmi_rate_update, s->gpmi);
 
     /* Connect GPMI DMA completion IRQ */
     sysbus_connect_irq(SYS_BUS_DEVICE(s->gpmi), 0,
@@ -564,9 +531,7 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
     stmp3770_gpmi_set_bch(s->gpmi, s->bch);
 
     /* Propagate HCLK rate changes to BCH for ECC8 THROTTLE timing. */
-    stmp3770_clkctrl_set_hclk_rate_callback(s->clkctrl,
-                                            stmp3770_bch_set_hclk_rate,
-                                            s->bch);
+    stmp3770_clkctrl_set_hclk_rate_callback(s->clkctrl, stmp3770_bch_set_hclk_rate, s->bch);
 
     /* Realize I2C */
     if (!sysbus_realize(SYS_BUS_DEVICE(s->i2c), errp)) {
@@ -652,16 +617,14 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(s->lradc), 0, STMP3770_LRADC_ADDR);
     stmp3770_lradc_set_pwm(s->lradc, s->pwm);
-    stmp3770_lradc_set_battery_sink(s->lradc,
-                                  stmp3770_power_battery_update, s->power);
+    stmp3770_lradc_set_battery_sink(s->lradc, stmp3770_power_battery_update, s->power);
 
     /* Connect LRADC interrupts to ICOLL */
     sysbus_connect_irq(SYS_BUS_DEVICE(s->lradc), 0,
                        qdev_get_gpio_in(DEVICE(s->icoll), STMP3770_IRQ_TOUCH));
     for (i = 0; i < 8; i++) {
         sysbus_connect_irq(SYS_BUS_DEVICE(s->lradc), i + 1,
-                           qdev_get_gpio_in(DEVICE(s->icoll),
-                                            STMP3770_IRQ_LRADC_CH0 + i));
+                           qdev_get_gpio_in(DEVICE(s->icoll), STMP3770_IRQ_LRADC_CH0 + i));
     }
 
     /* Realize USB PHY */
@@ -704,17 +667,11 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
     stmp3770_ssp_set_dma(s->ssp[1], s->apbh_dma, 2);
 
     /* Propagate SSP clock rate changes to both SSP controllers. */
-    stmp3770_clkctrl_set_ssp_rate_callback(s->clkctrl,
-                                           stmp3770_ssp_rate_update,
-                                           s->ssp[0]);
-    stmp3770_clkctrl_set_ssp_rate_callback(s->clkctrl,
-                                           stmp3770_ssp_rate_update,
-                                           s->ssp[1]);
+    stmp3770_clkctrl_set_ssp_rate_callback(s->clkctrl, stmp3770_ssp_rate_update, s->ssp[0]);
+    stmp3770_clkctrl_set_ssp_rate_callback(s->clkctrl, stmp3770_ssp_rate_update, s->ssp[1]);
 
     /* Propagate HCLK rate changes to SSP controllers for SPI receive timeout. */
-    stmp3770_clkctrl_set_hclk_rate_callback(s->clkctrl,
-                                            stmp3770_ssp_hclk_rate_update,
-                                            s);
+    stmp3770_clkctrl_set_hclk_rate_callback(s->clkctrl, stmp3770_ssp_hclk_rate_update, s);
 
     /* APBX DMA channel IRQs */
     sysbus_connect_irq(SYS_BUS_DEVICE(s->apbx_dma), 0,
@@ -760,9 +717,8 @@ static void stmp3770_realize(DeviceState *dev, Error **errp)
     stmp3770_reset(dev);
 }
 
-static void stmp3770_class_init(ObjectClass *oc, const void *data)
-{
-    DeviceClass *dc = DEVICE_CLASS(oc);
+static void stmp3770_class_init(ObjectClass* oc, const void* data) {
+    DeviceClass* dc = DEVICE_CLASS(oc);
 
     dc->realize = stmp3770_realize;
     device_class_set_legacy_reset(dc, stmp3770_reset);
@@ -771,15 +727,14 @@ static void stmp3770_class_init(ObjectClass *oc, const void *data)
 }
 
 static const TypeInfo stmp3770_type_info = {
-    .name          = TYPE_STMP3770,
-    .parent        = TYPE_DEVICE,
+    .name = TYPE_STMP3770,
+    .parent = TYPE_DEVICE,
     .instance_size = sizeof(STMP3770State),
     .instance_init = stmp3770_init,
-    .class_init    = stmp3770_class_init,
+    .class_init = stmp3770_class_init,
 };
 
-static void stmp3770_register_types(void)
-{
+static void stmp3770_register_types(void) {
     type_register_static(&stmp3770_type_info);
 }
 

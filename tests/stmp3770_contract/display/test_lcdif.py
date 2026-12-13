@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import ICOLL_BASE, LCDIF_BASE
 
 
@@ -87,9 +86,7 @@ async def test_lcdif_soft_reset_contract(machine):
     assert await machine.readl(LCDIF_BASE + 0x010) == 0x000F0001, (
         "LCDIF SFTRST must restore CTRL1 defaults while preserving the external RESET line"
     )
-    assert await machine.readl(LCDIF_BASE + 0x020) == 0, (
-        "LCDIF SFTRST must restore TIMING defaults"
-    )
+    assert await machine.readl(LCDIF_BASE + 0x020) == 0, "LCDIF SFTRST must restore TIMING defaults"
     assert await machine.readl(LCDIF_BASE + 0x040) == 0, (
         "LCDIF SFTRST must restore VDCTRL1 defaults"
     )

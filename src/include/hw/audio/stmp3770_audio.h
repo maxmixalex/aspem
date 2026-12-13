@@ -28,9 +28,9 @@ struct STMP3770AudioDACState {
 
     MemoryRegion iomem;
     QEMUSoundCard card;
-    SWVoiceOut *voice;
+    SWVoiceOut* voice;
     qemu_irq irq;
-    QEMUTimer *frame_timer;
+    QEMUTimer* frame_timer;
 
     uint32_t ctrl0;
     uint32_t srr;
@@ -54,9 +54,9 @@ struct STMP3770AudioADCState {
 
     MemoryRegion iomem;
     QEMUSoundCard card;
-    SWVoiceIn *voice;
+    SWVoiceIn* voice;
     qemu_irq irq;
-    QEMUTimer *frame_timer;
+    QEMUTimer* frame_timer;
 
     uint32_t ctrl0;
     uint32_t srr;
@@ -70,9 +70,7 @@ struct STMP3770AudioADCState {
     bool dma_preq;
 };
 
-void stmp3770_audio_dac_set_dma(STMP3770AudioDACState *s,
-                                STMP3770DMAState *dma, int channel);
-void stmp3770_audio_adc_set_dma(STMP3770AudioADCState *s,
-                                STMP3770DMAState *dma, int channel);
+void stmp3770_audio_dac_set_dma(STMP3770AudioDACState* s, STMP3770DMAState* dma, int channel);
+void stmp3770_audio_adc_set_dma(STMP3770AudioADCState* s, STMP3770DMAState* dma, int channel);
 
 #endif /* STMP3770_AUDIO_H */

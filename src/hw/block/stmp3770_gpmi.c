@@ -27,14 +27,14 @@
 #include "trace.h"
 #include "hw/stmp3770_profile.h"
 
-#define GPMI_VERSION_VALUE  0x02000000
+#define GPMI_VERSION_VALUE 0x02000000
 
 /* Default NAND geometry (2K page + 64B OOB, 64 pages/block, 1024 blocks) */
-#define DEFAULT_PAGE_SIZE       2048
+#define DEFAULT_PAGE_SIZE 2048
 #define DEFAULT_PAGES_PER_BLOCK 64
-#define DEFAULT_NUM_BLOCKS      1024
-#define DEFAULT_OOB_SIZE        64
-#define DEFAULT_PAGE_BUF_SIZE   (DEFAULT_PAGE_SIZE + DEFAULT_OOB_SIZE)
+#define DEFAULT_NUM_BLOCKS 1024
+#define DEFAULT_OOB_SIZE 64
+#define DEFAULT_PAGE_BUF_SIZE (DEFAULT_PAGE_SIZE + DEFAULT_OOB_SIZE)
 
 static const uint8_t gpmi_appended_oob_magic[16] = "STMP3770GPMIOOB1";
 
@@ -46,24 +46,20 @@ static const uint8_t gpmi_appended_oob_magic[16] = "STMP3770GPMIOOB1";
  * Both profiles expose only CS0. The backing image remains decoded data/OOB;
  * neither profile reinterprets physical ECC8 serial page bytes.
  */
-static bool gpmi_nand_selected_present(STMP3770GPMIState *s)
-{
+static bool gpmi_nand_selected_present(STMP3770GPMIState* s) {
     unsigned cs = (s->ctrl0 >> GPMI_CTRL0_CS_SHIFT) & GPMI_CTRL0_CS_MASK;
     return !s->single_chip_profile || cs == 0;
 }
 
-static uint8_t gpmi_nand_ready_status(STMP3770GPMIState *s)
-{
+static uint8_t gpmi_nand_ready_status(STMP3770GPMIState* s) {
     return s->single_chip_profile ? 0xC0 : 0xE0;
 }
 
-static inline bool gpmi_enabled(STMP3770GPMIState *s)
-{
+static inline bool gpmi_enabled(STMP3770GPMIState* s) {
     return (s->ctrl0 & (GPMI_CTRL0_SFTRST | GPMI_CTRL0_CLKGATE)) == 0;
 }
 
-static void gpmi_apply_sct(uint32_t *reg, uint32_t value, int sct)
-{
+static void gpmi_apply_sct(uint32_t* reg, uint32_t value, int sct) {
     switch (sct) {
     case 0:
         *reg = value;
@@ -80,10 +76,9 @@ static void gpmi_apply_sct(uint32_t *reg, uint32_t value, int sct)
     }
 }
 
-static void gpmi_update_irq(STMP3770GPMIState *s);
+static void gpmi_update_irq(STMP3770GPMIState* s);
 
-static bool gpmi_ready_active(STMP3770GPMIState *s, unsigned int cs)
-{
+static bool gpmi_ready_active(STMP3770GPMIState* s, unsigned int cs) {
     bool level;
 
     if (cs >= STMP3770_GPMI_NUM_CS) {
@@ -97,8 +92,7 @@ static bool gpmi_ready_active(STMP3770GPMIState *s, unsigned int cs)
     return level;
 }
 
-static void gpmi_update_ready_view(STMP3770GPMIState *s, unsigned int cs)
-{
+static void gpmi_update_ready_view(STMP3770GPMIState* s, unsigned int cs) {
     uint32_t bit;
 
     if (cs >= STMP3770_GPMI_NUM_CS) {
@@ -113,8 +107,7 @@ static void gpmi_update_ready_view(STMP3770GPMIState *s, unsigned int cs)
     }
 }
 
-static void gpmi_update_ready_views(STMP3770GPMIState *s)
-{
+static void gpmi_update_ready_views(STMP3770GPMIState* s) {
     unsigned int cs;
 
     for (cs = 0; cs < STMP3770_GPMI_NUM_CS; cs++) {
@@ -122,8 +115,7 @@ static void gpmi_update_ready_views(STMP3770GPMIState *s)
     }
 }
 
-static void gpmi_update_busy(STMP3770GPMIState *s)
-{
+static void gpmi_update_busy(STMP3770GPMIState* s) {
     unsigned int channel;
     bool pending = false;
 
@@ -141,8 +133,7 @@ static void gpmi_update_busy(STMP3770GPMIState *s)
     }
 }
 
-static void gpmi_cancel_wait_timer(STMP3770GPMIState *s, unsigned int channel)
-{
+static void gpmi_cancel_wait_timer(STMP3770GPMIState* s, unsigned int channel) {
     if (channel >= STMP3770_GPMI_NUM_CS) {
         return;
     }
@@ -153,9 +144,7 @@ static void gpmi_cancel_wait_timer(STMP3770GPMIState *s, unsigned int channel)
     s->wait_deadline_ns[channel] = 0;
 }
 
-static void gpmi_schedule_wait_timer(STMP3770GPMIState *s,
-                                     unsigned int channel)
-{
+static void gpmi_schedule_wait_timer(STMP3770GPMIState* s, unsigned int channel) {
     uint32_t timeout_cycles;
     uint64_t timeout_ns;
 
@@ -176,16 +165,12 @@ static void gpmi_schedule_wait_timer(STMP3770GPMIState *s,
         timeout_ns = 1;
     }
 
-    s->wait_deadline_ns[channel] =
-        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + timeout_ns;
+    s->wait_deadline_ns[channel] = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + timeout_ns;
     timer_mod(s->wait_timer[channel], s->wait_deadline_ns[channel]);
 }
 
-static void gpmi_complete_wait_for_ready(STMP3770GPMIState *s,
-                                         unsigned int channel,
-                                         bool timeout)
-{
-    STMP3770GPMIWaitState *wait;
+static void gpmi_complete_wait_for_ready(STMP3770GPMIState* s, unsigned int channel, bool timeout) {
+    STMP3770GPMIWaitState* wait;
     unsigned int cs;
     int dma_channel;
 
@@ -230,8 +215,7 @@ static void gpmi_complete_wait_for_ready(STMP3770GPMIState *s,
     }
 }
 
-static void gpmi_check_wait_ready(STMP3770GPMIState *s, unsigned int cs)
-{
+static void gpmi_check_wait_ready(STMP3770GPMIState* s, unsigned int cs) {
     unsigned int channel;
 
     if (!gpmi_ready_active(s, cs)) {
@@ -245,11 +229,9 @@ static void gpmi_check_wait_ready(STMP3770GPMIState *s, unsigned int cs)
     }
 }
 
-static void gpmi_check_abort_requests(STMP3770GPMIState *s)
-{
+static void gpmi_check_abort_requests(STMP3770GPMIState* s) {
     unsigned int channel;
-    uint32_t abort_mask =
-        (s->ctrl1 & GPMI_CTRL1_ABORT_WAIT_FOR_READY_MASK) >> 4;
+    uint32_t abort_mask = (s->ctrl1 & GPMI_CTRL1_ABORT_WAIT_FOR_READY_MASK) >> 4;
 
     for (channel = 0; channel < STMP3770_GPMI_NUM_CS; channel++) {
         if ((abort_mask & (1U << channel)) && s->wait[channel].pending) {
@@ -258,10 +240,8 @@ static void gpmi_check_abort_requests(STMP3770GPMIState *s)
     }
 }
 
-static void gpmi_start_wait_for_ready(STMP3770GPMIState *s, unsigned int cs,
-                                      unsigned int channel)
-{
-    STMP3770GPMIWaitState *wait;
+static void gpmi_start_wait_for_ready(STMP3770GPMIState* s, unsigned int cs, unsigned int channel) {
+    STMP3770GPMIWaitState* wait;
 
     if (cs >= STMP3770_GPMI_NUM_CS || channel >= STMP3770_GPMI_NUM_CS) {
         return;
@@ -273,8 +253,8 @@ static void gpmi_start_wait_for_ready(STMP3770GPMIState *s, unsigned int cs,
     wait->timeout = false;
     wait->dma_blocked = false;
     wait->cs = cs;
-    wait->dma_channel = s->active_dma_channel >= 0 ?
-                        s->dma_channel_base + s->active_dma_channel : -1;
+    wait->dma_channel =
+        s->active_dma_channel >= 0 ? s->dma_channel_base + s->active_dma_channel : -1;
     s->nand_state = NAND_STATE_WAIT_READY;
     gpmi_update_busy(s);
 
@@ -289,8 +269,7 @@ static void gpmi_start_wait_for_ready(STMP3770GPMIState *s, unsigned int cs,
     }
 }
 
-static void gpmi_update_irq(STMP3770GPMIState *s)
-{
+static void gpmi_update_irq(STMP3770GPMIState* s) {
     bool pending = false;
 
     /* Only DEV_IRQ and TIMEOUT_IRQ are routed to the GPMI top-level IRQ */
@@ -304,9 +283,8 @@ static void gpmi_update_irq(STMP3770GPMIState *s)
     qemu_set_irq(s->irq, pending);
 }
 
-static void gpmi_set_compare_result(STMP3770GPMIState *s, unsigned int cs,
-                                    unsigned int channel, bool failed)
-{
+static void gpmi_set_compare_result(STMP3770GPMIState* s, unsigned int cs, unsigned int channel,
+                                    bool failed) {
     uint32_t device_bit = 1U << cs;
     uint32_t sense_bit = 1U << (GPMI_DEBUG_SENSE_SHIFT + channel);
 
@@ -319,8 +297,7 @@ static void gpmi_set_compare_result(STMP3770GPMIState *s, unsigned int cs,
     }
 }
 
-static void gpmi_update_fifo_status(STMP3770GPMIState *s)
-{
+static void gpmi_update_fifo_status(STMP3770GPMIState* s) {
     s->stat &= ~(GPMI_STAT_FIFO_EMPTY | GPMI_STAT_FIFO_FULL);
     if (s->fifo_count == 0) {
         s->stat |= GPMI_STAT_FIFO_EMPTY;
@@ -330,15 +307,13 @@ static void gpmi_update_fifo_status(STMP3770GPMIState *s)
     }
 }
 
-static void gpmi_fifo_clear(STMP3770GPMIState *s)
-{
+static void gpmi_fifo_clear(STMP3770GPMIState* s) {
     s->fifo_count = 0;
     memset(s->data_fifo, 0, sizeof(s->data_fifo));
     gpmi_update_fifo_status(s);
 }
 
-static bool gpmi_fifo_push_byte(STMP3770GPMIState *s, uint8_t value)
-{
+static bool gpmi_fifo_push_byte(STMP3770GPMIState* s, uint8_t value) {
     if (s->fifo_count == ARRAY_SIZE(s->data_fifo)) {
         gpmi_update_fifo_status(s);
         return false;
@@ -349,23 +324,20 @@ static bool gpmi_fifo_push_byte(STMP3770GPMIState *s, uint8_t value)
     return true;
 }
 
-static bool gpmi_fifo_pop_byte(STMP3770GPMIState *s, uint8_t *value)
-{
+static bool gpmi_fifo_pop_byte(STMP3770GPMIState* s, uint8_t* value) {
     if (s->fifo_count == 0) {
         gpmi_update_fifo_status(s);
         return false;
     }
 
     *value = s->data_fifo[0];
-    memmove(&s->data_fifo[0], &s->data_fifo[1],
-            (s->fifo_count - 1) * sizeof(s->data_fifo[0]));
+    memmove(&s->data_fifo[0], &s->data_fifo[1], (s->fifo_count - 1) * sizeof(s->data_fifo[0]));
     s->fifo_count--;
     gpmi_update_fifo_status(s);
     return true;
 }
 
-static bool gpmi_data_access_is_valid(STMP3770GPMIState *s, unsigned size)
-{
+static bool gpmi_data_access_is_valid(STMP3770GPMIState* s, unsigned size) {
     if (s->ctrl0 & GPMI_CTRL0_WORD_LENGTH) {
         return size >= 1 && size <= 4;
     }
@@ -373,8 +345,7 @@ static bool gpmi_data_access_is_valid(STMP3770GPMIState *s, unsigned size)
     return size == 2;
 }
 
-static uint32_t gpmi_data_read(STMP3770GPMIState *s, unsigned size)
-{
+static uint32_t gpmi_data_read(STMP3770GPMIState* s, unsigned size) {
     uint32_t value = 0;
     unsigned i;
     int64_t t0 = EMU_PROF_TIME_START();
@@ -391,9 +362,7 @@ static uint32_t gpmi_data_read(STMP3770GPMIState *s, unsigned size)
     return value;
 }
 
-static void gpmi_data_write(STMP3770GPMIState *s, uint32_t value,
-                            unsigned size)
-{
+static void gpmi_data_write(STMP3770GPMIState* s, uint32_t value, unsigned size) {
     unsigned i;
     int64_t t0 = EMU_PROF_TIME_START();
 
@@ -405,23 +374,20 @@ static void gpmi_data_write(STMP3770GPMIState *s, uint32_t value,
     EMU_PROF_TIME_END(EMU_PROF_GPMI_DATA, t0);
 }
 
-static void gpmi_write_ctrl1(STMP3770GPMIState *s, uint32_t value, int sct)
-{
+static void gpmi_write_ctrl1(STMP3770GPMIState* s, uint32_t value, int sct) {
     unsigned int cs;
 
     switch (sct) {
     case 0:
         /* DEV_IRQ and TIMEOUT_IRQ are hardware status bits with W0C access. */
         s->ctrl1 &= value | ~GPMI_CTRL1_IRQ_MASK;
-        s->ctrl1 = (s->ctrl1 & GPMI_CTRL1_IRQ_MASK) |
-                   (value & GPMI_CTRL1_CONFIG_MASK);
+        s->ctrl1 = (s->ctrl1 & GPMI_CTRL1_IRQ_MASK) | (value & GPMI_CTRL1_CONFIG_MASK);
         break;
     case 1:
         s->ctrl1 |= value & GPMI_CTRL1_CONFIG_MASK;
         break;
     case 2:
-        s->ctrl1 &= ~(value & (GPMI_CTRL1_CONFIG_MASK |
-                               GPMI_CTRL1_IRQ_MASK));
+        s->ctrl1 &= ~(value & (GPMI_CTRL1_CONFIG_MASK | GPMI_CTRL1_IRQ_MASK));
         break;
     case 3:
         s->ctrl1 ^= value & GPMI_CTRL1_CONFIG_MASK;
@@ -436,9 +402,8 @@ static void gpmi_write_ctrl1(STMP3770GPMIState *s, uint32_t value, int sct)
     gpmi_update_irq(s);
 }
 
-static void gpmi_wait_timer_cb(void *opaque)
-{
-    STMP3770GPMITimerCtx *ctx = opaque;
+static void gpmi_wait_timer_cb(void* opaque) {
+    STMP3770GPMITimerCtx* ctx = opaque;
     int64_t t0 = EMU_PROF_TIME_START();
 
     gpmi_complete_wait_for_ready(ctx->s, ctx->channel, true);
@@ -447,9 +412,8 @@ static void gpmi_wait_timer_cb(void *opaque)
     EMU_PROF_TIME_END(EMU_PROF_GPMI_WAIT, t0);
 }
 
-static void stmp3770_gpmi_rdy_busy_set(void *opaque, int n, int level)
-{
-    STMP3770GPMIState *s = STMP3770_GPMI(opaque);
+static void stmp3770_gpmi_rdy_busy_set(void* opaque, int n, int level) {
+    STMP3770GPMIState* s = STMP3770_GPMI(opaque);
 
     if (n < 0 || n >= STMP3770_GPMI_NUM_CS) {
         return;
@@ -460,8 +424,7 @@ static void stmp3770_gpmi_rdy_busy_set(void *opaque, int n, int level)
     gpmi_check_wait_ready(s, n);
 }
 
-static void bch_throttle_delay(STMP3770BCHState *bch)
-{
+static void bch_throttle_delay(STMP3770BCHState* bch) {
     uint32_t throttle_cycles = (bch->ctrl & BCH_CTRL_THROTTLE_MASK) >> 24;
 
     if (throttle_cycles == 0 || bch->hclk_hz == 0) {
@@ -471,19 +434,15 @@ static void bch_throttle_delay(STMP3770BCHState *bch)
     /* Advance virtual time by throttle_cycles HCLK periods. */
     uint64_t delay_ns = (uint64_t)throttle_cycles * NANOSECONDS_PER_SECOND;
     delay_ns = (delay_ns + bch->hclk_hz - 1) / bch->hclk_hz;
-    qemu_clock_advance_virtual_time(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
-                                    delay_ns);
+    qemu_clock_advance_virtual_time(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + delay_ns);
 }
 
-static void bch_update_irq(STMP3770BCHState *s)
-{
-    bool pending = ((s->ctrl & BCH_CTRL_COMPLETE_IRQ) &&
-                    (s->ctrl & BCH_CTRL_COMPLETE_IRQ_EN)) ||
-                   ((s->ctrl & BCH_CTRL_DEBUG_STALL_IRQ) &&
-                    (s->ctrl & BCH_CTRL_DEBUG_STALL_IRQ_EN)) ||
-                   ((s->ctrl & BCH_CTRL_DEBUG_WRITE_IRQ) &&
-                    (s->ctrl & BCH_CTRL_DEBUG_WRITE_IRQ_EN)) ||
-                   (s->ctrl & BCH_CTRL_BM_ERROR_IRQ);
+static void bch_update_irq(STMP3770BCHState* s) {
+    bool pending =
+        ((s->ctrl & BCH_CTRL_COMPLETE_IRQ) && (s->ctrl & BCH_CTRL_COMPLETE_IRQ_EN)) ||
+        ((s->ctrl & BCH_CTRL_DEBUG_STALL_IRQ) && (s->ctrl & BCH_CTRL_DEBUG_STALL_IRQ_EN)) ||
+        ((s->ctrl & BCH_CTRL_DEBUG_WRITE_IRQ) && (s->ctrl & BCH_CTRL_DEBUG_WRITE_IRQ_EN)) ||
+        (s->ctrl & BCH_CTRL_BM_ERROR_IRQ);
     qemu_set_irq(s->irq, pending);
 }
 
@@ -491,9 +450,7 @@ static void bch_update_irq(STMP3770BCHState *s)
  * Progress callback: log NAND operation progress to stderr so the user can
  * monitor FTL initialisation (dhara journal scan) without modifying firmware.
  */
-static void gpmi_log_progress(STMP3770GPMIState *s, const char *op,
-                              uint32_t row)
-{
+static void gpmi_log_progress(STMP3770GPMIState* s, const char* op, uint32_t row) {
     uint64_t cnt = s->page_read_cnt + s->page_write_cnt + s->block_erase_cnt;
 
     /*
@@ -505,8 +462,7 @@ static void gpmi_log_progress(STMP3770GPMIState *s, const char *op,
         fprintf(stderr,
                 "emu-gpmi: [%7" PRIu64 " rd / %7" PRIu64 " wr / %5" PRIu64 " er] "
                 "%s row=%u\n",
-                s->page_read_cnt, s->page_write_cnt, s->block_erase_cnt,
-                op, row);
+                s->page_read_cnt, s->page_write_cnt, s->block_erase_cnt, op, row);
     }
 }
 
@@ -515,9 +471,8 @@ static void gpmi_log_progress(STMP3770GPMIState *s, const char *op,
  * guest buffers pointed to by GPMI_PAYLOAD/GPMI_AUXILIARY, write the aux
  * status byte, and raise the BCH completion interrupt.
  */
-static void gpmi_bch_complete_read(STMP3770GPMIState *s, bool nand_read_ok)
-{
-    STMP3770BCHState *bch = s->bch;
+static void gpmi_bch_complete_read(STMP3770GPMIState* s, bool nand_read_ok) {
+    STMP3770BCHState* bch = s->bch;
     uint32_t buffer_mask;
     uint32_t status0;
     uint32_t status1 = BCH_STATUS1_NOT_CHECKED;
@@ -530,8 +485,8 @@ static void gpmi_bch_complete_read(STMP3770GPMIState *s, bool nand_read_ok)
 
     memset(erased, 0xFF, sizeof(erased));
 
-    if (!bch || (bch->ctrl & (BCH_CTRL_SFTRST | BCH_CTRL_CLKGATE |
-                              BCH_CTRL_AHBM_SFTRST | BCH_CTRL_COMPLETE_IRQ))) {
+    if (!bch || (bch->ctrl & (BCH_CTRL_SFTRST | BCH_CTRL_CLKGATE | BCH_CTRL_AHBM_SFTRST |
+                              BCH_CTRL_COMPLETE_IRQ))) {
         goto gpmi_bch_out;
     }
 
@@ -541,11 +496,9 @@ static void gpmi_bch_complete_read(STMP3770GPMIState *s, bool nand_read_ok)
             if (!first_transfer) {
                 bch_throttle_delay(bch);
             }
-            if (address_space_write(&address_space_memory,
-                                    s->payload + block * 512,
-                                    MEMTXATTRS_UNSPECIFIED,
-                                    nand_read_ok ? s->page_buf + block * 512 : erased, 512) !=
-                MEMTX_OK) {
+            if (address_space_write(
+                    &address_space_memory, s->payload + block * 512, MEMTXATTRS_UNSPECIFIED,
+                    nand_read_ok ? s->page_buf + block * 512 : erased, 512) != MEMTX_OK) {
                 bus_error = true;
             }
             first_transfer = false;
@@ -567,8 +520,7 @@ static void gpmi_bch_complete_read(STMP3770GPMIState *s, bool nand_read_ok)
         if (!first_transfer) {
             bch_throttle_delay(bch);
         }
-        if (address_space_write(&address_space_memory, s->auxiliary,
-                                MEMTXATTRS_UNSPECIFIED,
+        if (address_space_write(&address_space_memory, s->auxiliary, MEMTXATTRS_UNSPECIFIED,
                                 aux_meta, sizeof(aux_meta)) != MEMTX_OK) {
             bus_error = true;
         }
@@ -584,8 +536,7 @@ static void gpmi_bch_complete_read(STMP3770GPMIState *s, bool nand_read_ok)
                 bch_throttle_delay(bch);
             }
             if (address_space_write(&address_space_memory, s->auxiliary + 16,
-                                    MEMTXATTRS_UNSPECIFIED,
-                                    &status, 1) != MEMTX_OK) {
+                                    MEMTXATTRS_UNSPECIFIED, &status, 1) != MEMTX_OK) {
                 bus_error = true;
             }
         }
@@ -596,8 +547,8 @@ static void gpmi_bch_complete_read(STMP3770GPMIState *s, bool nand_read_ok)
 
     cs = (s->ctrl0 >> GPMI_CTRL0_CS_SHIFT) & GPMI_CTRL0_CS_MASK;
     status0 = BCH_STATUS0_PRESENT_MASK |
-              ((s->eccctrl >> GPMI_ECCCTRL_HANDLE_SHIFT) &
-               BCH_STATUS0_HANDLE_MASK) << BCH_STATUS0_HANDLE_SHIFT |
+              ((s->eccctrl >> GPMI_ECCCTRL_HANDLE_SHIFT) & BCH_STATUS0_HANDLE_MASK)
+                  << BCH_STATUS0_HANDLE_SHIFT |
               cs;
     if (buffer_mask & (1U << 8)) {
         status0 |= (nand_read_ok ? 0U : 0xEU) << BCH_STATUS0_STATUS_AUX_SHIFT;
@@ -630,8 +581,7 @@ gpmi_bch_out:
     EMU_PROF_TIME_END(EMU_PROF_GPMI_TRANSFER, t0);
 }
 
-static void gpmi_nand_reset_state(STMP3770GPMIState *s)
-{
+static void gpmi_nand_reset_state(STMP3770GPMIState* s) {
     s->nand_state = NAND_STATE_IDLE;
     s->nand_cmd = 0;
     s->nand_status = gpmi_nand_ready_status(s);
@@ -647,53 +597,44 @@ static void gpmi_nand_reset_state(STMP3770GPMIState *s)
     s->write_cmd_sent = false;
 }
 
-static void gpmi_decode_address(STMP3770GPMIState *s)
-{
+static void gpmi_decode_address(STMP3770GPMIState* s) {
     s->nand_column = s->nand_addr & 0xFFFF;
     s->nand_row = (s->nand_addr >> 16) & 0xFFFF;
     s->nand_page = s->nand_row % s->pages_per_block;
     s->nand_block = s->nand_row / s->pages_per_block;
 }
 
-static uint64_t gpmi_total_pages(STMP3770GPMIState *s)
-{
+static uint64_t gpmi_total_pages(STMP3770GPMIState* s) {
     return (uint64_t)s->pages_per_block * s->num_blocks;
 }
 
-static uint64_t gpmi_data_area_size(STMP3770GPMIState *s)
-{
+static uint64_t gpmi_data_area_size(STMP3770GPMIState* s) {
     return gpmi_total_pages(s) * s->page_size;
 }
 
-static uint64_t gpmi_oob_area_size(STMP3770GPMIState *s)
-{
+static uint64_t gpmi_oob_area_size(STMP3770GPMIState* s) {
     return gpmi_total_pages(s) * s->oob_size;
 }
 
-static uint64_t gpmi_interleaved_area_size(STMP3770GPMIState *s)
-{
+static uint64_t gpmi_interleaved_area_size(STMP3770GPMIState* s) {
     return gpmi_total_pages(s) * s->page_buf_size;
 }
 
-static uint64_t gpmi_appended_oob_offset(STMP3770GPMIState *s)
-{
+static uint64_t gpmi_appended_oob_offset(STMP3770GPMIState* s) {
     return gpmi_data_area_size(s);
 }
 
-static uint64_t gpmi_appended_image_size(STMP3770GPMIState *s)
-{
+static uint64_t gpmi_appended_image_size(STMP3770GPMIState* s) {
     return gpmi_data_area_size(s) + gpmi_oob_area_size(s);
 }
 
-static bool gpmi_nand_page_offsets(STMP3770GPMIState *s, uint64_t *data_offset,
-                                   uint64_t *oob_offset)
-{
+static bool gpmi_nand_page_offsets(STMP3770GPMIState* s, uint64_t* data_offset,
+                                   uint64_t* oob_offset) {
     if (!gpmi_nand_selected_present(s)) {
         return false;
     }
     if (s->nand_row >= gpmi_total_pages(s)) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-gpmi: page %u out of range\n", s->nand_row);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: page %u out of range\n", s->nand_row);
         return false;
     }
 
@@ -702,14 +643,12 @@ static bool gpmi_nand_page_offsets(STMP3770GPMIState *s, uint64_t *data_offset,
         *oob_offset = *data_offset + s->page_size;
     } else {
         *data_offset = (uint64_t)s->nand_row * s->page_size;
-        *oob_offset = gpmi_appended_oob_offset(s) +
-                      (uint64_t)s->nand_row * s->oob_size;
+        *oob_offset = gpmi_appended_oob_offset(s) + (uint64_t)s->nand_row * s->oob_size;
     }
 
     if (*data_offset + s->page_size > s->storage_size ||
         *oob_offset + s->oob_size > s->storage_size) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-gpmi: page %u outside backing storage\n",
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: page %u outside backing storage\n",
                       s->nand_row);
         return false;
     }
@@ -717,8 +656,7 @@ static bool gpmi_nand_page_offsets(STMP3770GPMIState *s, uint64_t *data_offset,
     return true;
 }
 
-static bool gpmi_nand_load_page(STMP3770GPMIState *s)
-{
+static bool gpmi_nand_load_page(STMP3770GPMIState* s) {
     uint64_t data_offset;
     uint64_t oob_offset;
 
@@ -735,8 +673,7 @@ static bool gpmi_nand_load_page(STMP3770GPMIState *s)
     return true;
 }
 
-static bool gpmi_nand_store_page(STMP3770GPMIState *s)
-{
+static bool gpmi_nand_store_page(STMP3770GPMIState* s) {
     uint64_t data_offset;
     uint64_t oob_offset;
 
@@ -765,17 +702,12 @@ static bool gpmi_nand_store_page(STMP3770GPMIState *s)
     if (s->blk) {
         int ret = blk_pwrite(s->blk, data_offset, s->page_size, s->page_buf, 0);
         if (ret < 0) {
-            qemu_log_mask(LOG_GUEST_ERROR,
-                          "stmp3770-gpmi: failed to write page %u\n",
-                          s->nand_row);
+            qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: failed to write page %u\n", s->nand_row);
             return false;
         }
-        ret = blk_pwrite(s->blk, oob_offset, s->oob_size,
-                         s->page_buf + s->page_size, 0);
+        ret = blk_pwrite(s->blk, oob_offset, s->oob_size, s->page_buf + s->page_size, 0);
         if (ret < 0) {
-            qemu_log_mask(LOG_GUEST_ERROR,
-                          "stmp3770-gpmi: failed to write OOB %u\n",
-                          s->nand_row);
+            qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: failed to write OOB %u\n", s->nand_row);
             return false;
         }
     }
@@ -785,8 +717,7 @@ static bool gpmi_nand_store_page(STMP3770GPMIState *s)
     return true;
 }
 
-static bool gpmi_nand_erase_block(STMP3770GPMIState *s)
-{
+static bool gpmi_nand_erase_block(STMP3770GPMIState* s) {
     uint64_t data_offset;
     uint64_t data_size;
     uint64_t oob_offset;
@@ -796,33 +727,26 @@ static bool gpmi_nand_erase_block(STMP3770GPMIState *s)
         return false;
     }
     if (s->nand_block >= s->num_blocks) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-gpmi: block %u out of range\n",
-                      s->nand_block);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: block %u out of range\n", s->nand_block);
         return false;
     }
 
     if (s->storage_layout == GPMI_STORAGE_LAYOUT_INTERLEAVED_OOB) {
-        data_offset = (uint64_t)s->nand_block * s->pages_per_block *
-                      s->page_buf_size;
+        data_offset = (uint64_t)s->nand_block * s->pages_per_block * s->page_buf_size;
         data_size = (uint64_t)s->pages_per_block * s->page_buf_size;
         oob_offset = 0;
         erase_oob_size = 0;
     } else {
-        data_offset = (uint64_t)s->nand_block * s->pages_per_block *
-                      s->page_size;
+        data_offset = (uint64_t)s->nand_block * s->pages_per_block * s->page_size;
         data_size = (uint64_t)s->pages_per_block * s->page_size;
         oob_offset = gpmi_appended_oob_offset(s) +
-                     (uint64_t)s->nand_block * s->pages_per_block *
-                     s->oob_size;
+                     (uint64_t)s->nand_block * s->pages_per_block * s->oob_size;
         erase_oob_size = (uint64_t)s->pages_per_block * s->oob_size;
     }
 
     if (data_offset + data_size > s->storage_size ||
-        (erase_oob_size &&
-         oob_offset + erase_oob_size > s->storage_size)) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-gpmi: erase block %u outside backing storage\n",
+        (erase_oob_size && oob_offset + erase_oob_size > s->storage_size)) {
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: erase block %u outside backing storage\n",
                       s->nand_block);
         return false;
     }
@@ -833,20 +757,16 @@ static bool gpmi_nand_erase_block(STMP3770GPMIState *s)
     }
 
     if (s->blk) {
-        int ret = blk_pwrite(s->blk, data_offset, data_size,
-                             s->storage + data_offset, 0);
+        int ret = blk_pwrite(s->blk, data_offset, data_size, s->storage + data_offset, 0);
         if (ret < 0) {
-            qemu_log_mask(LOG_GUEST_ERROR,
-                          "stmp3770-gpmi: failed to erase block %u\n",
+            qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: failed to erase block %u\n",
                           s->nand_block);
             return false;
         }
         if (erase_oob_size) {
-            ret = blk_pwrite(s->blk, oob_offset, erase_oob_size,
-                             s->storage + oob_offset, 0);
+            ret = blk_pwrite(s->blk, oob_offset, erase_oob_size, s->storage + oob_offset, 0);
             if (ret < 0) {
-                qemu_log_mask(LOG_GUEST_ERROR,
-                              "stmp3770-gpmi: failed to erase OOB block %u\n",
+                qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: failed to erase OOB block %u\n",
                               s->nand_block);
                 return false;
             }
@@ -856,14 +776,11 @@ static bool gpmi_nand_erase_block(STMP3770GPMIState *s)
     return true;
 }
 
-static uint64_t gpmi_appended_magic_offset(STMP3770GPMIState *s)
-{
+static uint64_t gpmi_appended_magic_offset(STMP3770GPMIState* s) {
     return gpmi_appended_image_size(s);
 }
 
-static bool gpmi_has_appended_oob_magic(STMP3770GPMIState *s,
-                                        uint64_t file_size)
-{
+static bool gpmi_has_appended_oob_magic(STMP3770GPMIState* s, uint64_t file_size) {
     uint8_t magic[sizeof(gpmi_appended_oob_magic)];
     uint64_t offset = gpmi_appended_magic_offset(s);
 
@@ -878,25 +795,21 @@ static bool gpmi_has_appended_oob_magic(STMP3770GPMIState *s,
     return memcmp(magic, gpmi_appended_oob_magic, sizeof(magic)) == 0;
 }
 
-static void gpmi_persist_appended_oob_layout(STMP3770GPMIState *s)
-{
+static void gpmi_persist_appended_oob_layout(STMP3770GPMIState* s) {
     uint64_t oob_offset = gpmi_appended_oob_offset(s);
     uint64_t oob_size = gpmi_oob_area_size(s);
     uint64_t magic_offset = gpmi_appended_magic_offset(s);
-    Error *local_err = NULL;
+    Error* local_err = NULL;
     int ret;
 
-    if (!s->blk ||
-        s->storage_layout != GPMI_STORAGE_LAYOUT_APPENDED_OOB) {
+    if (!s->blk || s->storage_layout != GPMI_STORAGE_LAYOUT_APPENDED_OOB) {
         return;
     }
 
-    ret = blk_truncate(s->blk,
-                       magic_offset + sizeof(gpmi_appended_oob_magic),
-                       true, PREALLOC_MODE_OFF, 0, &local_err);
+    ret = blk_truncate(s->blk, magic_offset + sizeof(gpmi_appended_oob_magic), true,
+                       PREALLOC_MODE_OFF, 0, &local_err);
     if (ret < 0) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-gpmi: failed to resize NAND image: %s\n",
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: failed to resize NAND image: %s\n",
                       local_err ? error_get_pretty(local_err) : "unknown");
         if (local_err) {
             error_free(local_err);
@@ -904,19 +817,16 @@ static void gpmi_persist_appended_oob_layout(STMP3770GPMIState *s)
         return;
     }
 
-    ret = blk_pwrite(s->blk, oob_offset, oob_size,
-                     s->storage + oob_offset, 0);
+    ret = blk_pwrite(s->blk, oob_offset, oob_size, s->storage + oob_offset, 0);
     if (ret < 0) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-gpmi: failed to initialise appended OOB\n");
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: failed to initialise appended OOB\n");
         return;
     }
 
-    ret = blk_pwrite(s->blk, magic_offset, sizeof(gpmi_appended_oob_magic),
-                     gpmi_appended_oob_magic, 0);
+    ret = blk_pwrite(s->blk, magic_offset, sizeof(gpmi_appended_oob_magic), gpmi_appended_oob_magic,
+                     0);
     if (ret < 0) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-gpmi: failed to write appended OOB marker\n");
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: failed to write appended OOB marker\n");
         return;
     }
 
@@ -924,8 +834,7 @@ static void gpmi_persist_appended_oob_layout(STMP3770GPMIState *s)
     blk_flush(s->blk);
 }
 
-static void gpmi_nand_command(STMP3770GPMIState *s, uint8_t cmd)
-{
+static void gpmi_nand_command(STMP3770GPMIState* s, uint8_t cmd) {
     if (!gpmi_nand_selected_present(s)) {
         return;
     }
@@ -960,13 +869,11 @@ static void gpmi_nand_command(STMP3770GPMIState *s, uint8_t cmd)
     }
 }
 
-static void gpmi_nand_address(STMP3770GPMIState *s, uint8_t addr)
-{
+static void gpmi_nand_address(STMP3770GPMIState* s, uint8_t addr) {
     if (!gpmi_nand_selected_present(s)) {
         return;
     }
-    if (s->single_chip_profile && s->nand_cmd == NAND_CMD_ERASE_1ST &&
-        s->nand_addr_cycles >= 2) {
+    if (s->single_chip_profile && s->nand_cmd == NAND_CMD_ERASE_1ST && s->nand_addr_cycles >= 2) {
         /* Both explicit 1Gbit SLC profiles use two erase row cycles. */
         return;
     }
@@ -983,7 +890,7 @@ static void gpmi_nand_address(STMP3770GPMIState *s, uint8_t addr)
     case NAND_CMD_READ_ID:
         /* Address 0x00 is sent once, then switch to data input */
         s->nand_state = NAND_STATE_DATA_OUT;
-        s->data_count = 6;  /* 6 bytes ID (firmware reads byte 4 for geometry) */
+        s->data_count = 6; /* 6 bytes ID (firmware reads byte 4 for geometry) */
         s->data_ptr = 0;
         break;
 
@@ -994,7 +901,7 @@ static void gpmi_nand_address(STMP3770GPMIState *s, uint8_t addr)
          */
         if (s->nand_addr_cycles >= 4) {
             gpmi_decode_address(s);
-            s->nand_state = NAND_STATE_CMD;  /* waiting for READ_2ND */
+            s->nand_state = NAND_STATE_CMD; /* waiting for READ_2ND */
         }
         break;
 
@@ -1016,7 +923,7 @@ static void gpmi_nand_address(STMP3770GPMIState *s, uint8_t addr)
             s->nand_row = s->nand_addr & 0xFFFFFF;
             s->nand_block = s->nand_row / s->pages_per_block;
             s->nand_page = s->nand_row % s->pages_per_block;
-            s->nand_state = NAND_STATE_CMD;  /* waiting for ERASE_2ND */
+            s->nand_state = NAND_STATE_CMD; /* waiting for ERASE_2ND */
         }
         break;
 
@@ -1025,8 +932,7 @@ static void gpmi_nand_address(STMP3770GPMIState *s, uint8_t addr)
     }
 }
 
-static uint8_t gpmi_nand_read_data_byte(STMP3770GPMIState *s)
-{
+static uint8_t gpmi_nand_read_data_byte(STMP3770GPMIState* s) {
     uint8_t val = 0xFF;
 
     if (!gpmi_nand_selected_present(s)) {
@@ -1034,27 +940,23 @@ static uint8_t gpmi_nand_read_data_byte(STMP3770GPMIState *s)
     }
 
     switch (s->nand_cmd) {
-    case NAND_CMD_READ_ID:
-        {
-            /* Fake ID: Manufacturer=0xEC (Samsung), Device=0xDC, etc. */
-            static const uint8_t nand_id[5] = { 0xEC, 0xDC, 0x10, 0x95, 0x54 };
-            static const uint8_t u0d_id[5] = { 0xEC, 0xF1, 0x00, 0x95, 0x40 };
-            static const uint8_t hynix_id[8] = {
-                0xAD, 0xF1, 0x00, 0x1D, 0xAD, 0xF1, 0x00, 0x1D
-            };
-            if (s->hynix_profile) {
-                if (s->data_ptr < sizeof(hynix_id)) {
-                    val = hynix_id[s->data_ptr];
-                }
-            } else if (s->data_ptr < sizeof(nand_id)) {
-                val = s->single_chip_profile ? u0d_id[s->data_ptr] : nand_id[s->data_ptr];
+    case NAND_CMD_READ_ID: {
+        /* Fake ID: Manufacturer=0xEC (Samsung), Device=0xDC, etc. */
+        static const uint8_t nand_id[5] = {0xEC, 0xDC, 0x10, 0x95, 0x54};
+        static const uint8_t u0d_id[5] = {0xEC, 0xF1, 0x00, 0x95, 0x40};
+        static const uint8_t hynix_id[8] = {0xAD, 0xF1, 0x00, 0x1D, 0xAD, 0xF1, 0x00, 0x1D};
+        if (s->hynix_profile) {
+            if (s->data_ptr < sizeof(hynix_id)) {
+                val = hynix_id[s->data_ptr];
             }
-            s->data_ptr++;
-            if (s->data_ptr >= s->data_count) {
-                s->nand_state = NAND_STATE_IDLE;
-            }
+        } else if (s->data_ptr < sizeof(nand_id)) {
+            val = s->single_chip_profile ? u0d_id[s->data_ptr] : nand_id[s->data_ptr];
         }
-        break;
+        s->data_ptr++;
+        if (s->data_ptr >= s->data_count) {
+            s->nand_state = NAND_STATE_IDLE;
+        }
+    } break;
 
     case NAND_CMD_STATUS:
         /* Ready, no errors */
@@ -1079,8 +981,7 @@ static uint8_t gpmi_nand_read_data_byte(STMP3770GPMIState *s)
     return val;
 }
 
-static void gpmi_nand_write_data_byte(STMP3770GPMIState *s, uint8_t val)
-{
+static void gpmi_nand_write_data_byte(STMP3770GPMIState* s, uint8_t val) {
     if (!gpmi_nand_selected_present(s)) {
         return;
     }
@@ -1100,8 +1001,7 @@ static void gpmi_nand_write_data_byte(STMP3770GPMIState *s, uint8_t val)
     }
 }
 
-static void gpmi_nand_second_command(STMP3770GPMIState *s, uint8_t cmd)
-{
+static void gpmi_nand_second_command(STMP3770GPMIState* s, uint8_t cmd) {
     if (!gpmi_nand_selected_present(s)) {
         return;
     }
@@ -1121,8 +1021,7 @@ static void gpmi_nand_second_command(STMP3770GPMIState *s, uint8_t cmd)
 
     case NAND_CMD_PROGRAM_1ST:
         if (cmd == NAND_CMD_PROGRAM_2ND) {
-            s->nand_status = gpmi_nand_ready_status(s) |
-                             (gpmi_nand_store_page(s) ? 0 : 1);
+            s->nand_status = gpmi_nand_ready_status(s) | (gpmi_nand_store_page(s) ? 0 : 1);
             s->nand_state = NAND_STATE_WAIT_READY;
         }
         break;
@@ -1144,10 +1043,8 @@ static void gpmi_nand_second_command(STMP3770GPMIState *s, uint8_t cmd)
     }
 }
 
-static void gpmi_handle_write_byte(STMP3770GPMIState *s, uint8_t byte)
-{
-    unsigned int address = (s->ctrl0 >> GPMI_CTRL0_ADDRESS_SHIFT) &
-                           GPMI_CTRL0_ADDRESS_MASK;
+static void gpmi_handle_write_byte(STMP3770GPMIState* s, uint8_t byte) {
+    unsigned int address = (s->ctrl0 >> GPMI_CTRL0_ADDRESS_SHIFT) & GPMI_CTRL0_ADDRESS_MASK;
     bool address_increment = (s->ctrl0 & GPMI_CTRL0_ADDRESS_INCREMENT) != 0;
 
     switch (address) {
@@ -1155,8 +1052,7 @@ static void gpmi_handle_write_byte(STMP3770GPMIState *s, uint8_t byte)
         if (!s->write_cmd_sent) {
             /* First byte on CLE is the command. */
             if (s->nand_state == NAND_STATE_CMD &&
-                (s->nand_cmd == NAND_CMD_READ_1ST ||
-                 s->nand_cmd == NAND_CMD_PROGRAM_1ST ||
+                (s->nand_cmd == NAND_CMD_READ_1ST || s->nand_cmd == NAND_CMD_PROGRAM_1ST ||
                  s->nand_cmd == NAND_CMD_ERASE_1ST)) {
                 gpmi_nand_second_command(s, byte);
             } else {
@@ -1182,15 +1078,11 @@ static void gpmi_handle_write_byte(STMP3770GPMIState *s, uint8_t byte)
     }
 }
 
-static void gpmi_execute_command(STMP3770GPMIState *s)
-{
-    unsigned int mode = (s->ctrl0 >> GPMI_CTRL0_COMMAND_MODE_SHIFT) &
-                        GPMI_CTRL0_COMMAND_MODE_MASK;
-    unsigned int address = (s->ctrl0 >> GPMI_CTRL0_ADDRESS_SHIFT) &
-                           GPMI_CTRL0_ADDRESS_MASK;
+static void gpmi_execute_command(STMP3770GPMIState* s) {
+    unsigned int mode = (s->ctrl0 >> GPMI_CTRL0_COMMAND_MODE_SHIFT) & GPMI_CTRL0_COMMAND_MODE_MASK;
+    unsigned int address = (s->ctrl0 >> GPMI_CTRL0_ADDRESS_SHIFT) & GPMI_CTRL0_ADDRESS_MASK;
     unsigned int cs = (s->ctrl0 >> GPMI_CTRL0_CS_SHIFT) & GPMI_CTRL0_CS_MASK;
-    unsigned int channel = s->active_dma_channel >= 0 ?
-                           s->active_dma_channel : cs;
+    unsigned int channel = s->active_dma_channel >= 0 ? s->active_dma_channel : cs;
     uint32_t count = s->ctrl0 & GPMI_CTRL0_XFER_COUNT_MASK;
     unsigned int word_size;
     uint32_t num_bytes;
@@ -1246,8 +1138,8 @@ static void gpmi_execute_command(STMP3770GPMIState *s)
              * For a PROGRAM_1ST command, update data_count so the program
              * confirm (0x10) is accepted after the requested byte count.
              */
-            if (gpmi_nand_selected_present(s) &&
-                s->nand_cmd == NAND_CMD_PROGRAM_1ST && s->data_dir_write) {
+            if (gpmi_nand_selected_present(s) && s->nand_cmd == NAND_CMD_PROGRAM_1ST &&
+                s->data_dir_write) {
                 s->data_count = MIN(num_bytes, s->page_buf_size);
             }
 
@@ -1294,20 +1186,17 @@ static void gpmi_execute_command(STMP3770GPMIState *s)
         gpmi_start_wait_for_ready(s, cs, channel);
         break;
 
-    case GPMI_COMMAND_MODE_READ_AND_COMPARE:
-        {
-            uint16_t data = gpmi_nand_read_data_byte(s);
-            uint16_t reference = s->compare;
-            uint16_t mask = s->compare >> 16;
+    case GPMI_COMMAND_MODE_READ_AND_COMPARE: {
+        uint16_t data = gpmi_nand_read_data_byte(s);
+        uint16_t reference = s->compare;
+        uint16_t mask = s->compare >> 16;
 
-            if (!(s->ctrl0 & GPMI_CTRL0_WORD_LENGTH)) {
-                data |= (uint16_t)gpmi_nand_read_data_byte(s) << 8;
-            }
-
-            gpmi_set_compare_result(s, cs, channel,
-                                    ((data ^ reference) & mask) != 0);
+        if (!(s->ctrl0 & GPMI_CTRL0_WORD_LENGTH)) {
+            data |= (uint16_t)gpmi_nand_read_data_byte(s) << 8;
         }
-        break;
+
+        gpmi_set_compare_result(s, cs, channel, ((data ^ reference) & mask) != 0);
+    } break;
 
     default:
         break;
@@ -1324,15 +1213,12 @@ static void gpmi_execute_command(STMP3770GPMIState *s)
     }
 }
 
-static uint64_t gpmi_read(void *opaque, hwaddr offset, unsigned size)
-{
-    STMP3770GPMIState *s = STMP3770_GPMI(opaque);
+static uint64_t gpmi_read(void* opaque, hwaddr offset, unsigned size) {
+    STMP3770GPMIState* s = STMP3770_GPMI(opaque);
 
     if (offset == GPMI_DATA) {
         if (!gpmi_data_access_is_valid(s, size)) {
-            qemu_log_mask(LOG_GUEST_ERROR,
-                          "stmp3770-gpmi: unsupported DATA read size %u\n",
-                          size);
+            qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: unsupported DATA read size %u\n", size);
             return 0;
         }
         return gpmi_data_read(s, size);
@@ -1340,8 +1226,8 @@ static uint64_t gpmi_read(void *opaque, hwaddr offset, unsigned size)
 
     if (size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-gpmi: unsupported read size %u at offset "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-gpmi: unsupported read size %u at offset " HWADDR_FMT_plx "\n",
+                      size, offset);
         return 0;
     }
 
@@ -1374,16 +1260,13 @@ static uint64_t gpmi_read(void *opaque, hwaddr offset, unsigned size)
         return GPMI_VERSION_VALUE;
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-gpmi: read from unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-gpmi: read from unimplemented offset " HWADDR_FMT_plx "\n", offset);
         return 0;
     }
 }
 
-static void gpmi_write(void *opaque, hwaddr offset,
-                       uint64_t value, unsigned size)
-{
-    STMP3770GPMIState *s = STMP3770_GPMI(opaque);
+static void gpmi_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
+    STMP3770GPMIState* s = STMP3770_GPMI(opaque);
     int sct = (offset >> 2) & 3;
     hwaddr base = offset & ~0xC;
 
@@ -1393,60 +1276,56 @@ static void gpmi_write(void *opaque, hwaddr offset,
             return;
         }
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-gpmi: unsupported write size %u at offset "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-gpmi: unsupported write size %u at offset " HWADDR_FMT_plx "\n",
+                      size, offset);
         return;
     }
 
     switch (base) {
-    case GPMI_CTRL0:
-        {
-            uint32_t old_ctrl0 = s->ctrl0;
-            uint32_t new_ctrl0 = s->ctrl0;
+    case GPMI_CTRL0: {
+        uint32_t old_ctrl0 = s->ctrl0;
+        uint32_t new_ctrl0 = s->ctrl0;
 
-            gpmi_apply_sct(&new_ctrl0, (uint32_t)value, sct);
+        gpmi_apply_sct(&new_ctrl0, (uint32_t)value, sct);
 
-            /*
-             * WORD_LENGTH can only be changed while RUN is clear; ignore
-             * any change if a previous command is still busy.
-             */
-            if (old_ctrl0 & GPMI_CTRL0_RUN) {
-                new_ctrl0 = (new_ctrl0 & ~GPMI_CTRL0_WORD_LENGTH) |
-                            (old_ctrl0 & GPMI_CTRL0_WORD_LENGTH);
-            }
-
-            s->ctrl0 = new_ctrl0;
-
-            /* Hardware ties CLKGATE to SFTRST */
-            if (s->ctrl0 & GPMI_CTRL0_SFTRST) {
-                s->ctrl0 = GPMI_CTRL0_SFTRST | GPMI_CTRL0_CLKGATE;
-                gpmi_nand_reset_state(s);
-            } else {
-                s->ctrl0 &= ~GPMI_CTRL0_CLKGATE;
-            }
-
-            /*
-             * Only start a new command on the rising edge of RUN.  This
-             * prevents re-executing when gpmi_execute_command itself leaves
-             * RUN asserted for a pending WAIT_FOR_READY.
-             */
-            if ((s->ctrl0 & GPMI_CTRL0_RUN) &&
-                !(old_ctrl0 & GPMI_CTRL0_RUN)) {
-                gpmi_execute_command(s);
-            }
-
-            gpmi_update_busy(s);
-            gpmi_update_irq(s);
+        /*
+         * WORD_LENGTH can only be changed while RUN is clear; ignore
+         * any change if a previous command is still busy.
+         */
+        if (old_ctrl0 & GPMI_CTRL0_RUN) {
+            new_ctrl0 =
+                (new_ctrl0 & ~GPMI_CTRL0_WORD_LENGTH) | (old_ctrl0 & GPMI_CTRL0_WORD_LENGTH);
         }
-        break;
+
+        s->ctrl0 = new_ctrl0;
+
+        /* Hardware ties CLKGATE to SFTRST */
+        if (s->ctrl0 & GPMI_CTRL0_SFTRST) {
+            s->ctrl0 = GPMI_CTRL0_SFTRST | GPMI_CTRL0_CLKGATE;
+            gpmi_nand_reset_state(s);
+        } else {
+            s->ctrl0 &= ~GPMI_CTRL0_CLKGATE;
+        }
+
+        /*
+         * Only start a new command on the rising edge of RUN.  This
+         * prevents re-executing when gpmi_execute_command itself leaves
+         * RUN asserted for a pending WAIT_FOR_READY.
+         */
+        if ((s->ctrl0 & GPMI_CTRL0_RUN) && !(old_ctrl0 & GPMI_CTRL0_RUN)) {
+            gpmi_execute_command(s);
+        }
+
+        gpmi_update_busy(s);
+        gpmi_update_irq(s);
+    } break;
     case GPMI_COMPARE:
         if (offset == GPMI_COMPARE) {
             s->compare = (uint32_t)value;
         }
         break;
     case GPMI_ECCCTRL:
-        gpmi_apply_sct(&s->eccctrl,
-                       (uint32_t)value & GPMI_ECCCTRL_WRITABLE_MASK, sct);
+        gpmi_apply_sct(&s->eccctrl, (uint32_t)value & GPMI_ECCCTRL_WRITABLE_MASK, sct);
         s->eccctrl &= GPMI_ECCCTRL_WRITABLE_MASK;
         break;
     case GPMI_ECCCOUNT:
@@ -1485,8 +1364,7 @@ static void gpmi_write(void *opaque, hwaddr offset,
         break;
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-gpmi: write to unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-gpmi: write to unimplemented offset " HWADDR_FMT_plx "\n", offset);
         break;
     }
 }
@@ -1495,16 +1373,15 @@ static const MemoryRegionOps gpmi_ops = {
     .read = gpmi_read,
     .write = gpmi_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid = {
-        .min_access_size = 1,
-        .max_access_size = 4,
-    },
+    .valid =
+        {
+            .min_access_size = 1,
+            .max_access_size = 4,
+        },
 };
 
-static bool gpmi_dma_pio_starts_command(uint32_t ctrl0)
-{
-    unsigned int mode = (ctrl0 >> GPMI_CTRL0_COMMAND_MODE_SHIFT) &
-                        GPMI_CTRL0_COMMAND_MODE_MASK;
+static bool gpmi_dma_pio_starts_command(uint32_t ctrl0) {
+    unsigned int mode = (ctrl0 >> GPMI_CTRL0_COMMAND_MODE_SHIFT) & GPMI_CTRL0_COMMAND_MODE_MASK;
 
     /*
      * MXS APBH DMA PIO descriptors launch the GPMI command after the PIO
@@ -1515,9 +1392,8 @@ static bool gpmi_dma_pio_starts_command(uint32_t ctrl0)
     return mode != GPMI_COMMAND_MODE_WRITE;
 }
 
-static void gpmi_reset(DeviceState *dev)
-{
-    STMP3770GPMIState *s = STMP3770_GPMI(dev);
+static void gpmi_reset(DeviceState* dev) {
+    STMP3770GPMIState* s = STMP3770_GPMI(dev);
     unsigned int channel;
 
     s->ctrl0 = GPMI_CTRL0_SFTRST | GPMI_CTRL0_CLKGATE;
@@ -1556,18 +1432,16 @@ static void gpmi_reset(DeviceState *dev)
      * across the entire QEMU session. */
 }
 
-static void gpmi_init(Object *obj)
-{
-    STMP3770GPMIState *s = STMP3770_GPMI(obj);
-    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
+static void gpmi_init(Object* obj) {
+    STMP3770GPMIState* s = STMP3770_GPMI(obj);
+    SysBusDevice* sbd = SYS_BUS_DEVICE(obj);
     unsigned int channel;
 
-    memory_region_init_io(&s->iomem, obj, &gpmi_ops, s,
-                          TYPE_STMP3770_GPMI, 0x2000);
+    memory_region_init_io(&s->iomem, obj, &gpmi_ops, s, TYPE_STMP3770_GPMI, 0x2000);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
-    qdev_init_gpio_in_named(DEVICE(obj), stmp3770_gpmi_rdy_busy_set,
-                            "rdy-busy", STMP3770_GPMI_NUM_CS);
+    qdev_init_gpio_in_named(DEVICE(obj), stmp3770_gpmi_rdy_busy_set, "rdy-busy",
+                            STMP3770_GPMI_NUM_CS);
 
     /* Initialize progress counters */
     s->page_read_cnt = 0;
@@ -1578,28 +1452,24 @@ static void gpmi_init(Object *obj)
     for (channel = 0; channel < STMP3770_GPMI_NUM_CS; channel++) {
         s->wait_timer_ctx[channel].s = s;
         s->wait_timer_ctx[channel].channel = channel;
-        s->wait_timer[channel] = timer_new_ns(QEMU_CLOCK_VIRTUAL,
-                                              gpmi_wait_timer_cb,
-                                              &s->wait_timer_ctx[channel]);
+        s->wait_timer[channel] =
+            timer_new_ns(QEMU_CLOCK_VIRTUAL, gpmi_wait_timer_cb, &s->wait_timer_ctx[channel]);
         s->wait[channel].dma_blocked = false;
         s->wait[channel].dma_channel = -1;
     }
 }
 
-static void gpmi_realize(DeviceState *dev, Error **errp)
-{
-    STMP3770GPMIState *s = STMP3770_GPMI(dev);
+static void gpmi_realize(DeviceState* dev, Error** errp) {
+    STMP3770GPMIState* s = STMP3770_GPMI(dev);
 
     if (s->nand_profile && strcmp(s->nand_profile, "legacy") &&
-        strcmp(s->nand_profile, "k9f1g08u0d-cs0") &&
-        strcmp(s->nand_profile, "h27u1g8f2b-cs0")) {
+        strcmp(s->nand_profile, "k9f1g08u0d-cs0") && strcmp(s->nand_profile, "h27u1g8f2b-cs0")) {
         error_setg(errp, "unknown NAND profile: %s", s->nand_profile);
         return;
     }
-    s->hynix_profile = s->nand_profile &&
-        !strcmp(s->nand_profile, "h27u1g8f2b-cs0");
-    s->single_chip_profile = s->hynix_profile || (s->nand_profile &&
-        !strcmp(s->nand_profile, "k9f1g08u0d-cs0"));
+    s->hynix_profile = s->nand_profile && !strcmp(s->nand_profile, "h27u1g8f2b-cs0");
+    s->single_chip_profile =
+        s->hynix_profile || (s->nand_profile && !strcmp(s->nand_profile, "k9f1g08u0d-cs0"));
 
     s->page_size = DEFAULT_PAGE_SIZE;
     s->pages_per_block = DEFAULT_PAGES_PER_BLOCK;
@@ -1609,14 +1479,13 @@ static void gpmi_realize(DeviceState *dev, Error **errp)
     s->total_size = s->block_size * s->num_blocks;
     s->page_buf_size = s->page_size + s->oob_size;
 
-    fprintf(stderr, "stmp3770-gpmi: NAND geometry: %u blocks × %u pages × %u bytes "
+    fprintf(stderr,
+            "stmp3770-gpmi: NAND geometry: %u blocks × %u pages × %u bytes "
             "(total %u MB), progress tracking enabled\n",
-            s->num_blocks, s->pages_per_block, s->page_size,
-            (s->total_size) >> 20);
+            s->num_blocks, s->pages_per_block, s->page_size, (s->total_size) >> 20);
 
     if (s->blk) {
-        uint64_t perm = BLK_PERM_CONSISTENT_READ | BLK_PERM_WRITE |
-                        BLK_PERM_RESIZE;
+        uint64_t perm = BLK_PERM_CONSISTENT_READ | BLK_PERM_WRITE | BLK_PERM_RESIZE;
         int64_t file_size;
         uint64_t read_size;
         bool has_appended_oob;
@@ -1631,8 +1500,7 @@ static void gpmi_realize(DeviceState *dev, Error **errp)
             return;
         }
         s->storage_file_size = file_size;
-        has_appended_oob =
-            gpmi_has_appended_oob_magic(s, s->storage_file_size);
+        has_appended_oob = gpmi_has_appended_oob_magic(s, s->storage_file_size);
 
         if (has_appended_oob) {
             s->storage_layout = GPMI_STORAGE_LAYOUT_APPENDED_OOB;
@@ -1648,16 +1516,14 @@ static void gpmi_realize(DeviceState *dev, Error **errp)
             read_size = MIN(s->storage_file_size, gpmi_data_area_size(s));
         }
 
-        fprintf(stderr, "stmp3770-gpmi: NAND image layout: %s (%" PRIu64
-                " bytes backing)\n",
-                s->storage_layout == GPMI_STORAGE_LAYOUT_INTERLEAVED_OOB ?
-                "interleaved-oob" : "appended-oob",
+        fprintf(stderr, "stmp3770-gpmi: NAND image layout: %s (%" PRIu64 " bytes backing)\n",
+                s->storage_layout == GPMI_STORAGE_LAYOUT_INTERLEAVED_OOB ? "interleaved-oob"
+                                                                         : "appended-oob",
                 s->storage_size);
 
         s->storage = blk_blockalign(s->blk, s->storage_size);
         memset(s->storage, 0xFF, s->storage_size);
-        if (read_size > 0 &&
-            blk_pread(s->blk, 0, read_size, s->storage, 0) < 0) {
+        if (read_size > 0 && blk_pread(s->blk, 0, read_size, s->storage, 0) < 0) {
             error_setg(errp, "stmp3770-gpmi: failed to read NAND image");
             return;
         }
@@ -1675,9 +1541,8 @@ static void gpmi_realize(DeviceState *dev, Error **errp)
     s->page_buf = g_malloc0(s->page_buf_size);
 }
 
-static void gpmi_unrealize(DeviceState *dev)
-{
-    STMP3770GPMIState *s = STMP3770_GPMI(dev);
+static void gpmi_unrealize(DeviceState* dev) {
+    STMP3770GPMIState* s = STMP3770_GPMI(dev);
     unsigned int channel;
 
     g_free(s->page_buf);
@@ -1704,12 +1569,10 @@ static void gpmi_unrealize(DeviceState *dev)
  * non-WRITE GPMI commands even when firmware leaves CTRL0.RUN clear.  Data
  * read/write events copy bytes between the DMA buffer and the GPMI data FIFO.
  */
-static int stmp3770_gpmi_dma_handler(STMP3770DMAState *dma,
-                                     int channel, STMP3770DMAEvent event,
-                                     void *buf, size_t len, void *opaque)
-{
-    STMP3770GPMIState *s = STMP3770_GPMI(opaque);
-    STMP3770DMAChannel *ch = &dma->ch[channel];
+static int stmp3770_gpmi_dma_handler(STMP3770DMAState* dma, int channel, STMP3770DMAEvent event,
+                                     void* buf, size_t len, void* opaque) {
+    STMP3770GPMIState* s = STMP3770_GPMI(opaque);
+    STMP3770DMAChannel* ch = &dma->ch[channel];
     int i;
 
     if (event == STMP3770_DMA_EVENT_PIO) {
@@ -1724,10 +1587,8 @@ static int stmp3770_gpmi_dma_handler(STMP3770DMAState *dma,
          *   word 4 -> PAYLOAD   (0x40)
          *   word 5 -> AUXILIARY (0x50)
          */
-        static const hwaddr pio_offsets[] = {
-            GPMI_CTRL0, GPMI_COMPARE, GPMI_ECCCTRL, GPMI_ECCCOUNT,
-            GPMI_PAYLOAD, GPMI_AUXILIARY
-        };
+        static const hwaddr pio_offsets[] = {GPMI_CTRL0,    GPMI_COMPARE, GPMI_ECCCTRL,
+                                             GPMI_ECCCOUNT, GPMI_PAYLOAD, GPMI_AUXILIARY};
         const int max_pio = ARRAY_SIZE(pio_offsets);
 
         /* Each descriptor's PIO data is independent; clear stale FIFO bytes. */
@@ -1744,9 +1605,8 @@ static int stmp3770_gpmi_dma_handler(STMP3770DMAState *dma,
             if (i < max_pio) {
                 gpmi_write(s, pio_offsets[i], ch->pio_words[i], 4);
             } else {
-                qemu_log_mask(LOG_UNIMP,
-                              "stmp3770-gpmi: unexpected PIO word %d = 0x%08x\n",
-                              i, ch->pio_words[i]);
+                qemu_log_mask(LOG_UNIMP, "stmp3770-gpmi: unexpected PIO word %d = 0x%08x\n", i,
+                              ch->pio_words[i]);
             }
         }
         if (nwords > 0) {
@@ -1761,7 +1621,7 @@ static int stmp3770_gpmi_dma_handler(STMP3770DMAState *dma,
     }
 
     if (event == STMP3770_DMA_EVENT_DATA_READ) {
-        uint8_t *dst = buf;
+        uint8_t* dst = buf;
         size_t n;
         if (!gpmi_nand_selected_present(s)) {
             memset(dst, 0xFF, len);
@@ -1780,11 +1640,10 @@ static int stmp3770_gpmi_dma_handler(STMP3770DMAState *dma,
     }
 
     if (event == STMP3770_DMA_EVENT_DATA_WRITE) {
-        const uint8_t *src = buf;
-        unsigned int mode = (s->ctrl0 >> GPMI_CTRL0_COMMAND_MODE_SHIFT) &
-                            GPMI_CTRL0_COMMAND_MODE_MASK;
-        unsigned int address = (s->ctrl0 >> GPMI_CTRL0_ADDRESS_SHIFT) &
-                               GPMI_CTRL0_ADDRESS_MASK;
+        const uint8_t* src = buf;
+        unsigned int mode =
+            (s->ctrl0 >> GPMI_CTRL0_COMMAND_MODE_SHIFT) & GPMI_CTRL0_COMMAND_MODE_MASK;
+        unsigned int address = (s->ctrl0 >> GPMI_CTRL0_ADDRESS_SHIFT) & GPMI_CTRL0_ADDRESS_MASK;
         uint32_t count = s->ctrl0 & GPMI_CTRL0_XFER_COUNT_MASK;
         unsigned int word_size = (s->ctrl0 & GPMI_CTRL0_WORD_LENGTH) ? 1 : 2;
         uint32_t word_count = count ? count : (1U << 16);
@@ -1795,10 +1654,8 @@ static int stmp3770_gpmi_dma_handler(STMP3770DMAState *dma,
             return len;
         }
 
-        if (mode == GPMI_COMMAND_MODE_WRITE &&
-            address == GPMI_ADDRESS_DATA &&
-            s->nand_cmd == NAND_CMD_PROGRAM_1ST &&
-            s->data_dir_write) {
+        if (mode == GPMI_COMMAND_MODE_WRITE && address == GPMI_ADDRESS_DATA &&
+            s->nand_cmd == NAND_CMD_PROGRAM_1ST && s->data_dir_write) {
             s->data_count = MIN(byte_count, s->page_buf_size);
         }
 
@@ -1811,17 +1668,14 @@ static int stmp3770_gpmi_dma_handler(STMP3770DMAState *dma,
     if (event == STMP3770_DMA_EVENT_SENSE) {
         unsigned int gpmi_channel = channel - s->dma_channel_base;
 
-        return gpmi_channel < 4 &&
-               (s->debug & (1U << (GPMI_DEBUG_SENSE_SHIFT + gpmi_channel)));
+        return gpmi_channel < 4 && (s->debug & (1U << (GPMI_DEBUG_SENSE_SHIFT + gpmi_channel)));
     }
 
     return 0;
 }
 
-static void stmp3770_gpmi_dma_completion_cb(STMP3770DMAState *dma,
-                                            int channel, void *opaque)
-{
-    STMP3770GPMIState *s = STMP3770_GPMI(opaque);
+static void stmp3770_gpmi_dma_completion_cb(STMP3770DMAState* dma, int channel, void* opaque) {
+    STMP3770GPMIState* s = STMP3770_GPMI(opaque);
     int gpmi_channel = channel - s->dma_channel_base;
 
     if (gpmi_channel < 0 || gpmi_channel >= STMP3770_GPMI_NUM_CS) {
@@ -1841,9 +1695,7 @@ static void stmp3770_gpmi_dma_completion_cb(STMP3770DMAState *dma,
     stmp3770_dma_complete_channel_command(dma, channel);
 }
 
-void stmp3770_gpmi_set_dma(STMP3770GPMIState *s, STMP3770DMAState *dma,
-                           int channel_base)
-{
+void stmp3770_gpmi_set_dma(STMP3770GPMIState* s, STMP3770DMAState* dma, int channel_base) {
     int i;
 
     s->dma = dma;
@@ -1854,28 +1706,24 @@ void stmp3770_gpmi_set_dma(STMP3770GPMIState *s, STMP3770DMAState *dma,
     }
 
     for (i = 0; i < 4; i++) {
-        stmp3770_dma_set_channel_handler(dma, channel_base + i,
-                                         stmp3770_gpmi_dma_handler, s);
+        stmp3770_dma_set_channel_handler(dma, channel_base + i, stmp3770_gpmi_dma_handler, s);
         stmp3770_dma_set_channel_sense_capable(dma, channel_base + i, true);
-        stmp3770_dma_set_channel_completion_callback(
-            dma, channel_base + i, stmp3770_gpmi_dma_completion_cb, s);
+        stmp3770_dma_set_channel_completion_callback(dma, channel_base + i,
+                                                     stmp3770_gpmi_dma_completion_cb, s);
     }
 }
 
-void stmp3770_gpmi_set_bch(STMP3770GPMIState *s, STMP3770BCHState *bch)
-{
+void stmp3770_gpmi_set_bch(STMP3770GPMIState* s, STMP3770BCHState* bch) {
     s->bch = bch;
 }
 
-void stmp3770_bch_set_hclk_rate(void *opaque, uint32_t hclk_hz)
-{
-    STMP3770BCHState *s = STMP3770_BCH(opaque);
+void stmp3770_bch_set_hclk_rate(void* opaque, uint32_t hclk_hz) {
+    STMP3770BCHState* s = STMP3770_BCH(opaque);
 
     s->hclk_hz = hclk_hz;
 }
 
-void stmp3770_gpmi_set_gpmi_rate(STMP3770GPMIState *s, uint32_t gpmi_hz)
-{
+void stmp3770_gpmi_set_gpmi_rate(STMP3770GPMIState* s, uint32_t gpmi_hz) {
     unsigned int channel;
 
     s->gpmi_clk_hz = gpmi_hz;
@@ -1886,14 +1734,13 @@ void stmp3770_gpmi_set_gpmi_rate(STMP3770GPMIState *s, uint32_t gpmi_hz)
     }
 }
 
-static int gpmi_post_load(void *opaque, int version_id)
-{
-    STMP3770GPMIState *s = STMP3770_GPMI(opaque);
+static int gpmi_post_load(void* opaque, int version_id) {
+    STMP3770GPMIState* s = STMP3770_GPMI(opaque);
     unsigned int i;
 
     if (version_id < 4) {
         s->nand_status = gpmi_nand_ready_status(s);
-        }
+    }
 
     if (version_id < 3) {
         unsigned int old_count = MIN(s->fifo_count, ARRAY_SIZE(s->fifo));
@@ -1923,7 +1770,7 @@ static const VMStateDescription vmstate_gpmi = {
     .version_id = 4,
     .minimum_version_id = 1,
     .post_load = gpmi_post_load,
-    .fields = (const VMStateField[]) {
+    .fields = (const VMStateField[]){
         VMSTATE_UINT32(ctrl0, STMP3770GPMIState),
         VMSTATE_UINT32(compare, STMP3770GPMIState),
         VMSTATE_UINT32(eccctrl, STMP3770GPMIState),
@@ -1950,25 +1797,21 @@ static const VMStateDescription vmstate_gpmi = {
         VMSTATE_UINT32(data_count, STMP3770GPMIState),
         VMSTATE_UINT32(data_ptr, STMP3770GPMIState),
         VMSTATE_BOOL(data_dir_write, STMP3770GPMIState),
-        VMSTATE_VBUFFER_ALLOC_UINT32(page_buf, STMP3770GPMIState, 0, NULL,
-                                     page_buf_size),
+        VMSTATE_VBUFFER_ALLOC_UINT32(page_buf, STMP3770GPMIState, 0, NULL, page_buf_size),
         VMSTATE_UINT64(page_read_cnt, STMP3770GPMIState),
         VMSTATE_UINT64(page_write_cnt, STMP3770GPMIState),
         VMSTATE_UINT64(block_erase_cnt, STMP3770GPMIState),
         VMSTATE_UINT64(ecc_complete_cnt, STMP3770GPMIState),
         VMSTATE_UINT8_V(nand_status, STMP3770GPMIState, 4),
-        VMSTATE_END_OF_LIST()
-    }
-};
+        VMSTATE_END_OF_LIST()}};
 
 static const Property gpmi_properties[] = {
     DEFINE_PROP_DRIVE("drive", STMP3770GPMIState, blk),
     DEFINE_PROP_STRING("nand-profile", STMP3770GPMIState, nand_profile),
 };
 
-static void gpmi_class_init(ObjectClass *oc, const void *data)
-{
-    DeviceClass *dc = DEVICE_CLASS(oc);
+static void gpmi_class_init(ObjectClass* oc, const void* data) {
+    DeviceClass* dc = DEVICE_CLASS(oc);
 
     dc->realize = gpmi_realize;
     dc->unrealize = gpmi_unrealize;
@@ -1978,22 +1821,20 @@ static void gpmi_class_init(ObjectClass *oc, const void *data)
 }
 
 static const TypeInfo gpmi_type_info = {
-    .name          = TYPE_STMP3770_GPMI,
-    .parent        = TYPE_SYS_BUS_DEVICE,
+    .name = TYPE_STMP3770_GPMI,
+    .parent = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(STMP3770GPMIState),
     .instance_init = gpmi_init,
-    .class_init    = gpmi_class_init,
+    .class_init = gpmi_class_init,
 };
 
 /* BCH implementation */
 
-static uint64_t bch_read(void *opaque, hwaddr offset, unsigned size)
-{
-    STMP3770BCHState *s = STMP3770_BCH(opaque);
+static uint64_t bch_read(void* opaque, hwaddr offset, unsigned size) {
+    STMP3770BCHState* s = STMP3770_BCH(opaque);
 
     if (size != 4) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-bch: unsupported read size %u\n", size);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-bch: unsupported read size %u\n", size);
         return 0;
     }
 
@@ -2017,22 +1858,18 @@ static uint64_t bch_read(void *opaque, hwaddr offset, unsigned size)
         return BCH_VERSION_VALUE;
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-bch: read from unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-bch: read from unimplemented offset " HWADDR_FMT_plx "\n", offset);
         return 0;
     }
 }
 
-static void bch_write(void *opaque, hwaddr offset,
-                      uint64_t value, unsigned size)
-{
-    STMP3770BCHState *s = STMP3770_BCH(opaque);
+static void bch_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
+    STMP3770BCHState* s = STMP3770_BCH(opaque);
     int sct = (offset >> 2) & 3;
     hwaddr base = offset & ~0xC;
 
     if (size != 4) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-bch: unsupported write size %u\n", size);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-bch: unsupported write size %u\n", size);
         return;
     }
 
@@ -2040,15 +1877,14 @@ static void bch_write(void *opaque, hwaddr offset,
     case BCH_CTRL:
         switch (sct) {
         case 0:
-            s->ctrl = (s->ctrl & BCH_CTRL_IRQ_STATUS_MASK) |
-                      ((uint32_t)value & BCH_CTRL_CONFIG_MASK);
+            s->ctrl =
+                (s->ctrl & BCH_CTRL_IRQ_STATUS_MASK) | ((uint32_t)value & BCH_CTRL_CONFIG_MASK);
             break;
         case 1:
             s->ctrl |= (uint32_t)value & BCH_CTRL_CONFIG_MASK;
             break;
         case 2:
-            s->ctrl &= ~((uint32_t)value &
-                         (BCH_CTRL_CONFIG_MASK | BCH_CTRL_IRQ_STATUS_MASK));
+            s->ctrl &= ~((uint32_t)value & (BCH_CTRL_CONFIG_MASK | BCH_CTRL_IRQ_STATUS_MASK));
             break;
         case 3:
             s->ctrl ^= (uint32_t)value & BCH_CTRL_CONFIG_MASK;
@@ -2081,8 +1917,7 @@ static void bch_write(void *opaque, hwaddr offset,
         break;
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-bch: write to unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-bch: write to unimplemented offset " HWADDR_FMT_plx "\n", offset);
         break;
     }
 }
@@ -2091,15 +1926,15 @@ static const MemoryRegionOps bch_ops = {
     .read = bch_read,
     .write = bch_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid = {
-        .min_access_size = 1,
-        .max_access_size = 4,
-    },
+    .valid =
+        {
+            .min_access_size = 1,
+            .max_access_size = 4,
+        },
 };
 
-static void bch_reset(DeviceState *dev)
-{
-    STMP3770BCHState *s = STMP3770_BCH(dev);
+static void bch_reset(DeviceState* dev) {
+    STMP3770BCHState* s = STMP3770_BCH(dev);
 
     s->ctrl = BCH_CTRL_SFTRST | BCH_CTRL_CLKGATE | BCH_CTRL_AHBM_SFTRST;
     s->status0 = BCH_STATUS0_RESET_VALUE;
@@ -2108,20 +1943,17 @@ static void bch_reset(DeviceState *dev)
     qemu_set_irq(s->irq, false);
 }
 
-static void bch_init(Object *obj)
-{
-    STMP3770BCHState *s = STMP3770_BCH(obj);
-    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
+static void bch_init(Object* obj) {
+    STMP3770BCHState* s = STMP3770_BCH(obj);
+    SysBusDevice* sbd = SYS_BUS_DEVICE(obj);
 
-    memory_region_init_io(&s->iomem, obj, &bch_ops, s,
-                          TYPE_STMP3770_BCH, 0x2000);
+    memory_region_init_io(&s->iomem, obj, &bch_ops, s, TYPE_STMP3770_BCH, 0x2000);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
 }
 
-static int bch_post_load(void *opaque, int version_id)
-{
-    STMP3770BCHState *s = STMP3770_BCH(opaque);
+static int bch_post_load(void* opaque, int version_id) {
+    STMP3770BCHState* s = STMP3770_BCH(opaque);
 
     bch_update_irq(s);
     return 0;
@@ -2132,34 +1964,27 @@ static const VMStateDescription vmstate_bch = {
     .version_id = 3,
     .minimum_version_id = 1,
     .post_load = bch_post_load,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT32(ctrl, STMP3770BCHState),
-        VMSTATE_UINT32(status0, STMP3770BCHState),
-        VMSTATE_UINT32(status1, STMP3770BCHState),
-        VMSTATE_UINT32_V(debug0, STMP3770BCHState, 2),
-        VMSTATE_UINT32_V(hclk_hz, STMP3770BCHState, 3),
-        VMSTATE_END_OF_LIST()
-    }
-};
+    .fields = (const VMStateField[]){
+        VMSTATE_UINT32(ctrl, STMP3770BCHState), VMSTATE_UINT32(status0, STMP3770BCHState),
+        VMSTATE_UINT32(status1, STMP3770BCHState), VMSTATE_UINT32_V(debug0, STMP3770BCHState, 2),
+        VMSTATE_UINT32_V(hclk_hz, STMP3770BCHState, 3), VMSTATE_END_OF_LIST()}};
 
-static void bch_class_init(ObjectClass *oc, const void *data)
-{
-    DeviceClass *dc = DEVICE_CLASS(oc);
+static void bch_class_init(ObjectClass* oc, const void* data) {
+    DeviceClass* dc = DEVICE_CLASS(oc);
 
     device_class_set_legacy_reset(dc, bch_reset);
     dc->vmsd = &vmstate_bch;
 }
 
 static const TypeInfo bch_type_info = {
-    .name          = TYPE_STMP3770_BCH,
-    .parent        = TYPE_SYS_BUS_DEVICE,
+    .name = TYPE_STMP3770_BCH,
+    .parent = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(STMP3770BCHState),
     .instance_init = bch_init,
-    .class_init    = bch_class_init,
+    .class_init = bch_class_init,
 };
 
-static void gpmi_register_types(void)
-{
+static void gpmi_register_types(void) {
     type_register_static(&gpmi_type_info);
     type_register_static(&bch_type_info);
 }

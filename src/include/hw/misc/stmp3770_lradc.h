@@ -31,11 +31,11 @@
 OBJECT_DECLARE_SIMPLE_TYPE(STMP3770LRADCState, STMP3770_LRADC)
 
 typedef struct STMP3770PWMState STMP3770PWMState;
-typedef void (*STMP3770BatteryFn)(void *opaque, uint32_t scaled_value);
-void stmp3770_lradc_set_battery_sink(STMP3770LRADCState *s,
-                                   STMP3770BatteryFn callback, void *opaque);
+typedef void (*STMP3770BatteryFn)(void* opaque, uint32_t scaled_value);
+void stmp3770_lradc_set_battery_sink(STMP3770LRADCState* s, STMP3770BatteryFn callback,
+                                     void* opaque);
 
-void stmp3770_lradc_set_pwm(STMP3770LRADCState *s, STMP3770PWMState *pwm);
-void stmp3770_lradc_set_touch_detect(STMP3770LRADCState *s, bool detect);
+void stmp3770_lradc_set_pwm(STMP3770LRADCState* s, STMP3770PWMState* pwm);
+void stmp3770_lradc_set_touch_detect(STMP3770LRADCState* s, bool detect);
 
 #endif /* HW_MISC_STMP3770_LRADC_H */

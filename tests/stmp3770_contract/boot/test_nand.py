@@ -2,7 +2,6 @@ import re
 import struct
 
 import pytest
-
 from framework.machine import with_machine
 from helpers.images import build_nand_boot_image, build_sb_image
 
@@ -23,14 +22,14 @@ async def test_nand_boot_contract(tmp_path):
     try:
         async with with_machine(
             [
-                "-M", "stmp3770,boot-lcd-rs=1,boot-lcd-data=0xC",
-                "-drive", f"if=none,format=raw,file={nand_path}",
+                "-M",
+                "stmp3770,boot-lcd-rs=1,boot-lcd-data=0xC",
+                "-drive",
+                f"if=none,format=raw,file={nand_path}",
             ]
         ) as machine:
             loaded = await machine.readl(0x00001000)
-            assert loaded == 0xDEADBEEF, (
-                f"NAND boot did not load SB payload: got 0x{loaded:x}"
-            )
+            assert loaded == 0xDEADBEEF, f"NAND boot did not load SB payload: got 0x{loaded:x}"
             assert re.search(
                 r"NCB found in block 0",
                 machine.stderr,

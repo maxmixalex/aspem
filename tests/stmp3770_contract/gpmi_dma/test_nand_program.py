@@ -67,10 +67,14 @@ def backing(path: Path, row: int, pages: int = 1) -> bytes:
     ],
 )
 async def test_chip_profiles(profile: str, expected: str, single: bool) -> None:
-    async with with_machine([
-        "-global", "stmp3770-gpmi.nand-profile=" + profile,
-        "-global", "stmp3770-digctl.chip-id=0x37b00002",
-    ]) as machine:
+    async with with_machine(
+        [
+            "-global",
+            "stmp3770-gpmi.nand-profile=" + profile,
+            "-global",
+            "stmp3770-digctl.chip-id=0x37b00002",
+        ]
+    ) as machine:
         assert await machine.readl(0x8001C310) == 0x37B00002
         await machine.writel(0x8001C310, 0xFFFFFFFF)
         assert await machine.readl(0x8001C310) == 0x37B00002
@@ -114,9 +118,12 @@ async def test_nand_requires_erase_and_persists_data_and_oob(tmp_path: Path) -> 
     fresh = bytes((i * 7 + 0xC3) & 255 for i in range(PAGE_BYTES))
     combined = bytes(a & b for a, b in zip(first, mask, strict=True))
     args = [
-        "-global", "stmp3770-gpmi.nand-profile=h27u1g8f2b-cs0",
-        "-global", "stmp3770-digctl.chip-id=0x37b00002",
-        "-drive", f"if=none,format=raw,file={nand}",
+        "-global",
+        "stmp3770-gpmi.nand-profile=h27u1g8f2b-cs0",
+        "-global",
+        "stmp3770-digctl.chip-id=0x37b00002",
+        "-drive",
+        f"if=none,format=raw,file={nand}",
     ]
     async with with_machine(args) as machine:
         await machine.writel(GPMI, BYTE)

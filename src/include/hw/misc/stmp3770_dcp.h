@@ -14,6 +14,6 @@ OBJECT_DECLARE_SIMPLE_TYPE(STMP3770DCPState, STMP3770_DCP)
 
 typedef struct STMP3770OCOTPState STMP3770OCOTPState;
 
-void stmp3770_dcp_set_ocotp(STMP3770DCPState *s, STMP3770OCOTPState *ocotp);
+void stmp3770_dcp_set_ocotp(STMP3770DCPState* s, STMP3770OCOTPState* ocotp);
 
 #endif /* HW_MISC_STMP3770_DCP_H */

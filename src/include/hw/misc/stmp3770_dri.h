@@ -13,7 +13,6 @@
 #define TYPE_STMP3770_DRI "stmp3770-dri"
 OBJECT_DECLARE_SIMPLE_TYPE(STMP3770DRIState, STMP3770_DRI)
 
-void stmp3770_dri_set_dma(STMP3770DRIState *s, STMP3770DMAState *dma,
-                          int channel);
+void stmp3770_dri_set_dma(STMP3770DRIState* s, STMP3770DMAState* dma, int channel);
 
 #endif /* HW_MISC_STMP3770_DRI_H */

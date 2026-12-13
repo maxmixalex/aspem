@@ -1,6 +1,5 @@
 import pytest
-
-from framework.constants import APBX_BASE, ICOLL_BASE, SRAM_BASE
+from framework.constants import APBX_BASE, ICOLL_BASE
 from helpers.dma import (
     DMA_CHAIN,
     DMA_CMD_DMA_SENSE,
@@ -22,9 +21,7 @@ async def test_apbx_dma_64k_and_ahb_error_contract(machine):
     await machine.writel(APBX_BASE + 0x008, 0xC0000000)
 
     ok_descriptor = 0x00000500
-    await write_descriptor(
-        machine, ok_descriptor, 0, DMA_SEMAPHORE | DMA_CMD_DMA_WRITE, 0x00010000
-    )
+    await write_descriptor(machine, ok_descriptor, 0, DMA_SEMAPHORE | DMA_CMD_DMA_WRITE, 0x00010000)
 
     await machine.writel(0x00010000, 0xDEADBEEF)
     await machine.writel(apbx_ch2_nxtcmdar, ok_descriptor)
@@ -84,9 +81,7 @@ async def test_apbx_dma_sense_reserved_contract(machine):
         DMA_CMD_DMA_SENSE | DMA_CHAIN | DMA_IRQONCMPLT | DMA_SEMAPHORE,
         error_target,
     )
-    await write_descriptor(
-        machine, success_descriptor, 0, DMA_SEMAPHORE | DMA_IRQONCMPLT, 0
-    )
+    await write_descriptor(machine, success_descriptor, 0, DMA_SEMAPHORE | DMA_IRQONCMPLT, 0)
 
     await machine.writel(apbx_ch0_nxt, sense_descriptor)
     await machine.writel(apbx_ch0_sema, 1)
@@ -108,9 +103,7 @@ async def test_apbx_dma_sense_reserved_contract(machine):
         f"APBX COMMAND=3 reserved must not write to the BAR target: got 0x{target:x}"
     )
     sema = await machine.readl(apbx_ch0_sema)
-    assert sema == 0, (
-        f"APBX COMMAND=3 reserved must consume the semaphore: got 0x{sema:x}"
-    )
+    assert sema == 0, f"APBX COMMAND=3 reserved must consume the semaphore: got 0x{sema:x}"
     ctrl1 = await machine.readl(APBX_BASE + 0x010)
     assert (ctrl1 & 1) != 0, (
         f"APBX COMMAND=3 reserved must still honor IRQONCMPLT: ctrl1=0x{ctrl1:x}"

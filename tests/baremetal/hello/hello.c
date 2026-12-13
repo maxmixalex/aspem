@@ -3,20 +3,13 @@
  * Prints "Hello from STMP3770!" to Debug UART
  */
 
-
-
-
-
-
 #include "common/uart.h"
 void _start(void) __attribute__((section(".text.startup"), naked));
 
 void _start(void) {
-    __asm__ volatile (
-        "ldr sp, =0x00080000\n\t"
-        "bl init_uart\n\t"
-        "b .\n\t"
-    );
+    __asm__ volatile("ldr sp, =0x00080000\n\t"
+                     "bl init_uart\n\t"
+                     "b .\n\t");
 }
 
 void init_uart(void) {

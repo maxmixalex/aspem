@@ -15,13 +15,13 @@ def _write_u16le(buf: bytearray, offset: int, value: int):
 
 
 def _write_bytes(buf: bytearray, offset: int, data: bytes):
-    buf[offset:offset + len(data)] = data
+    buf[offset : offset + len(data)] = data
 
 
 def _pad_to_block(data: bytes) -> bytearray:
     blocks = math.ceil(len(data) / SB_BLOCK_SIZE)
     padded = bytearray(blocks * SB_BLOCK_SIZE)
-    padded[:len(data)] = data
+    padded[: len(data)] = data
     return padded
 
 
@@ -100,14 +100,7 @@ def build_sb_image(payload: bytes, load_addr: int, jump_addr: int, jump_arg: int
     section_iv = enc_payload[-16:]
     enc_jump_cmd = aes_cbc_encrypt(key, section_iv, bytes(jump_cmd))
 
-    return (
-        enc_header
-        + enc_sect_hdr
-        + enc_tag_cmd
-        + enc_load_cmd
-        + enc_payload
-        + enc_jump_cmd
-    )
+    return enc_header + enc_sect_hdr + enc_tag_cmd + enc_load_cmd + enc_payload + enc_jump_cmd
 
 
 def build_sb_fill_image(
@@ -177,7 +170,7 @@ def build_nand_boot_image(sb_image: bytes):
     fw_pages = math.ceil(len(sb_image) / page_size)
     fw_padded = bytearray(fw_pages * page_size)
     fw_padded[:] = b"\xff" * len(fw_padded)
-    fw_padded[:len(sb_image)] = sb_image
+    fw_padded[: len(sb_image)] = sb_image
 
     ncb = bytearray(page_size)
     ncb[:] = b"\xff" * page_size
@@ -220,9 +213,9 @@ def build_nand_boot_image(sb_image: bytes):
 
     nand_image = bytearray(3 * block_size)
     nand_image[:] = b"\xff" * len(nand_image)
-    nand_image[0 * block_size:0 * block_size + page_size] = ncb
-    nand_image[1 * block_size:1 * block_size + page_size] = ldlb
-    nand_image[2 * block_size:2 * block_size + len(fw_padded)] = fw_padded
+    nand_image[0 * block_size : 0 * block_size + page_size] = ncb
+    nand_image[1 * block_size : 1 * block_size + page_size] = ldlb
+    nand_image[2 * block_size : 2 * block_size + len(fw_padded)] = fw_padded
 
     return bytes(nand_image)
 

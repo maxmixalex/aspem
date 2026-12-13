@@ -52,7 +52,7 @@ uint64_t emu_profile_counts[EMU_PROF_NUM_EVENTS];
 uint64_t emu_profile_times_ns[EMU_PROF_NUM_EVENTS];
 EmuSvcHistEntry emu_svc_histogram[EMU_SVC_HIST_SIZE];
 
-#define STMP3770_BOARD_RAM_DEFAULT  (0)
+#define STMP3770_BOARD_RAM_DEFAULT (0)
 
 #define TYPE_STMP3770_BOARD MACHINE_TYPE_NAME("stmp3770")
 OBJECT_DECLARE_SIMPLE_TYPE(STMP3770BoardState, STMP3770_BOARD)
@@ -68,14 +68,14 @@ struct STMP3770BoardState {
     uint8_t boot_lcd_data;
 
     /* Optional SB image file for direct boot (bypasses boot media search). */
-    char *sb_image;
+    char* sb_image;
 
     /* Boot state machine state, exposed for introspection. */
     uint32_t boot_state;
     uint32_t boot_mode;
 
     /* Profiling timer and snapshot times. */
-    QEMUTimer *prof_timer;
+    QEMUTimer* prof_timer;
     int64_t prof_last_real;
     int64_t prof_last_virt;
 };
@@ -84,33 +84,33 @@ struct STMP3770BoardState {
 /* SB (Safe Boot) image parser — STMP3770 boot image format v1.x             */
 /* ------------------------------------------------------------------------- */
 
-#define SB_BLOCK_SIZE          16
-#define SB_SIGNATURE_STMP      0x504D5453  /* 'STMP' */
-#define SB_SIGNATURE_SGTL      0x7367746C  /* 'sgtl' */
+#define SB_BLOCK_SIZE 16
+#define SB_SIGNATURE_STMP 0x504D5453 /* 'STMP' */
+#define SB_SIGNATURE_SGTL 0x7367746C /* 'sgtl' */
 
 /* SB boot image header (see elftosb / u-boot mxsimage.h) */
 typedef struct QEMU_PACKED SBBootImageHeader {
     union {
-        uint8_t digest[20];     /* SHA1 of header (also CBC-MAC IV) */
+        uint8_t digest[20]; /* SHA1 of header (also CBC-MAC IV) */
         struct {
-            uint8_t iv[16];     /* CBC-MAC initialization vector */
+            uint8_t iv[16]; /* CBC-MAC initialization vector */
             uint8_t extra[4];
         };
     };
-    uint8_t  signature1[4];     /* 'STMP' */
-    uint8_t  major_version;
-    uint8_t  minor_version;
+    uint8_t signature1[4]; /* 'STMP' */
+    uint8_t major_version;
+    uint8_t minor_version;
     uint16_t flags;
-    uint32_t image_blocks;      /* total size in 16-byte blocks */
+    uint32_t image_blocks; /* total size in 16-byte blocks */
     uint32_t first_boot_tag_block;
     uint32_t first_boot_section_id;
     uint16_t key_count;
     uint16_t key_dictionary_block;
-    uint16_t header_blocks;     /* header size in 16-byte blocks */
+    uint16_t header_blocks; /* header size in 16-byte blocks */
     uint16_t section_count;
     uint16_t section_header_size;
-    uint8_t  padding0[2];
-    uint8_t  signature2[4];     /* 'sgtl' (v1.1+) */
+    uint8_t padding0[2];
+    uint8_t signature2[4]; /* 'sgtl' (v1.1+) */
     uint64_t timestamp_us;
     uint16_t product_version_major;
     uint16_t product_version_pad0;
@@ -125,31 +125,31 @@ typedef struct QEMU_PACKED SBBootImageHeader {
     uint16_t component_version_revision;
     uint16_t component_version_pad2;
     uint16_t drive_tag;
-    uint8_t  padding1[6];
+    uint8_t padding1[6];
 } SBBootImageHeader;
 
 QEMU_BUILD_BUG_MSG(sizeof(SBBootImageHeader) != 96, "SB header size mismatch");
 
 /* Key dictionary entry */
 typedef struct QEMU_PACKED SBKeyDictionaryKey {
-    uint8_t cbc_mac[SB_BLOCK_SIZE];  /* CBC-MAC of section headers */
-    uint8_t key[SB_BLOCK_SIZE];      /* AES key encrypted by image key */
+    uint8_t cbc_mac[SB_BLOCK_SIZE]; /* CBC-MAC of section headers */
+    uint8_t key[SB_BLOCK_SIZE];     /* AES key encrypted by image key */
 } SBKeyDictionaryKey;
 
 /* Section header */
 typedef struct QEMU_PACKED SBSectionsHeader {
     uint32_t section_number;
-    uint32_t section_offset;   /* offset in 16-byte blocks after TAG */
-    uint32_t section_size;     /* size in 16-byte blocks */
+    uint32_t section_offset; /* offset in 16-byte blocks after TAG */
+    uint32_t section_size;   /* size in 16-byte blocks */
     uint32_t section_flags;
 } SBSectionsHeader;
 
-#define SB_SECTION_FLAG_BOOTABLE  (1 << 0)
+#define SB_SECTION_FLAG_BOOTABLE (1 << 0)
 
 /* Boot command tags */
 enum {
-    ROM_NOP_CMD  = 0x00,
-    ROM_TAG_CMD  = 0x01,
+    ROM_NOP_CMD = 0x00,
+    ROM_TAG_CMD = 0x01,
     ROM_LOAD_CMD = 0x02,
     ROM_FILL_CMD = 0x03,
     ROM_JUMP_CMD = 0x04,
@@ -157,12 +157,12 @@ enum {
     ROM_MODE_CMD = 0x06,
 };
 
-#define ROM_TAG_CMD_FLAG_LAST_TAG  0x1
+#define ROM_TAG_CMD_FLAG_LAST_TAG 0x1
 
 /* Boot command (16 bytes) */
 typedef struct QEMU_PACKED SBCommand {
-    uint8_t  checksum;
-    uint8_t  tag;
+    uint8_t checksum;
+    uint8_t tag;
     uint16_t flags;
     uint32_t args[3];
 } SBCommand;
@@ -170,9 +170,7 @@ typedef struct QEMU_PACKED SBCommand {
 QEMU_BUILD_BUG_MSG(sizeof(SBCommand) != SB_BLOCK_SIZE, "SB command size mismatch");
 
 /* AES-128 CBC decrypt one block in-place */
-static void sb_aes_cbc_decrypt_block(const AES_KEY *key, const uint8_t *iv,
-                                     uint8_t *block)
-{
+static void sb_aes_cbc_decrypt_block(const AES_KEY* key, const uint8_t* iv, uint8_t* block) {
     uint8_t tmp[SB_BLOCK_SIZE];
     AES_decrypt(block, tmp, key);
     for (int i = 0; i < SB_BLOCK_SIZE; i++) {
@@ -182,9 +180,8 @@ static void sb_aes_cbc_decrypt_block(const AES_KEY *key, const uint8_t *iv,
 }
 
 /* AES-128 CBC decrypt a buffer in-place */
-static void sb_aes_cbc_decrypt(const AES_KEY *key, uint8_t *buf,
-                               uint32_t len, const uint8_t *iv_in)
-{
+static void sb_aes_cbc_decrypt(const AES_KEY* key, uint8_t* buf, uint32_t len,
+                               const uint8_t* iv_in) {
     uint8_t iv[SB_BLOCK_SIZE];
     uint8_t prev_ct[SB_BLOCK_SIZE];
 
@@ -199,9 +196,8 @@ static void sb_aes_cbc_decrypt(const AES_KEY *key, uint8_t *buf,
 }
 
 /* Get the image key from OCOTP CRYPTO_KEY or zeros for unencrypted boot */
-static void sb_get_image_key(STMP3770BoardState *s, uint8_t *key)
-{
-    STMP3770State *soc = &s->soc;
+static void sb_get_image_key(STMP3770BoardState* s, uint8_t* key) {
+    STMP3770State* soc = &s->soc;
     uint32_t enable_unencrypted = soc->ocotp->rom[0] & (1U << 4);
 
     if (enable_unencrypted || soc->ocotp->crypto[0] == 0) {
@@ -220,16 +216,16 @@ static void sb_get_image_key(STMP3770BoardState *s, uint8_t *key)
 
 /* ---- NCB/LDLB/DBBT NAND boot control block parsing ---- */
 
-#define NCB_FINGERPRINT1    0x504D5453  /* 'STMP' */
-#define NCB_FINGERPRINT2    0x2042434E  /* 'NCB ' */
-#define NCB_FINGERPRINT3    0x4E494252  /* 'RBIN' */
-#define LDLB_FINGERPRINT2   0x424C444C  /* 'LDLB' */
-#define LDLB_FINGERPRINT3   0x4C494252  /* 'RBIL' */
-#define DBBT_FINGERPRINT2   0x54424244  /* 'DBBT' */
-#define DBBT_FINGERPRINT3   0x44494252  /* 'RBID' */
+#define NCB_FINGERPRINT1 0x504D5453  /* 'STMP' */
+#define NCB_FINGERPRINT2 0x2042434E  /* 'NCB ' */
+#define NCB_FINGERPRINT3 0x4E494252  /* 'RBIN' */
+#define LDLB_FINGERPRINT2 0x424C444C /* 'LDLB' */
+#define LDLB_FINGERPRINT3 0x4C494252 /* 'RBIL' */
+#define DBBT_FINGERPRINT2 0x54424244 /* 'DBBT' */
+#define DBBT_FINGERPRINT3 0x44494252 /* 'RBID' */
 
-#define NCB_BOOT_SEARCH_BLOCKS  4   /* ROM searches blocks 0-3 for NCB */
-#define NCB_BOOT_READ_SIZE      2048 /* ROM reads first 2K of each page */
+#define NCB_BOOT_SEARCH_BLOCKS 4 /* ROM searches blocks 0-3 for NCB */
+#define NCB_BOOT_READ_SIZE 2048  /* ROM reads first 2K of each page */
 
 /*
  * NCB/LDLB/DBBT share a common 3-fingerprint layout (NCB_BootBlockStruct_t
@@ -238,19 +234,18 @@ static void sb_get_image_key(STMP3770BoardState *s, uint8_t *key)
  *
  * Layout:
  *   [0]   FingerPrint1 ('STMP')
- *   [4]   Block1 union (40 bytes): NCB timing+geometry / LDLB version+bitmap / DBBT bad-block counts
- *   [44]  FingerPrint2 ('NCB '/'LDLB'/'DBBT')
- *   [48]  Block2 union (80 bytes): NCB ECC config / LDLB firmware location / DBBT reserved
- *   [128] FingerPrint3 ('RBIN'/'RBIL'/'RBID')
+ *   [4]   Block1 union (40 bytes): NCB timing+geometry / LDLB version+bitmap / DBBT bad-block
+ * counts [44]  FingerPrint2 ('NCB '/'LDLB'/'DBBT') [48]  Block2 union (80 bytes): NCB ECC config /
+ * LDLB firmware location / DBBT reserved [128] FingerPrint3 ('RBIN'/'RBIL'/'RBID')
  */
 typedef struct QEMU_PACKED NCBBootBlock {
     uint32_t fingerprint1;
     union {
         struct QEMU_PACKED {
-            uint8_t  data_setup;
-            uint8_t  data_hold;
-            uint8_t  address_setup;
-            uint8_t  dsample_time;
+            uint8_t data_setup;
+            uint8_t data_hold;
+            uint8_t address_setup;
+            uint8_t dsample_time;
             uint32_t data_page_size;
             uint32_t total_page_size;
             uint32_t sectors_per_block;
@@ -325,10 +320,8 @@ QEMU_BUILD_BUG_MSG(sizeof(NCBBootBlock) != 132, "NCB boot block size mismatch");
  * Read the data portion of a NAND page from the GPMI storage backend.
  * Returns true on success, false if the page is out of range or no storage.
  */
-static bool stmp3770_nand_read_page(STMP3770GPMIState *gpmi,
-                                    uint32_t page_row,
-                                    uint8_t *buf, uint32_t max_len)
-{
+static bool stmp3770_nand_read_page(STMP3770GPMIState* gpmi, uint32_t page_row, uint8_t* buf,
+                                    uint32_t max_len) {
     uint64_t data_offset;
     uint32_t page_size;
 
@@ -361,23 +354,19 @@ static bool stmp3770_nand_read_page(STMP3770GPMIState *gpmi,
  * On success, fills in *ncb and returns the block index where it was found.
  * Returns -1 if not found.
  */
-static int stmp3770_boot_search_ncb(STMP3770GPMIState *gpmi,
-                                    NCBBootBlock *ncb)
-{
+static int stmp3770_boot_search_ncb(STMP3770GPMIState* gpmi, NCBBootBlock* ncb) {
     uint8_t page_data[NCB_BOOT_READ_SIZE];
 
     for (int block = 0; block < NCB_BOOT_SEARCH_BLOCKS; block++) {
         uint32_t page_row = (uint32_t)block * gpmi->pages_per_block;
 
-        if (!stmp3770_nand_read_page(gpmi, page_row, page_data,
-                                     sizeof(page_data))) {
+        if (!stmp3770_nand_read_page(gpmi, page_row, page_data, sizeof(page_data))) {
             continue;
         }
 
         memcpy(ncb, page_data, sizeof(*ncb));
 
-        if (ncb->fingerprint1 == NCB_FINGERPRINT1 &&
-            ncb->fingerprint2 == NCB_FINGERPRINT2 &&
+        if (ncb->fingerprint1 == NCB_FINGERPRINT1 && ncb->fingerprint2 == NCB_FINGERPRINT2 &&
             ncb->fingerprint3 == NCB_FINGERPRINT3) {
             return block;
         }
@@ -391,10 +380,7 @@ static int stmp3770_boot_search_ncb(STMP3770GPMIState *gpmi,
  * the block after the NCB block.  On success, fills in *ldlb and returns
  * the block index.  Returns -1 if not found.
  */
-static int stmp3770_boot_search_ldlb(STMP3770GPMIState *gpmi,
-                                     int ncb_block,
-                                     NCBBootBlock *ldlb)
-{
+static int stmp3770_boot_search_ldlb(STMP3770GPMIState* gpmi, int ncb_block, NCBBootBlock* ldlb) {
     uint8_t page_data[NCB_BOOT_READ_SIZE];
     int ldlb_block = ncb_block + 1;
     uint32_t page_row;
@@ -405,15 +391,13 @@ static int stmp3770_boot_search_ldlb(STMP3770GPMIState *gpmi,
 
     page_row = (uint32_t)ldlb_block * gpmi->pages_per_block;
 
-    if (!stmp3770_nand_read_page(gpmi, page_row, page_data,
-                                 sizeof(page_data))) {
+    if (!stmp3770_nand_read_page(gpmi, page_row, page_data, sizeof(page_data))) {
         return -1;
     }
 
     memcpy(ldlb, page_data, sizeof(*ldlb));
 
-    if (ldlb->fingerprint1 == NCB_FINGERPRINT1 &&
-        ldlb->fingerprint2 == LDLB_FINGERPRINT2 &&
+    if (ldlb->fingerprint1 == NCB_FINGERPRINT1 && ldlb->fingerprint2 == LDLB_FINGERPRINT2 &&
         ldlb->fingerprint3 == LDLB_FINGERPRINT3) {
         return ldlb_block;
     }
@@ -439,11 +423,9 @@ static int stmp3770_boot_search_ldlb(STMP3770GPMIState *gpmi,
  *
  * Returns true if a JUMP/CALL command set the entry point.
  */
-static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
-                                      uint8_t *data, uint32_t size,
-                                      hwaddr *entry)
-{
-    SBBootImageHeader *hdr;
+static bool stmp3770_sb_parse_execute(STMP3770BoardState* s, uint8_t* data, uint32_t size,
+                                      hwaddr* entry) {
+    SBBootImageHeader* hdr;
     AES_KEY aes_key;
     uint8_t image_key[SB_BLOCK_SIZE];
     uint8_t saved_iv[SB_BLOCK_SIZE];
@@ -455,7 +437,7 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
         return false;
     }
 
-    hdr = (SBBootImageHeader *)data;
+    hdr = (SBBootImageHeader*)data;
     total_blocks = size / SB_BLOCK_SIZE;
 
     /* Save the first 16 bytes (ciphertext) as the IV for section data
@@ -504,8 +486,7 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
 
         /* Decrypt section headers (immediately after the header) */
         off = hdr->header_blocks * SB_BLOCK_SIZE;
-        uint32_t sect_hdr_size = hdr->section_count * hdr->section_header_size
-                                 * SB_BLOCK_SIZE;
+        uint32_t sect_hdr_size = hdr->section_count * hdr->section_header_size * SB_BLOCK_SIZE;
         if (off + sect_hdr_size > size) {
             error_report("STMP3770 SB: section headers exceed image size");
             return false;
@@ -527,20 +508,17 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
     }
 
     if (hdr->image_blocks > total_blocks) {
-        error_report("STMP3770 SB: image_blocks %u > total %u",
-                     hdr->image_blocks, total_blocks);
+        error_report("STMP3770 SB: image_blocks %u > total %u", hdr->image_blocks, total_blocks);
         return false;
     }
 
-    info_report("STMP3770 SB: v%u.%u, %u blocks, %u sections, %u keys%s",
-                hdr->major_version, hdr->minor_version,
-                hdr->image_blocks, hdr->section_count, hdr->key_count,
+    info_report("STMP3770 SB: v%u.%u, %u blocks, %u sections, %u keys%s", hdr->major_version,
+                hdr->minor_version, hdr->image_blocks, hdr->section_count, hdr->key_count,
                 plaintext_header ? " (plaintext header)" : "");
 
     /* Section headers location */
     off = hdr_blocks * SB_BLOCK_SIZE;
-    uint32_t sect_hdr_size = hdr->section_count * hdr->section_header_size
-                             * SB_BLOCK_SIZE;
+    uint32_t sect_hdr_size = hdr->section_count * hdr->section_header_size * SB_BLOCK_SIZE;
     if (off + sect_hdr_size > size) {
         error_report("STMP3770 SB: section headers exceed image size");
         return false;
@@ -548,7 +526,7 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
     if (!plaintext_header) {
         sb_aes_cbc_decrypt(&aes_key, data + off, sect_hdr_size, sect_hdr_iv);
     }
-    SBSectionsHeader *sects = (SBSectionsHeader *)(data + off);
+    SBSectionsHeader* sects = (SBSectionsHeader*)(data + off);
 
     /*
      * For plaintext-header images, the key dictionary is encrypted with
@@ -576,7 +554,7 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
          * We only need to decrypt the second 16-byte block of each entry.
          */
         AES_set_decrypt_key(image_key, 128, &aes_key);
-        SBKeyDictionaryKey *kd = (SBKeyDictionaryKey *)(data + key_off);
+        SBKeyDictionaryKey* kd = (SBKeyDictionaryKey*)(data + key_off);
         for (uint16_t ki = 0; ki < hdr->key_count; ki++) {
             sb_aes_cbc_decrypt_block(&aes_key, saved_iv, kd[ki].key);
         }
@@ -596,7 +574,7 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
     bool jumped = false;
 
     for (uint16_t si = 0; si < hdr->section_count && !jumped; si++) {
-        SBSectionsHeader *sh = &sects[si];
+        SBSectionsHeader* sh = &sects[si];
         if (!(sh->section_flags & SB_SECTION_FLAG_BOOTABLE)) {
             continue;
         }
@@ -626,7 +604,7 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
 
         uint32_t cur_block = tag_block;
         while (cur_block < sect_end && !jumped) {
-            uint8_t *cmd_ptr = data + cur_block * SB_BLOCK_SIZE;
+            uint8_t* cmd_ptr = data + cur_block * SB_BLOCK_SIZE;
 
             /* Decrypt one command block */
             uint8_t prev_ct[SB_BLOCK_SIZE];
@@ -634,7 +612,7 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
             sb_aes_cbc_decrypt_block(&aes_key, cmd_iv, cmd_ptr);
             memcpy(cmd_iv, prev_ct, SB_BLOCK_SIZE);
 
-            SBCommand *cmd = (SBCommand *)cmd_ptr;
+            SBCommand* cmd = (SBCommand*)cmd_ptr;
 
             switch (cmd->tag) {
             case ROM_NOP_CMD:
@@ -662,20 +640,17 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
                 }
 
                 /* Decrypt load data in-place */
-                uint8_t *load_data = data + cur_block * SB_BLOCK_SIZE;
+                uint8_t* load_data = data + cur_block * SB_BLOCK_SIZE;
                 /* Save last ciphertext block before in-place decrypt
                  * overwrites it — it becomes the IV for the next command. */
                 uint8_t last_ct[SB_BLOCK_SIZE];
-                memcpy(last_ct, load_data + (num_blocks - 1) * SB_BLOCK_SIZE,
-                       SB_BLOCK_SIZE);
-                sb_aes_cbc_decrypt(&aes_key, load_data,
-                                   num_blocks * SB_BLOCK_SIZE, cmd_iv);
+                memcpy(last_ct, load_data + (num_blocks - 1) * SB_BLOCK_SIZE, SB_BLOCK_SIZE);
+                sb_aes_cbc_decrypt(&aes_key, load_data, num_blocks * SB_BLOCK_SIZE, cmd_iv);
                 memcpy(cmd_iv, last_ct, SB_BLOCK_SIZE);
 
                 /* Write data to target address */
-                address_space_write(&address_space_memory, addr,
-                                    MEMTXATTRS_UNSPECIFIED,
-                                    load_data, count);
+                address_space_write(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED, load_data,
+                                    count);
 
                 cur_block += num_blocks;
                 break;
@@ -690,8 +665,7 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
                 uint32_t pat_le = cpu_to_le32(pattern);
                 for (uint32_t i = 0; i < count; i += 4) {
                     uint32_t sz = (count - i < 4) ? (count - i) : 4;
-                    address_space_write(&address_space_memory, addr + i,
-                                        MEMTXATTRS_UNSPECIFIED,
+                    address_space_write(&address_space_memory, addr + i, MEMTXATTRS_UNSPECIFIED,
                                         &pat_le, sz);
                 }
                 cur_block++;
@@ -701,8 +675,7 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
             case ROM_JUMP_CMD: {
                 uint32_t addr = cmd->args[0];
                 uint32_t arg = cmd->args[2];
-                info_report("STMP3770 SB: JUMP to 0x%08x (r0=0x%08x)",
-                            addr, arg);
+                info_report("STMP3770 SB: JUMP to 0x%08x (r0=0x%08x)", addr, arg);
                 s->soc.cpu.env.regs[0] = arg;
                 *entry = addr;
                 jumped = true;
@@ -712,8 +685,7 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
             case ROM_CALL_CMD: {
                 uint32_t addr = cmd->args[0];
                 uint32_t arg = cmd->args[2];
-                info_report("STMP3770 SB: CALL 0x%08x (r0=0x%08x)",
-                            addr, arg);
+                info_report("STMP3770 SB: CALL 0x%08x (r0=0x%08x)", addr, arg);
                 /* For CALL, set r0 and jump — the called function is
                  * expected to return to the boot loader, but in QEMU
                  * we treat it like JUMP for simplicity. */
@@ -731,7 +703,8 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
 
             default:
                 error_report("STMP3770 SB: unknown command tag 0x%02x at "
-                             "block %u", cmd->tag, cur_block);
+                             "block %u",
+                             cmd->tag, cur_block);
                 jumped = true;
                 break;
             }
@@ -751,11 +724,8 @@ static bool stmp3770_sb_parse_execute(STMP3770BoardState *s,
  * ensuring all side effects (state transitions, IRQ updates) are
  * properly handled.
  */
-static void stmp3770_rom_write(MemoryRegion *mr, hwaddr offset,
-                               uint64_t value)
-{
-    memory_region_dispatch_write(mr, offset, value,
-                                 MO_32, MEMTXATTRS_UNSPECIFIED);
+static void stmp3770_rom_write(MemoryRegion* mr, hwaddr offset, uint64_t value) {
+    memory_region_dispatch_write(mr, offset, value, MO_32, MEMTXATTRS_UNSPECIFIED);
 }
 
 /*
@@ -780,19 +750,14 @@ static void stmp3770_rom_write(MemoryRegion *mr, hwaddr offset,
  *     - Enable alignment checking (SCTLR_A, bit 1)
  *     - Configure ARM926EJ-S control bits
  */
-static void stmp3770_rom_boot_init(void *opaque)
-{
-    STMP3770State *soc = opaque;
+static void stmp3770_rom_boot_init(void* opaque) {
+    STMP3770State* soc = opaque;
 
     /* Get memory regions for each device we need to write to */
-    MemoryRegion *rtc_mr = sysbus_mmio_get_region(
-        SYS_BUS_DEVICE(soc->rtc), 0);
-    MemoryRegion *pinctrl_mr = sysbus_mmio_get_region(
-        SYS_BUS_DEVICE(soc->pinctrl), 0);
-    MemoryRegion *power_mr = sysbus_mmio_get_region(
-        SYS_BUS_DEVICE(soc->power), 0);
-    MemoryRegion *ocotp_mr = sysbus_mmio_get_region(
-        SYS_BUS_DEVICE(soc->ocotp), 0);
+    MemoryRegion* rtc_mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(soc->rtc), 0);
+    MemoryRegion* pinctrl_mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(soc->pinctrl), 0);
+    MemoryRegion* power_mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(soc->power), 0);
+    MemoryRegion* ocotp_mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(soc->ocotp), 0);
 
     /*
      * 1. Reset handler: release peripheral soft-reset and clock gates.
@@ -830,7 +795,7 @@ static void stmp3770_rom_boot_init(void *opaque)
      * board reset callback invokes this initialization after device reset.
      */
     {
-        STMP3770UARTDebugState *uart = soc->uartdbg;
+        STMP3770UARTDebugState* uart = soc->uartdbg;
         uart->ibrd = 0x00D;
         uart->fbrd = 0x001;
         uart->lcr = 0x070;
@@ -854,16 +819,16 @@ static void stmp3770_rom_boot_init(void *opaque)
      * is modified in-place and hflags are rebuilt.
      */
     {
-        CPUARMState *env = &soc->cpu.env;
+        CPUARMState* env = &soc->cpu.env;
         uint64_t sctlr = env->cp15.sctlr_ns;
 
         /* Flush TLB (MCR p15, c8, c7, #0) */
         tlb_flush(CPU(&soc->cpu));
 
         /* Modify SCTLR: enable alignment checking, configure control bits */
-        sctlr |= SCTLR_A;          /* bit 1: alignment check enable */
-        sctlr &= 0x0005F3FFULL;    /* clear upper bits and reserved fields */
-        sctlr |= 0x00050078ULL;    /* set ARM926 control bits */
+        sctlr |= SCTLR_A;       /* bit 1: alignment check enable */
+        sctlr &= 0x0005F3FFULL; /* clear upper bits and reserved fields */
+        sctlr |= 0x00050078ULL; /* set ARM926 control bits */
         env->cp15.sctlr_ns = sctlr;
         arm_rebuild_hflags(env);
     }
@@ -871,9 +836,8 @@ static void stmp3770_rom_boot_init(void *opaque)
 
 /* Apply the existing ROM-style initialization after all devices have reset,
  * while guest CPUs are still paused. Snapshot restoration owns its state. */
-static void stmp3770_board_reset(MachineState *machine, ResetType type)
-{
-    STMP3770BoardState *s = STMP3770_BOARD(machine);
+static void stmp3770_board_reset(MachineState* machine, ResetType type) {
+    STMP3770BoardState* s = STMP3770_BOARD(machine);
 
     qemu_devices_reset(type);
     if (type != RESET_TYPE_SNAPSHOT_LOAD) {
@@ -922,23 +886,22 @@ typedef enum {
     STMP3770_BOOT_STATE_FAILED,
 } STMP3770BootState;
 
-static const char * const stmp3770_boot_mode_name[STMP3770_BOOT_MODE_MAX] = {
-    [STMP3770_BOOT_MODE_USB]         = "USB",
-    [STMP3770_BOOT_MODE_I2C]         = "I2C",
-    [STMP3770_BOOT_MODE_SPI1_FLASH]  = "SPI1 Flash",
-    [STMP3770_BOOT_MODE_SPI2_FLASH]  = "SPI2 Flash",
-    [STMP3770_BOOT_MODE_GPMI_ECC4]   = "GPMI ECC4",
-    [STMP3770_BOOT_MODE_JTAG_WAIT]   = "JTAG_WAIT",
+static const char* const stmp3770_boot_mode_name[STMP3770_BOOT_MODE_MAX] = {
+    [STMP3770_BOOT_MODE_USB] = "USB",
+    [STMP3770_BOOT_MODE_I2C] = "I2C",
+    [STMP3770_BOOT_MODE_SPI1_FLASH] = "SPI1 Flash",
+    [STMP3770_BOOT_MODE_SPI2_FLASH] = "SPI2 Flash",
+    [STMP3770_BOOT_MODE_GPMI_ECC4] = "GPMI ECC4",
+    [STMP3770_BOOT_MODE_JTAG_WAIT] = "JTAG_WAIT",
     [STMP3770_BOOT_MODE_SPI2_EEPROM] = "SPI2 EEPROM",
-    [STMP3770_BOOT_MODE_SSP1_MMC]    = "SSP1 MMC",
-    [STMP3770_BOOT_MODE_SSP2_MMC]    = "SSP2 MMC",
-    [STMP3770_BOOT_MODE_GPMI_ECC8]   = "GPMI ECC8",
-    [STMP3770_BOOT_MODE_RECOVERY]    = "Recovery",
-    [STMP3770_BOOT_MODE_UNKNOWN]     = "Unknown",
+    [STMP3770_BOOT_MODE_SSP1_MMC] = "SSP1 MMC",
+    [STMP3770_BOOT_MODE_SSP2_MMC] = "SSP2 MMC",
+    [STMP3770_BOOT_MODE_GPMI_ECC8] = "GPMI ECC8",
+    [STMP3770_BOOT_MODE_RECOVERY] = "Recovery",
+    [STMP3770_BOOT_MODE_UNKNOWN] = "Unknown",
 };
 
-static STMP3770BootMode stmp3770_boot_mode_from_bm(uint8_t bm)
-{
+static STMP3770BootMode stmp3770_boot_mode_from_bm(uint8_t bm) {
     switch (bm) {
     case 0x0:
         return STMP3770_BOOT_MODE_USB;
@@ -965,9 +928,8 @@ static STMP3770BootMode stmp3770_boot_mode_from_bm(uint8_t bm)
     }
 }
 
-static STMP3770BootMode stmp3770_boot_select(STMP3770BoardState *s)
-{
-    STMP3770State *soc = &s->soc;
+static STMP3770BootMode stmp3770_boot_select(STMP3770BoardState* s) {
+    STMP3770State* soc = &s->soc;
     uint32_t ocotp_rom0 = soc->ocotp->rom[0];
     uint32_t rtc_persistent1 = soc->rtc->persistent[1];
     bool force_recovery = rtc_persistent1 & 0x1;
@@ -992,39 +954,29 @@ static STMP3770BootMode stmp3770_boot_select(STMP3770BoardState *s)
     return stmp3770_boot_mode_from_bm(bm);
 }
 
-static STMP3770BootResult stmp3770_boot_load_usb(STMP3770BoardState *s,
-                                                 hwaddr *entry)
-{
+static STMP3770BootResult stmp3770_boot_load_usb(STMP3770BoardState* s, hwaddr* entry) {
     return STMP3770_BOOT_RESULT_FAILED;
 }
 
-static STMP3770BootResult stmp3770_boot_load_i2c(STMP3770BoardState *s,
-                                                 hwaddr *entry)
-{
+static STMP3770BootResult stmp3770_boot_load_i2c(STMP3770BoardState* s, hwaddr* entry) {
     return STMP3770_BOOT_RESULT_FAILED;
 }
 
-static STMP3770BootResult stmp3770_boot_load_spi(STMP3770BoardState *s,
-                                                 hwaddr *entry, int port)
-{
+static STMP3770BootResult stmp3770_boot_load_spi(STMP3770BoardState* s, hwaddr* entry, int port) {
     return STMP3770_BOOT_RESULT_FAILED;
 }
 
-static STMP3770BootResult stmp3770_boot_load_ssp(STMP3770BoardState *s,
-                                                 hwaddr *entry, int port)
-{
+static STMP3770BootResult stmp3770_boot_load_ssp(STMP3770BoardState* s, hwaddr* entry, int port) {
     return STMP3770_BOOT_RESULT_FAILED;
 }
 
-static STMP3770BootResult stmp3770_boot_load_gpmi(STMP3770BoardState *s,
-                                                  hwaddr *entry, bool ecc8)
-{
-    STMP3770GPMIState *gpmi = s->soc.gpmi;
+static STMP3770BootResult stmp3770_boot_load_gpmi(STMP3770BoardState* s, hwaddr* entry, bool ecc8) {
+    STMP3770GPMIState* gpmi = s->soc.gpmi;
     NCBBootBlock ncb, ldlb;
     int ncb_block, ldlb_block;
     uint32_t fw_start_sector, fw_sectors;
     uint32_t page_size, pages_per_block;
-    uint8_t *fw_data;
+    uint8_t* fw_data;
     uint32_t fw_size;
     uint32_t page_row;
     uint32_t copied;
@@ -1040,22 +992,19 @@ static STMP3770BootResult stmp3770_boot_load_gpmi(STMP3770BoardState *s,
     /* Step 1: Search for NCB in the first page of blocks 0-3. */
     ncb_block = stmp3770_boot_search_ncb(gpmi, &ncb);
     if (ncb_block < 0) {
-        info_report("STMP3770 boot: NCB not found in NAND blocks 0-%d",
-                    NCB_BOOT_SEARCH_BLOCKS - 1);
+        info_report("STMP3770 boot: NCB not found in NAND blocks 0-%d", NCB_BOOT_SEARCH_BLOCKS - 1);
         return STMP3770_BOOT_RESULT_FAILED;
     }
 
     info_report("STMP3770 boot: NCB found in block %d "
                 "(page_size=%u, sectors_per_block=%u, nands=%u)",
-                ncb_block, ncb.block1.ncb1.data_page_size,
-                ncb.block1.ncb1.sectors_per_block,
+                ncb_block, ncb.block1.ncb1.data_page_size, ncb.block1.ncb1.sectors_per_block,
                 ncb.block1.ncb1.number_of_nands);
 
     /* Step 2: Search for LDLB in the block after NCB. */
     ldlb_block = stmp3770_boot_search_ldlb(gpmi, ncb_block, &ldlb);
     if (ldlb_block < 0) {
-        info_report("STMP3770 boot: LDLB not found after NCB block %d",
-                    ncb_block);
+        info_report("STMP3770 boot: LDLB not found after NCB block %d", ncb_block);
         return STMP3770_BOOT_RESULT_FAILED;
     }
 
@@ -1102,11 +1051,10 @@ static STMP3770BootResult stmp3770_boot_load_gpmi(STMP3770BoardState *s,
         uint32_t sector_idx = fw_start_sector + i;
         page_row = sector_idx << sector_to_page_shift;
 
-        if (!stmp3770_nand_read_page(gpmi, page_row,
-                                     fw_data + copied,
-                                     fw_size - copied)) {
+        if (!stmp3770_nand_read_page(gpmi, page_row, fw_data + copied, fw_size - copied)) {
             warn_report("STMP3770 boot: failed to read firmware page %u "
-                        "(sector %u)", page_row, sector_idx);
+                        "(sector %u)",
+                        page_row, sector_idx);
             g_free(fw_data);
             return STMP3770_BOOT_RESULT_FAILED;
         }
@@ -1117,8 +1065,7 @@ static STMP3770BootResult stmp3770_boot_load_gpmi(STMP3770BoardState *s,
         }
     }
 
-    info_report("STMP3770 boot: loaded %u bytes of firmware from NAND",
-                copied);
+    info_report("STMP3770 boot: loaded %u bytes of firmware from NAND", copied);
 
     /* Step 4: Parse and execute the SB image. */
     bool ok = stmp3770_sb_parse_execute(s, fw_data, copied, entry);
@@ -1134,28 +1081,24 @@ static STMP3770BootResult stmp3770_boot_load_gpmi(STMP3770BoardState *s,
  * which is useful for testing the boot loader path without a full boot
  * media image.
  */
-static STMP3770BootResult stmp3770_boot_load_sb_file(STMP3770BoardState *s,
-                                                     hwaddr *entry)
-{
-    g_autofree char *path = NULL;
+static STMP3770BootResult stmp3770_boot_load_sb_file(STMP3770BoardState* s, hwaddr* entry) {
+    g_autofree char* path = NULL;
     gsize size;
-    GError *err = NULL;
-    uint8_t *data;
+    GError* err = NULL;
+    uint8_t* data;
 
     if (!s->sb_image) {
         return STMP3770_BOOT_RESULT_FAILED;
     }
 
     path = g_strdup(s->sb_image);
-    if (!g_file_get_contents(path, (gchar **)&data, &size, &err)) {
-        warn_report("STMP3770 boot: could not read SB image '%s': %s",
-                    path, err->message);
+    if (!g_file_get_contents(path, (gchar**)&data, &size, &err)) {
+        warn_report("STMP3770 boot: could not read SB image '%s': %s", path, err->message);
         g_error_free(err);
         return STMP3770_BOOT_RESULT_FAILED;
     }
 
-    info_report("STMP3770 boot: loading SB image '%s' (%lu bytes)",
-                path, (unsigned long)size);
+    info_report("STMP3770 boot: loading SB image '%s' (%lu bytes)", path, (unsigned long)size);
 
     bool ok = stmp3770_sb_parse_execute(s, data, size, entry);
     g_free(data);
@@ -1163,9 +1106,7 @@ static STMP3770BootResult stmp3770_boot_load_sb_file(STMP3770BoardState *s,
     return ok ? STMP3770_BOOT_RESULT_LOADED : STMP3770_BOOT_RESULT_FAILED;
 }
 
-static STMP3770BootResult stmp3770_boot_load(STMP3770BoardState *s,
-                                             hwaddr *entry)
-{
+static STMP3770BootResult stmp3770_boot_load(STMP3770BoardState* s, hwaddr* entry) {
     STMP3770BootMode mode = s->boot_mode;
 
     /* Direct SB image loading takes priority over boot media search */
@@ -1201,15 +1142,13 @@ static STMP3770BootResult stmp3770_boot_load(STMP3770BoardState *s,
     }
 }
 
-static STMP3770BootResult stmp3770_boot_run(STMP3770BoardState *s)
-{
+static STMP3770BootResult stmp3770_boot_run(STMP3770BoardState* s) {
     hwaddr entry = STMP3770_SRAM_ADDR;
 
     s->boot_state = STMP3770_BOOT_STATE_INIT;
     s->boot_state = STMP3770_BOOT_STATE_SELECT;
     s->boot_mode = stmp3770_boot_select(s);
-    info_report("STMP3770 boot: selected mode %s",
-                stmp3770_boot_mode_name[s->boot_mode]);
+    info_report("STMP3770 boot: selected mode %s", stmp3770_boot_mode_name[s->boot_mode]);
     s->boot_state = STMP3770_BOOT_STATE_PORT_INIT;
     s->boot_state = STMP3770_BOOT_STATE_LOAD;
 
@@ -1226,99 +1165,87 @@ static STMP3770BootResult stmp3770_boot_run(STMP3770BoardState *s)
     return result;
 }
 
-static void stmp3770_board_get_boot_lcd_rs(Object *obj, Visitor *v,
-                                           const char *name, void *opaque,
-                                           Error **errp)
-{
-    STMP3770BoardState *s = STMP3770_BOARD(obj);
+static void stmp3770_board_get_boot_lcd_rs(Object* obj, Visitor* v, const char* name, void* opaque,
+                                           Error** errp) {
+    STMP3770BoardState* s = STMP3770_BOARD(obj);
     uint8_t value = s->boot_lcd_rs;
 
     visit_type_uint8(v, name, &value, errp);
 }
 
-static void stmp3770_board_set_boot_lcd_rs(Object *obj, Visitor *v,
-                                           const char *name, void *opaque,
-                                           Error **errp)
-{
-    STMP3770BoardState *s = STMP3770_BOARD(obj);
+static void stmp3770_board_set_boot_lcd_rs(Object* obj, Visitor* v, const char* name, void* opaque,
+                                           Error** errp) {
+    STMP3770BoardState* s = STMP3770_BOARD(obj);
 
     visit_type_uint8(v, name, &s->boot_lcd_rs, errp);
 }
 
-static void stmp3770_board_get_boot_lcd_data(Object *obj, Visitor *v,
-                                             const char *name, void *opaque,
-                                             Error **errp)
-{
-    STMP3770BoardState *s = STMP3770_BOARD(obj);
+static void stmp3770_board_get_boot_lcd_data(Object* obj, Visitor* v, const char* name,
+                                             void* opaque, Error** errp) {
+    STMP3770BoardState* s = STMP3770_BOARD(obj);
     uint8_t value = s->boot_lcd_data;
 
     visit_type_uint8(v, name, &value, errp);
 }
 
-static void stmp3770_board_set_boot_lcd_data(Object *obj, Visitor *v,
-                                             const char *name, void *opaque,
-                                             Error **errp)
-{
-    STMP3770BoardState *s = STMP3770_BOARD(obj);
+static void stmp3770_board_set_boot_lcd_data(Object* obj, Visitor* v, const char* name,
+                                             void* opaque, Error** errp) {
+    STMP3770BoardState* s = STMP3770_BOARD(obj);
 
     visit_type_uint8(v, name, &s->boot_lcd_data, errp);
 }
 
-static char *stmp3770_board_get_sb_image(Object *obj, Error **errp)
-{
-    STMP3770BoardState *s = STMP3770_BOARD(obj);
+static char* stmp3770_board_get_sb_image(Object* obj, Error** errp) {
+    STMP3770BoardState* s = STMP3770_BOARD(obj);
 
     return g_strdup(s->sb_image);
 }
 
-static void stmp3770_board_set_sb_image(Object *obj, const char *value,
-                                        Error **errp)
-{
-    STMP3770BoardState *s = STMP3770_BOARD(obj);
+static void stmp3770_board_set_sb_image(Object* obj, const char* value, Error** errp) {
+    STMP3770BoardState* s = STMP3770_BOARD(obj);
 
     g_free(s->sb_image);
     s->sb_image = g_strdup(value);
 }
 
-static void stmp3770_profile_dump(void *opaque)
-{
-    STMP3770BoardState *s = opaque;
+static void stmp3770_profile_dump(void* opaque) {
+    STMP3770BoardState* s = opaque;
     int64_t real_now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
     int64_t virt_now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     int64_t real_dt = real_now - s->prof_last_real;
     int64_t virt_dt = virt_now - s->prof_last_virt;
     double speed = real_dt > 0 ? (double)virt_dt / (double)real_dt : 0.0;
-    const char *names[EMU_PROF_NUM_EVENTS] = {
-        [EMU_PROF_ICOLL_TICK]      = "icoll",
-        [EMU_PROF_PWM_TICK]        = "pwm",
-        [EMU_PROF_TIMROT_TICK]     = "timrot",
-        [EMU_PROF_TIMROT_ROTARY]   = "rotary",
-        [EMU_PROF_DMA_RUN]         = "dma",
-        [EMU_PROF_LCDIF_REFRESH]   = "lcdif",
-        [EMU_PROF_FP_RENDER]       = "fp_render",
-        [EMU_PROF_GPMI_WAIT]       = "gpmi_wait",
-        [EMU_PROF_GPMI_TRANSFER]   = "gpmi_tx",
-        [EMU_PROF_GPMI_DATA]       = "gpmi_data",
-        [EMU_PROF_PINCTRL_KEY]     = "pinctrl_key",
-        [EMU_PROF_USB_FRINDEX]     = "usb_frindex",
-        [EMU_PROF_USB_GPTIMER]     = "usb_gptimer",
-        [EMU_PROF_USB_OTG1MS]      = "usb_otg1ms",
-        [EMU_PROF_USB_PORTRESET]   = "usb_portreset",
-        [EMU_PROF_USB_IRQ]         = "usb_irq",
-        [EMU_PROF_ARM_EXCEPTION]   = "arm_except",
-        [EMU_PROF_DATA_ABORT]      = "data_abort",
-        [EMU_PROF_PREFETCH_ABORT]  = "prefetch_abort",
-        [EMU_PROF_EXCP_SVC]        = "excp_svc",
-        [EMU_PROF_EXCP_IRQ]        = "excp_irq",
-        [EMU_PROF_EXCP_FIQ]        = "excp_fiq",
-        [EMU_PROF_EXCP_UDEF]       = "excp_udef",
-        [EMU_PROF_EXCP_BKPT]       = "excp_bkpt",
-        [EMU_PROF_EXCP_OTHER]      = "excp_other",
+    const char* names[EMU_PROF_NUM_EVENTS] = {
+        [EMU_PROF_ICOLL_TICK] = "icoll",
+        [EMU_PROF_PWM_TICK] = "pwm",
+        [EMU_PROF_TIMROT_TICK] = "timrot",
+        [EMU_PROF_TIMROT_ROTARY] = "rotary",
+        [EMU_PROF_DMA_RUN] = "dma",
+        [EMU_PROF_LCDIF_REFRESH] = "lcdif",
+        [EMU_PROF_FP_RENDER] = "fp_render",
+        [EMU_PROF_GPMI_WAIT] = "gpmi_wait",
+        [EMU_PROF_GPMI_TRANSFER] = "gpmi_tx",
+        [EMU_PROF_GPMI_DATA] = "gpmi_data",
+        [EMU_PROF_PINCTRL_KEY] = "pinctrl_key",
+        [EMU_PROF_USB_FRINDEX] = "usb_frindex",
+        [EMU_PROF_USB_GPTIMER] = "usb_gptimer",
+        [EMU_PROF_USB_OTG1MS] = "usb_otg1ms",
+        [EMU_PROF_USB_PORTRESET] = "usb_portreset",
+        [EMU_PROF_USB_IRQ] = "usb_irq",
+        [EMU_PROF_ARM_EXCEPTION] = "arm_except",
+        [EMU_PROF_DATA_ABORT] = "data_abort",
+        [EMU_PROF_PREFETCH_ABORT] = "prefetch_abort",
+        [EMU_PROF_EXCP_SVC] = "excp_svc",
+        [EMU_PROF_EXCP_IRQ] = "excp_irq",
+        [EMU_PROF_EXCP_FIQ] = "excp_fiq",
+        [EMU_PROF_EXCP_UDEF] = "excp_udef",
+        [EMU_PROF_EXCP_BKPT] = "excp_bkpt",
+        [EMU_PROF_EXCP_OTHER] = "excp_other",
     };
-    GString *line = g_string_new(NULL);
+    GString* line = g_string_new(NULL);
 
-    g_string_append_printf(line, "EMU-PROFILE speed=%.3f real_ns=%" PRId64
-                           " virt_ns=%" PRId64, speed, real_dt, virt_dt);
+    g_string_append_printf(line, "EMU-PROFILE speed=%.3f real_ns=%" PRId64 " virt_ns=%" PRId64,
+                           speed, real_dt, virt_dt);
 
     for (int i = 0; i < EMU_PROF_NUM_EVENTS; i++) {
         uint64_t c = qatomic_read(&emu_profile_counts[i]);
@@ -1326,8 +1253,7 @@ static void stmp3770_profile_dump(void *opaque)
         if (c == 0) {
             continue;
         }
-        g_string_append_printf(line, " %s=%" PRIu64 "[%" PRIu64 "]",
-                               names[i], c, t / c);
+        g_string_append_printf(line, " %s=%" PRIu64 "[%" PRIu64 "]", names[i], c, t / c);
         qatomic_set(&emu_profile_counts[i], 0);
         qatomic_set(&emu_profile_times_ns[i], 0);
     }
@@ -1342,7 +1268,7 @@ static void stmp3770_profile_dump(void *opaque)
             svc_total += emu_svc_histogram[i].count;
         }
         if (svc_total > 0) {
-            GString *hist = g_string_new("SVC-HIST");
+            GString* hist = g_string_new("SVC-HIST");
             for (int rank = 0; rank < 10; rank++) {
                 int best_idx = -1;
                 uint64_t best_count = 0;
@@ -1356,8 +1282,7 @@ static void stmp3770_profile_dump(void *opaque)
                     break;
                 }
                 g_string_append_printf(hist, " 0x%08" PRIx32 ":%" PRIu64,
-                                      emu_svc_histogram[best_idx].pc,
-                                      best_count);
+                                       emu_svc_histogram[best_idx].pc, best_count);
                 emu_svc_histogram[best_idx].count = 0;
             }
             error_report("%s", hist->str);
@@ -1371,9 +1296,8 @@ static void stmp3770_profile_dump(void *opaque)
     timer_mod(s->prof_timer, real_now + 1000000000ULL);
 }
 
-void stmp3770_profile_init(MachineState *machine)
-{
-    STMP3770BoardState *s = STMP3770_BOARD(machine);
+void stmp3770_profile_init(MachineState* machine) {
+    STMP3770BoardState* s = STMP3770_BOARD(machine);
 
     memset(emu_profile_counts, 0, sizeof(emu_profile_counts));
     memset(emu_profile_times_ns, 0, sizeof(emu_profile_times_ns));
@@ -1385,12 +1309,11 @@ void stmp3770_profile_init(MachineState *machine)
     timer_mod(s->prof_timer, s->prof_last_real + 1000000000ULL);
 }
 
-static void stmp3770_board_init(MachineState *machine)
-{
-    STMP3770BoardState *s = STMP3770_BOARD(machine);
-    MemoryRegion *sysmem = get_system_memory();
-    Chardev *chr;
-    const char *firmware = machine->firmware;
+static void stmp3770_board_init(MachineState* machine) {
+    STMP3770BoardState* s = STMP3770_BOARD(machine);
+    MemoryRegion* sysmem = get_system_memory();
+    Chardev* chr;
+    const char* firmware = machine->firmware;
 
     /* Initialize the SoC */
     object_initialize_child(OBJECT(machine), "soc", &s->soc, TYPE_STMP3770);
@@ -1413,10 +1336,9 @@ static void stmp3770_board_init(MachineState *machine)
 
     /* Connect NAND drive to GPMI if one was provided with -drive if=none */
     {
-        DriveInfo *dinfo = drive_get(IF_NONE, 0, 0);
+        DriveInfo* dinfo = drive_get(IF_NONE, 0, 0);
         if (dinfo) {
-            qdev_prop_set_drive(DEVICE(s->soc.gpmi), "drive",
-                                blk_by_legacy_dinfo(dinfo));
+            qdev_prop_set_drive(DEVICE(s->soc.gpmi), "drive", blk_by_legacy_dinfo(dinfo));
         }
     }
 
@@ -1478,9 +1400,7 @@ static void stmp3770_board_init(MachineState *machine)
     /* Load kernel or firmware if provided */
     if (firmware) {
         /* Explicit raw SRAM firmware input */
-        if (load_image_targphys(firmware,
-                                STMP3770_SRAM_ADDR,
-                                STMP3770_SRAM_SIZE) < 0) {
+        if (load_image_targphys(firmware, STMP3770_SRAM_ADDR, STMP3770_SRAM_SIZE) < 0) {
             error_report("Failed to load firmware '%s'", firmware);
             exit(1);
         }
@@ -1490,9 +1410,8 @@ static void stmp3770_board_init(MachineState *machine)
         s->direct_sram_boot = true;
     } else if (machine->kernel_filename) {
         /* Load kernel to SRAM (HP 39gII has no DRAM) */
-        if (load_image_targphys(machine->kernel_filename,
-                                STMP3770_SRAM_ADDR,
-                                STMP3770_SRAM_SIZE) < 0) {
+        if (load_image_targphys(machine->kernel_filename, STMP3770_SRAM_ADDR, STMP3770_SRAM_SIZE) <
+            0) {
             error_report("Failed to load kernel '%s'", machine->kernel_filename);
             exit(1);
         }
@@ -1506,19 +1425,16 @@ static void stmp3770_board_init(MachineState *machine)
     }
 }
 
-static bool stmp3770_get_functional_sb_reset(Object *obj, Error **errp)
-{
+static bool stmp3770_get_functional_sb_reset(Object* obj, Error** errp) {
     return STMP3770_BOARD(obj)->functional_sb_reset;
 }
 
-static void stmp3770_set_functional_sb_reset(Object *obj, bool value, Error **errp)
-{
+static void stmp3770_set_functional_sb_reset(Object* obj, bool value, Error** errp) {
     STMP3770_BOARD(obj)->functional_sb_reset = value;
 }
 
-static void stmp3770_board_class_init(ObjectClass *oc, const void *data)
-{
-    MachineClass *mc = MACHINE_CLASS(oc);
+static void stmp3770_board_class_init(ObjectClass* oc, const void* data) {
+    MachineClass* mc = MACHINE_CLASS(oc);
 
     mc->desc = "STMP3770 Development Board (HP 39gII Calculator)";
     mc->init = stmp3770_board_init;
@@ -1530,31 +1446,26 @@ static void stmp3770_board_class_init(ObjectClass *oc, const void *data)
     mc->default_ram_size = STMP3770_BOARD_RAM_DEFAULT;
     mc->default_ram_id = "stmp3770.dram";
 
-    object_class_property_add(oc, "boot-lcd-rs", "uint8",
-                              stmp3770_board_get_boot_lcd_rs,
-                              stmp3770_board_set_boot_lcd_rs,
-                              NULL, NULL);
-    object_class_property_set_description(oc, "boot-lcd-rs",
-        "LCD_RS boot strap pin (0 = use OCOTP, 1 = use LCD_DATA[5:0])");
+    object_class_property_add(oc, "boot-lcd-rs", "uint8", stmp3770_board_get_boot_lcd_rs,
+                              stmp3770_board_set_boot_lcd_rs, NULL, NULL);
+    object_class_property_set_description(
+        oc, "boot-lcd-rs", "LCD_RS boot strap pin (0 = use OCOTP, 1 = use LCD_DATA[5:0])");
 
-    object_class_property_add(oc, "boot-lcd-data", "uint8",
-                              stmp3770_board_get_boot_lcd_data,
-                              stmp3770_board_set_boot_lcd_data,
-                              NULL, NULL);
+    object_class_property_add(oc, "boot-lcd-data", "uint8", stmp3770_board_get_boot_lcd_data,
+                              stmp3770_board_set_boot_lcd_data, NULL, NULL);
     object_class_property_set_description(oc, "boot-lcd-data",
-        "LCD_DATA[5:0] boot strap vector when boot-lcd-rs is 1");
+                                          "LCD_DATA[5:0] boot strap vector when boot-lcd-rs is 1");
 
-    object_class_property_add_bool(oc, "functional-sb-reset",
-                                  stmp3770_get_functional_sb_reset,
-                                  stmp3770_set_functional_sb_reset);
-    object_class_property_set_description(oc, "functional-sb-reset",
+    object_class_property_add_bool(oc, "functional-sb-reset", stmp3770_get_functional_sb_reset,
+                                   stmp3770_set_functional_sb_reset);
+    object_class_property_set_description(
+        oc, "functional-sb-reset",
         "Reset CPU/SoC for an external functional SB dispatcher; no original OCROM");
 
-    object_class_property_add_str(oc, "sb-image",
-                                  stmp3770_board_get_sb_image,
+    object_class_property_add_str(oc, "sb-image", stmp3770_board_get_sb_image,
                                   stmp3770_board_set_sb_image);
-    object_class_property_set_description(oc, "sb-image",
-        "Path to an SB (Safe Boot) image file for direct boot loader parsing");
+    object_class_property_set_description(
+        oc, "sb-image", "Path to an SB (Safe Boot) image file for direct boot loader parsing");
 }
 
 static const TypeInfo stmp3770_board_type = {
@@ -1564,8 +1475,7 @@ static const TypeInfo stmp3770_board_type = {
     .class_init = stmp3770_board_class_init,
 };
 
-static void stmp3770_board_register_types(void)
-{
+static void stmp3770_board_register_types(void) {
     type_register_static(&stmp3770_board_type);
 }
 

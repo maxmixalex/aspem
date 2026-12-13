@@ -40,121 +40,121 @@
 #include "hw/misc/stmp3770_digctl.h"
 
 /* Register offsets (from Chapter 7.2 Register Map) */
-#define REG_CTRL                0x000
-#define REG_STATUS              0x010
-#define REG_HCLKCOUNT           0x020
-#define REG_RAMCTRL             0x030
-#define REG_RAMREPAIR           0x040
-#define REG_ROMCTRL             0x050
-#define REG_WRITEONCE           0x060
-#define REG_ENTROPY             0x090
-#define REG_ENTROPY_LATCHED     0x0A0
-#define REG_SJTAGDBG            0x0B0
-#define REG_MICROSECONDS        0x0C0
-#define REG_DBGRD               0x0D0
-#define REG_DBG                 0x0E0
-#define REG_OCRAM_BIST_CSR      0x0F0
-#define REG_OCRAM_STATUS0       0x110
-#define REG_OCRAM_STATUS1       0x120
-#define REG_OCRAM_STATUS2       0x130
-#define REG_OCRAM_STATUS3       0x140
-#define REG_OCRAM_STATUS4       0x150
-#define REG_OCRAM_STATUS5       0x160
-#define REG_OCRAM_STATUS6       0x170
-#define REG_OCRAM_STATUS7       0x180
-#define REG_OCRAM_STATUS8       0x190
-#define REG_OCRAM_STATUS9       0x1A0
-#define REG_OCRAM_STATUS10      0x1B0
-#define REG_OCRAM_STATUS11      0x1C0
-#define REG_OCRAM_STATUS12      0x1D0
-#define REG_OCRAM_STATUS13      0x1E0
-#define REG_SCRATCH0            0x290
-#define REG_SCRATCH1            0x2A0
-#define REG_ARMCACHE            0x2B0
+#define REG_CTRL 0x000
+#define REG_STATUS 0x010
+#define REG_HCLKCOUNT 0x020
+#define REG_RAMCTRL 0x030
+#define REG_RAMREPAIR 0x040
+#define REG_ROMCTRL 0x050
+#define REG_WRITEONCE 0x060
+#define REG_ENTROPY 0x090
+#define REG_ENTROPY_LATCHED 0x0A0
+#define REG_SJTAGDBG 0x0B0
+#define REG_MICROSECONDS 0x0C0
+#define REG_DBGRD 0x0D0
+#define REG_DBG 0x0E0
+#define REG_OCRAM_BIST_CSR 0x0F0
+#define REG_OCRAM_STATUS0 0x110
+#define REG_OCRAM_STATUS1 0x120
+#define REG_OCRAM_STATUS2 0x130
+#define REG_OCRAM_STATUS3 0x140
+#define REG_OCRAM_STATUS4 0x150
+#define REG_OCRAM_STATUS5 0x160
+#define REG_OCRAM_STATUS6 0x170
+#define REG_OCRAM_STATUS7 0x180
+#define REG_OCRAM_STATUS8 0x190
+#define REG_OCRAM_STATUS9 0x1A0
+#define REG_OCRAM_STATUS10 0x1B0
+#define REG_OCRAM_STATUS11 0x1C0
+#define REG_OCRAM_STATUS12 0x1D0
+#define REG_OCRAM_STATUS13 0x1E0
+#define REG_SCRATCH0 0x290
+#define REG_SCRATCH1 0x2A0
+#define REG_ARMCACHE 0x2B0
 #define REG_DEBUG_TRAP_ADDR_LOW 0x2C0
 #define REG_DEBUG_TRAP_ADDR_HIGH 0x2D0
-#define REG_CHIPID              0x310
-#define REG_AHB_STATS_SELECT    0x330
-#define REG_L0_AHB_ACTIVE       0x340
-#define REG_L0_AHB_STALLED      0x350
-#define REG_L0_AHB_DATA         0x360
-#define REG_L1_AHB_ACTIVE       0x370
-#define REG_L1_AHB_STALLED      0x380
-#define REG_L1_AHB_DATA         0x390
-#define REG_L2_AHB_ACTIVE       0x3A0
-#define REG_L2_AHB_STALLED      0x3B0
-#define REG_L2_AHB_DATA         0x3C0
-#define REG_L3_AHB_ACTIVE       0x3D0
-#define REG_L3_AHB_STALLED      0x3E0
-#define REG_L3_AHB_DATA         0x3F0
-#define REG_MPTE0_LOC           0x400
-#define REG_MPTE1_LOC           0x410
-#define REG_MPTE2_LOC           0x420
-#define REG_MPTE3_LOC           0x430
-#define REG_MPTE4_LOC           0x440
-#define REG_MPTE5_LOC           0x450
-#define REG_MPTE6_LOC           0x460
-#define REG_MPTE7_LOC           0x470
+#define REG_CHIPID 0x310
+#define REG_AHB_STATS_SELECT 0x330
+#define REG_L0_AHB_ACTIVE 0x340
+#define REG_L0_AHB_STALLED 0x350
+#define REG_L0_AHB_DATA 0x360
+#define REG_L1_AHB_ACTIVE 0x370
+#define REG_L1_AHB_STALLED 0x380
+#define REG_L1_AHB_DATA 0x390
+#define REG_L2_AHB_ACTIVE 0x3A0
+#define REG_L2_AHB_STALLED 0x3B0
+#define REG_L2_AHB_DATA 0x3C0
+#define REG_L3_AHB_ACTIVE 0x3D0
+#define REG_L3_AHB_STALLED 0x3E0
+#define REG_L3_AHB_DATA 0x3F0
+#define REG_MPTE0_LOC 0x400
+#define REG_MPTE1_LOC 0x410
+#define REG_MPTE2_LOC 0x420
+#define REG_MPTE3_LOC 0x430
+#define REG_MPTE4_LOC 0x440
+#define REG_MPTE5_LOC 0x450
+#define REG_MPTE6_LOC 0x460
+#define REG_MPTE7_LOC 0x470
 
 /* SET/CLR/TOG offsets (within 16-byte aligned block) */
-#define REG_SET                 0x4
-#define REG_CLR                 0x8
-#define REG_TOG                 0xC
+#define REG_SET 0x4
+#define REG_CLR 0x8
+#define REG_TOG 0xC
 
 /* CTRL register bits (7.4.1) */
-#define CTRL_LATCH_ENTROPY      (1 << 0)
-#define CTRL_JTAG_SHIELD        (1U << 1)
-#define CTRL_USB_CLKGATE        (1U << 2)
-#define CTRL_DEBUG_DISABLE      (1U << 3)
-#define CTRL_TRAP_ENABLE        (1U << 4)
-#define CTRL_TRAP_IN_RANGE      (1U << 5)
-#define CTRL_USE_SERIAL_JTAG    (1U << 6)
-#define CTRL_DCP_BIST_START     (1U << 22)
-#define CTRL_DCP_BIST_CLKEN     (1U << 23)
-#define CTRL_TRAP_IRQ           (1U << 29)
-#define CTRL_RW_MASK            0x20FFF87FU
+#define CTRL_LATCH_ENTROPY (1 << 0)
+#define CTRL_JTAG_SHIELD (1U << 1)
+#define CTRL_USB_CLKGATE (1U << 2)
+#define CTRL_DEBUG_DISABLE (1U << 3)
+#define CTRL_TRAP_ENABLE (1U << 4)
+#define CTRL_TRAP_IN_RANGE (1U << 5)
+#define CTRL_USE_SERIAL_JTAG (1U << 6)
+#define CTRL_DCP_BIST_START (1U << 22)
+#define CTRL_DCP_BIST_CLKEN (1U << 23)
+#define CTRL_TRAP_IRQ (1U << 29)
+#define CTRL_RW_MASK 0x20FFF87FU
 
 /* DIGCTL MMIO base (for AHB trap address matching) */
-#define DIGCTL_MMIO_BASE        0x8001C000U
+#define DIGCTL_MMIO_BASE 0x8001C000U
 
 /* STATUS register bits (7.4.2) */
-#define STATUS_USB_FEATURES     ((1U << 31) | (1U << 30) | (1U << 29) | (1U << 28))
-#define STATUS_DCP_BIST_DONE    (1U << 8)
-#define STATUS_DCP_BIST_PASS    (1U << 9)
-#define STATUS_DCP_BIST_FAIL    (1U << 10)
-#define STATUS_JTAG_IN_USE      (1U << 4)
+#define STATUS_USB_FEATURES ((1U << 31) | (1U << 30) | (1U << 29) | (1U << 28))
+#define STATUS_DCP_BIST_DONE (1U << 8)
+#define STATUS_DCP_BIST_PASS (1U << 9)
+#define STATUS_DCP_BIST_FAIL (1U << 10)
+#define STATUS_JTAG_IN_USE (1U << 4)
 #define STATUS_PACKAGE_TYPE_MASK 0x0000000EU
-#define STATUS_WRITTEN          (1U << 0)
-#define STATUS_R_MASK           (STATUS_USB_FEATURES | \
-                                 STATUS_DCP_BIST_DONE | STATUS_DCP_BIST_PASS | STATUS_DCP_BIST_FAIL | \
-                                 STATUS_JTAG_IN_USE | STATUS_PACKAGE_TYPE_MASK | STATUS_WRITTEN)
+#define STATUS_WRITTEN (1U << 0)
+#define STATUS_R_MASK                                                                              \
+    (STATUS_USB_FEATURES | STATUS_DCP_BIST_DONE | STATUS_DCP_BIST_PASS | STATUS_DCP_BIST_FAIL |    \
+     STATUS_JTAG_IN_USE | STATUS_PACKAGE_TYPE_MASK | STATUS_WRITTEN)
 
 /* WRITEONCE reset (7.4.7) */
-#define WRITEONCE_RESET         0xA5A5A5A5
+#define WRITEONCE_RESET 0xA5A5A5A5
 
 /* DBGRD / DBG fixed debug values (7.4.12, 7.4.13) */
-#define DBG_VALUE               0x87654321
-#define DBGRD_VALUE             0x789ABCDE  /* ~DBG_VALUE */
+#define DBG_VALUE 0x87654321
+#define DBGRD_VALUE 0x789ABCDE /* ~DBG_VALUE */
 
 /* CHIPID (7.4.34) - STMP37xx product code 0x37B0, TA1 revision 0x00 */
-#define CHIPID_PRODUCT_CODE     0x37B0
-#define CHIPID_REVISION         0x00
+#define CHIPID_PRODUCT_CODE 0x37B0
+#define CHIPID_REVISION 0x00
 
 /* ROMCTRL reset (7.4.6) - RD_MARGIN = 0x2 */
-#define ROMCTRL_RESET           0x2
+#define ROMCTRL_RESET 0x2
 
 /* SJTAGDBG reset (7.4.10) - SJTAG_STATE = 0x2 */
-#define SJTAGDBG_RESET          (0x2 << 16)
-#define SJTAGDBG_RW_MASK        0x00000003U
+#define SJTAGDBG_RESET (0x2 << 16)
+#define SJTAGDBG_RW_MASK 0x00000003U
 
-#define RAMCTRL_RW_MASK         0x00000F01U
-#define RAMREPAIR_RW_MASK       0x0000FFFFU
-#define ROMCTRL_RW_MASK         0x0000000FU
-#define OCRAM_BIST_CSR_RW_MASK  0x00000301U
+#define RAMCTRL_RW_MASK 0x00000F01U
+#define RAMREPAIR_RW_MASK 0x0000FFFFU
+#define ROMCTRL_RW_MASK 0x0000000FU
+#define OCRAM_BIST_CSR_RW_MASK 0x00000301U
 #define OCRAM_BIST_CSR_STATUS_MASK 0x0000000EU
-#define ARMCACHE_RW_MASK        0x00000333U
+#define ARMCACHE_RW_MASK 0x00000333U
 #define AHB_STATS_SELECT_RW_MASK 0x0F0F0F0FU
-#define MPTE_LOC_RW_MASK        0x00000FFFU
+#define MPTE_LOC_RW_MASK 0x00000FFFU
 
 #define TYPE_STMP3770_DIGCTL "stmp3770-digctl"
 
@@ -193,7 +193,7 @@ struct STMP3770DIGCTLState {
 
     /* OCRAM BIST */
     uint32_t ocram_bist_csr;
-    uint32_t ocram_status[14];   /* STATUS0..STATUS13 */
+    uint32_t ocram_status[14]; /* STATUS0..STATUS13 */
 
     /* Scratch */
     uint32_t scratch[2];
@@ -205,7 +205,7 @@ struct STMP3770DIGCTLState {
 
     /* AHB statistics */
     uint32_t ahb_stats_select;
-    uint32_t ahb_l_active[4];    /* L0..L3 */
+    uint32_t ahb_l_active[4]; /* L0..L3 */
     uint32_t ahb_l_stalled[4];
     uint32_t ahb_l_data[4];
 
@@ -213,15 +213,13 @@ struct STMP3770DIGCTLState {
     uint32_t mpte_loc[8];
 };
 
-uint32_t stmp3770_digctl_get_mpte_loc(STMP3770DIGCTLState *s, int idx)
-{
+uint32_t stmp3770_digctl_get_mpte_loc(STMP3770DIGCTLState* s, int idx) {
     g_assert(idx >= 0 && idx < 8);
     return s->mpte_loc[idx] & 0xFFF;
 }
 
-static uint32_t digctl_apply_sct(uint32_t current, uint32_t value,
-                                 bool is_set, bool is_clr, bool is_tog)
-{
+static uint32_t digctl_apply_sct(uint32_t current, uint32_t value, bool is_set, bool is_clr,
+                                 bool is_tog) {
     if (is_set) {
         return current | value;
     }
@@ -234,70 +232,61 @@ static uint32_t digctl_apply_sct(uint32_t current, uint32_t value,
     return value;
 }
 
-static void digctl_write_masked(uint32_t *target, uint32_t value,
-                                uint32_t writable_mask,
-                                bool is_set, bool is_clr, bool is_tog)
-{
+static void digctl_write_masked(uint32_t* target, uint32_t value, uint32_t writable_mask,
+                                bool is_set, bool is_clr, bool is_tog) {
     uint32_t current = *target & writable_mask;
-    uint32_t next = digctl_apply_sct(current, value & writable_mask,
-                                     is_set, is_clr, is_tog) & writable_mask;
+    uint32_t next =
+        digctl_apply_sct(current, value & writable_mask, is_set, is_clr, is_tog) & writable_mask;
 
     *target = (*target & ~writable_mask) | next;
 }
 
-static void digctl_hclkcount_sync(STMP3770DIGCTLState *s)
-{
+static void digctl_hclkcount_sync(STMP3770DIGCTLState* s) {
     uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     uint64_t elapsed_ns = now - s->hclkcount_base_ns;
     uint64_t hclk_cycles;
 
     hclk_cycles = elapsed_ns / NANOSECONDS_PER_SECOND * s->hclk_hz +
-                  (elapsed_ns % NANOSECONDS_PER_SECOND * s->hclk_hz +
-                   s->hclkcount_remainder) / NANOSECONDS_PER_SECOND;
+                  (elapsed_ns % NANOSECONDS_PER_SECOND * s->hclk_hz + s->hclkcount_remainder) /
+                      NANOSECONDS_PER_SECOND;
     s->hclkcount_remainder =
-        (elapsed_ns % NANOSECONDS_PER_SECOND * s->hclk_hz +
-         s->hclkcount_remainder) % NANOSECONDS_PER_SECOND;
+        (elapsed_ns % NANOSECONDS_PER_SECOND * s->hclk_hz + s->hclkcount_remainder) %
+        NANOSECONDS_PER_SECOND;
 
     s->hclkcount += hclk_cycles;
     s->hclkcount_base_ns = now;
 }
 
-static uint32_t digctl_hclkcount_get(STMP3770DIGCTLState *s)
-{
+static uint32_t digctl_hclkcount_get(STMP3770DIGCTLState* s) {
     digctl_hclkcount_sync(s);
     return s->hclkcount;
 }
 
-void stmp3770_digctl_set_hclk_rate(void *opaque, uint32_t hclk_hz)
-{
-    STMP3770DIGCTLState *s = opaque;
+void stmp3770_digctl_set_hclk_rate(void* opaque, uint32_t hclk_hz) {
+    STMP3770DIGCTLState* s = opaque;
 
     digctl_hclkcount_sync(s);
     s->hclk_hz = hclk_hz;
 }
 
-static uint32_t digctl_microseconds_get(STMP3770DIGCTLState *s)
-{
+static uint32_t digctl_microseconds_get(STMP3770DIGCTLState* s) {
     uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     uint32_t elapsed_us = (uint32_t)((now - s->microseconds_base_ns) / 1000);
 
     return s->microseconds + elapsed_us;
 }
 
-static uint32_t digctl_entropy_get(STMP3770DIGCTLState *s)
-{
+static uint32_t digctl_entropy_get(STMP3770DIGCTLState* s) {
     return (uint32_t)qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 }
 
-static void digctl_update_trap_irq(STMP3770DIGCTLState *s)
-{
+static void digctl_update_trap_irq(STMP3770DIGCTLState* s) {
     if (s->irq_trap) {
         qemu_set_irq(s->irq_trap, (s->ctrl & CTRL_TRAP_IRQ) != 0);
     }
 }
 
-static void digctl_check_trap(STMP3770DIGCTLState *s, hwaddr offset)
-{
+static void digctl_check_trap(STMP3770DIGCTLState* s, hwaddr offset) {
     uint32_t addr;
     bool in_range;
     bool match;
@@ -309,8 +298,7 @@ static void digctl_check_trap(STMP3770DIGCTLState *s, hwaddr offset)
     addr = (uint32_t)(DIGCTL_MMIO_BASE + offset);
 
     if (s->debug_trap_addr_low <= s->debug_trap_addr_high) {
-        in_range = (addr >= s->debug_trap_addr_low &&
-                    addr <= s->debug_trap_addr_high);
+        in_range = (addr >= s->debug_trap_addr_low && addr <= s->debug_trap_addr_high);
     } else {
         in_range = false;
     }
@@ -323,14 +311,12 @@ static void digctl_check_trap(STMP3770DIGCTLState *s, hwaddr offset)
     }
 }
 
-static void digctl_microseconds_set(STMP3770DIGCTLState *s, uint32_t value)
-{
+static void digctl_microseconds_set(STMP3770DIGCTLState* s, uint32_t value) {
     s->microseconds = value;
     s->microseconds_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 }
 
-static bool digctl_has_sct_alias(hwaddr reg)
-{
+static bool digctl_has_sct_alias(hwaddr reg) {
     switch (reg) {
     case REG_CTRL:
     case REG_STATUS:
@@ -361,17 +347,15 @@ static bool digctl_has_sct_alias(hwaddr reg)
     }
 }
 
-static uint64_t stmp3770_digctl_read(void *opaque, hwaddr offset, unsigned size)
-{
-    STMP3770DIGCTLState *s = STMP3770_DIGCTL(opaque);
+static uint64_t stmp3770_digctl_read(void* opaque, hwaddr offset, unsigned size) {
+    STMP3770DIGCTLState* s = STMP3770_DIGCTL(opaque);
     uint32_t value = 0;
     hwaddr reg = offset & ~0xFULL;
     hwaddr alias = offset & 0xFULL;
     hwaddr original_offset = offset;
 
     if (alias != 0 && !digctl_has_sct_alias(reg)) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "%s: bad offset 0x%" HWADDR_PRIx "\n", __func__, offset);
+        qemu_log_mask(LOG_GUEST_ERROR, "%s: bad offset 0x%" HWADDR_PRIx "\n", __func__, offset);
         return 0;
     }
 
@@ -498,23 +482,20 @@ static uint64_t stmp3770_digctl_read(void *opaque, hwaddr offset, unsigned size)
         break;
 
     default:
-        qemu_log_mask(LOG_GUEST_ERROR,
-                     "%s: bad offset 0x%" HWADDR_PRIx "\n", __func__, offset);
+        qemu_log_mask(LOG_GUEST_ERROR, "%s: bad offset 0x%" HWADDR_PRIx "\n", __func__, offset);
         break;
     }
 
     return value;
 }
 
-static void stmp3770_digctl_write(void *opaque, hwaddr offset,
-                                   uint64_t value, unsigned size)
-{
-    STMP3770DIGCTLState *s = STMP3770_DIGCTL(opaque);
+static void stmp3770_digctl_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
+    STMP3770DIGCTLState* s = STMP3770_DIGCTL(opaque);
     uint32_t val = value;
     bool is_set = (offset & 0xF) == REG_SET;
     bool is_clr = (offset & 0xF) == REG_CLR;
     bool is_tog = (offset & 0xF) == REG_TOG;
-    uint32_t *target = NULL;
+    uint32_t* target = NULL;
     uint32_t writable_mask = 0xFFFFFFFFU;
     uint32_t old_ctrl = 0;
     bool latch_entropy = false;
@@ -522,8 +503,7 @@ static void stmp3770_digctl_write(void *opaque, hwaddr offset,
     hwaddr original_offset = offset;
 
     if ((is_set || is_clr || is_tog) && !digctl_has_sct_alias(reg)) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                     "%s: bad offset 0x%" HWADDR_PRIx "\n", __func__, offset);
+        qemu_log_mask(LOG_GUEST_ERROR, "%s: bad offset 0x%" HWADDR_PRIx "\n", __func__, offset);
         return;
     }
 
@@ -564,7 +544,7 @@ static void stmp3770_digctl_write(void *opaque, hwaddr offset,
         if (!s->writeonce_written) {
             s->writeonce = val;
             s->writeonce_written = true;
-            s->status |= (1U << 0);  /* STATUS.WRITTEN */
+            s->status |= (1U << 0); /* STATUS.WRITTEN */
         }
         goto write_done;
 
@@ -582,8 +562,8 @@ static void stmp3770_digctl_write(void *opaque, hwaddr offset,
         break;
 
     case REG_MICROSECONDS:
-        digctl_microseconds_set(s, digctl_apply_sct(digctl_microseconds_get(s),
-                                                    val, is_set, is_clr, is_tog));
+        digctl_microseconds_set(
+            s, digctl_apply_sct(digctl_microseconds_get(s), val, is_set, is_clr, is_tog));
         goto write_done;
 
     case REG_DBGRD:
@@ -595,13 +575,13 @@ static void stmp3770_digctl_write(void *opaque, hwaddr offset,
         s->ocram_bist_csr =
             (s->ocram_bist_csr & OCRAM_BIST_CSR_STATUS_MASK) |
             (digctl_apply_sct(s->ocram_bist_csr & OCRAM_BIST_CSR_RW_MASK,
-                              val & OCRAM_BIST_CSR_RW_MASK,
-                              is_set, is_clr, is_tog) & OCRAM_BIST_CSR_RW_MASK);
+                              val & OCRAM_BIST_CSR_RW_MASK, is_set, is_clr, is_tog) &
+             OCRAM_BIST_CSR_RW_MASK);
         if (s->ocram_bist_csr & 0x1) {
-            s->ocram_bist_csr &= ~0x1U;       /* START is self-clearing */
-            s->ocram_bist_csr &= ~(1U << 3);  /* clear FAIL */
-            s->ocram_bist_csr |= (1U << 1);   /* set DONE */
-            s->ocram_bist_csr |= (1U << 2);   /* set PASS */
+            s->ocram_bist_csr &= ~0x1U;      /* START is self-clearing */
+            s->ocram_bist_csr &= ~(1U << 3); /* clear FAIL */
+            s->ocram_bist_csr |= (1U << 1);  /* set DONE */
+            s->ocram_bist_csr |= (1U << 2);  /* set PASS */
         }
         goto write_done;
 
@@ -663,13 +643,11 @@ static void stmp3770_digctl_write(void *opaque, hwaddr offset,
     case REG_MPTE0_LOC ... REG_MPTE7_LOC: {
         int idx = (offset - REG_MPTE0_LOC) / 0x10;
         uint32_t masked = digctl_apply_sct(s->mpte_loc[idx] & MPTE_LOC_RW_MASK,
-                                           val & MPTE_LOC_RW_MASK,
-                                           is_set, is_clr, is_tog) & MPTE_LOC_RW_MASK;
+                                           val & MPTE_LOC_RW_MASK, is_set, is_clr, is_tog) &
+                          MPTE_LOC_RW_MASK;
 
         if (masked == 0x800) {
-            qemu_log_mask(LOG_GUEST_ERROR,
-                         "%s: MPTE%d_LOC forbidden value 0x800\n",
-                         __func__, idx);
+            qemu_log_mask(LOG_GUEST_ERROR, "%s: MPTE%d_LOC forbidden value 0x800\n", __func__, idx);
             goto write_done;
         }
         s->mpte_loc[idx] = masked;
@@ -677,8 +655,7 @@ static void stmp3770_digctl_write(void *opaque, hwaddr offset,
     }
 
     default:
-        qemu_log_mask(LOG_GUEST_ERROR,
-                     "%s: bad offset 0x%" HWADDR_PRIx "\n", __func__, offset);
+        qemu_log_mask(LOG_GUEST_ERROR, "%s: bad offset 0x%" HWADDR_PRIx "\n", __func__, offset);
         goto write_done;
     }
 
@@ -686,16 +663,13 @@ static void stmp3770_digctl_write(void *opaque, hwaddr offset,
         digctl_write_masked(target, val, writable_mask, is_set, is_clr, is_tog);
 
         if (offset == REG_CTRL) {
-            if ((old_ctrl & CTRL_DEBUG_DISABLE) ||
-                (s->ctrl & CTRL_DEBUG_DISABLE)) {
+            if ((old_ctrl & CTRL_DEBUG_DISABLE) || (s->ctrl & CTRL_DEBUG_DISABLE)) {
                 s->ctrl |= CTRL_DEBUG_DISABLE;
             }
 
             if ((is_set && (val & CTRL_LATCH_ENTROPY)) ||
-                (!is_set && !is_clr && !is_tog &&
-                 (val & CTRL_LATCH_ENTROPY)) ||
-                (is_tog && (val & CTRL_LATCH_ENTROPY) &&
-                 !(old_ctrl & CTRL_LATCH_ENTROPY) &&
+                (!is_set && !is_clr && !is_tog && (val & CTRL_LATCH_ENTROPY)) ||
+                (is_tog && (val & CTRL_LATCH_ENTROPY) && !(old_ctrl & CTRL_LATCH_ENTROPY) &&
                  (s->ctrl & CTRL_LATCH_ENTROPY))) {
                 latch_entropy = true;
             }
@@ -737,20 +711,19 @@ static const MemoryRegionOps stmp3770_digctl_ops = {
     .valid.max_access_size = 4,
 };
 
-static void stmp3770_digctl_reset(DeviceState *dev)
-{
-    STMP3770DIGCTLState *s = STMP3770_DIGCTL(dev);
+static void stmp3770_digctl_reset(DeviceState* dev) {
+    STMP3770DIGCTLState* s = STMP3770_DIGCTL(dev);
 
-    s->ctrl = CTRL_USB_CLKGATE;          /* USB_CLKGATE reset = 1 */
-    s->status = STATUS_USB_FEATURES;     /* USB features present */
+    s->ctrl = CTRL_USB_CLKGATE;      /* USB_CLKGATE reset = 1 */
+    s->status = STATUS_USB_FEATURES; /* USB features present */
     s->ramctrl = 0;
     s->ramrepair = 0;
-    s->romctrl = ROMCTRL_RESET;          /* RD_MARGIN = 0x2 */
-    s->writeonce = WRITEONCE_RESET;      /* 0xA5A5A5A5 */
+    s->romctrl = ROMCTRL_RESET;     /* RD_MARGIN = 0x2 */
+    s->writeonce = WRITEONCE_RESET; /* 0xA5A5A5A5 */
     s->writeonce_written = false;
     s->entropy = 0;
     s->entropy_latched = 0;
-    s->sjtagdbg = SJTAGDBG_RESET;        /* SJTAG_STATE = 0x2 */
+    s->sjtagdbg = SJTAGDBG_RESET; /* SJTAG_STATE = 0x2 */
     s->microseconds = 0;
     s->microseconds_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->hclkcount = 0;
@@ -779,8 +752,7 @@ static void stmp3770_digctl_reset(DeviceState *dev)
     digctl_update_trap_irq(s);
 }
 
-void stmp3770_digctl_dig_reset(STMP3770DIGCTLState *s)
-{
+void stmp3770_digctl_dig_reset(STMP3770DIGCTLState* s) {
     uint32_t por_only_ctrl = s->ctrl & CTRL_DEBUG_DISABLE;
 
     /* RESET.DIG resets all DIGCTL state except the POR-only debug fuse. */
@@ -788,13 +760,11 @@ void stmp3770_digctl_dig_reset(STMP3770DIGCTLState *s)
     s->ctrl |= por_only_ctrl;
 }
 
-static void stmp3770_digctl_init(Object *obj)
-{
-    STMP3770DIGCTLState *s = STMP3770_DIGCTL(obj);
-    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
+static void stmp3770_digctl_init(Object* obj) {
+    STMP3770DIGCTLState* s = STMP3770_DIGCTL(obj);
+    SysBusDevice* sbd = SYS_BUS_DEVICE(obj);
 
-    memory_region_init_io(&s->iomem, obj, &stmp3770_digctl_ops, s,
-                          TYPE_STMP3770_DIGCTL, 0x2000);
+    memory_region_init_io(&s->iomem, obj, &stmp3770_digctl_ops, s, TYPE_STMP3770_DIGCTL, 0x2000);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq_trap);
 }
@@ -803,46 +773,42 @@ static const VMStateDescription vmstate_stmp3770_digctl = {
     .name = TYPE_STMP3770_DIGCTL,
     .version_id = 4,
     .minimum_version_id = 3,
-    .fields = (const VMStateField[]) {
-        VMSTATE_UINT32(ctrl, STMP3770DIGCTLState),
-        VMSTATE_UINT32(status, STMP3770DIGCTLState),
-        VMSTATE_UINT32(ramctrl, STMP3770DIGCTLState),
-        VMSTATE_UINT32(ramrepair, STMP3770DIGCTLState),
-        VMSTATE_UINT32(romctrl, STMP3770DIGCTLState),
-        VMSTATE_UINT32(writeonce, STMP3770DIGCTLState),
-        VMSTATE_BOOL(writeonce_written, STMP3770DIGCTLState),
-        VMSTATE_UINT32(entropy, STMP3770DIGCTLState),
-        VMSTATE_UINT32(entropy_latched, STMP3770DIGCTLState),
-        VMSTATE_UINT32(sjtagdbg, STMP3770DIGCTLState),
-        VMSTATE_UINT32(microseconds, STMP3770DIGCTLState),
-        VMSTATE_UINT64(microseconds_base_ns, STMP3770DIGCTLState),
-        VMSTATE_UINT32(hclkcount, STMP3770DIGCTLState),
-        VMSTATE_UINT32(hclk_hz, STMP3770DIGCTLState),
-        VMSTATE_UINT64(hclkcount_base_ns, STMP3770DIGCTLState),
-        VMSTATE_UINT64_V(hclkcount_remainder, STMP3770DIGCTLState, 4),
-        VMSTATE_UINT32(ocram_bist_csr, STMP3770DIGCTLState),
-        VMSTATE_UINT32_ARRAY(ocram_status, STMP3770DIGCTLState, 14),
-        VMSTATE_UINT32_ARRAY(scratch, STMP3770DIGCTLState, 2),
-        VMSTATE_UINT32(armcache, STMP3770DIGCTLState),
-        VMSTATE_UINT32(debug_trap_addr_low, STMP3770DIGCTLState),
-        VMSTATE_UINT32(debug_trap_addr_high, STMP3770DIGCTLState),
-        VMSTATE_UINT32(ahb_stats_select, STMP3770DIGCTLState),
-        VMSTATE_UINT32_ARRAY(ahb_l_active, STMP3770DIGCTLState, 4),
-        VMSTATE_UINT32_ARRAY(ahb_l_stalled, STMP3770DIGCTLState, 4),
-        VMSTATE_UINT32_ARRAY(ahb_l_data, STMP3770DIGCTLState, 4),
-        VMSTATE_UINT32_ARRAY(mpte_loc, STMP3770DIGCTLState, 8),
-        VMSTATE_END_OF_LIST()
-    }
-};
+    .fields = (const VMStateField[]){VMSTATE_UINT32(ctrl, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(status, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(ramctrl, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(ramrepair, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(romctrl, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(writeonce, STMP3770DIGCTLState),
+                                     VMSTATE_BOOL(writeonce_written, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(entropy, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(entropy_latched, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(sjtagdbg, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(microseconds, STMP3770DIGCTLState),
+                                     VMSTATE_UINT64(microseconds_base_ns, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(hclkcount, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(hclk_hz, STMP3770DIGCTLState),
+                                     VMSTATE_UINT64(hclkcount_base_ns, STMP3770DIGCTLState),
+                                     VMSTATE_UINT64_V(hclkcount_remainder, STMP3770DIGCTLState, 4),
+                                     VMSTATE_UINT32(ocram_bist_csr, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32_ARRAY(ocram_status, STMP3770DIGCTLState, 14),
+                                     VMSTATE_UINT32_ARRAY(scratch, STMP3770DIGCTLState, 2),
+                                     VMSTATE_UINT32(armcache, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(debug_trap_addr_low, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(debug_trap_addr_high, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32(ahb_stats_select, STMP3770DIGCTLState),
+                                     VMSTATE_UINT32_ARRAY(ahb_l_active, STMP3770DIGCTLState, 4),
+                                     VMSTATE_UINT32_ARRAY(ahb_l_stalled, STMP3770DIGCTLState, 4),
+                                     VMSTATE_UINT32_ARRAY(ahb_l_data, STMP3770DIGCTLState, 4),
+                                     VMSTATE_UINT32_ARRAY(mpte_loc, STMP3770DIGCTLState, 8),
+                                     VMSTATE_END_OF_LIST()}};
 
 static const Property digctl_properties[] = {
     DEFINE_PROP_UINT32("chip-id", STMP3770DIGCTLState, chip_id,
                        (CHIPID_PRODUCT_CODE << 16) | CHIPID_REVISION),
 };
 
-static void stmp3770_digctl_class_init(ObjectClass *klass, const void *data)
-{
-    DeviceClass *dc = DEVICE_CLASS(klass);
+static void stmp3770_digctl_class_init(ObjectClass* klass, const void* data) {
+    DeviceClass* dc = DEVICE_CLASS(klass);
 
     device_class_set_legacy_reset(dc, stmp3770_digctl_reset);
     dc->vmsd = &vmstate_stmp3770_digctl;
@@ -850,15 +816,14 @@ static void stmp3770_digctl_class_init(ObjectClass *klass, const void *data)
 }
 
 static const TypeInfo stmp3770_digctl_info = {
-    .name          = TYPE_STMP3770_DIGCTL,
-    .parent        = TYPE_SYS_BUS_DEVICE,
+    .name = TYPE_STMP3770_DIGCTL,
+    .parent = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(STMP3770DIGCTLState),
     .instance_init = stmp3770_digctl_init,
-    .class_init    = stmp3770_digctl_class_init,
+    .class_init = stmp3770_digctl_class_init,
 };
 
-static void stmp3770_digctl_register_types(void)
-{
+static void stmp3770_digctl_register_types(void) {
     type_register_static(&stmp3770_digctl_info);
 }
 

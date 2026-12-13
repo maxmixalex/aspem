@@ -49,7 +49,7 @@ struct STMP3770UARTDebugState {
     bool rx_irq_level;
     bool tx_irq_level;
     bool tx_baud_timer_active;
-    QEMUTimer *tx_baud_timer;
+    QEMUTimer* tx_baud_timer;
 };
 
 #endif

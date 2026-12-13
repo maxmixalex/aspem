@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import APBX_BASE, ICOLL_BASE, SPDIF_BASE
 from helpers.dma import write_descriptor
 
@@ -81,11 +80,11 @@ async def test_spdif_fifo_and_dma_contract(machine):
     await machine.writel(SPDIF_BASE + 0x004, 0x00000002)
 
     cmd = (
-        (8 << 16) |  # XFER_COUNT
-        (1 << 12) |  # CMDWORDS
-        (1 << 6) |   # SEMAPHORE
-        (1 << 3) |   # IRQONCMPLT
-        2            # DMA_READ (memory -> peripheral)
+        (8 << 16)  # XFER_COUNT
+        | (1 << 12)  # CMDWORDS
+        | (1 << 6)  # SEMAPHORE
+        | (1 << 3)  # IRQONCMPLT
+        | 2  # DMA_READ (memory -> peripheral)
     )
     await machine.writel(APBX_BASE + 0x008, 0xC0000000)
     await machine.writel(APBX_BASE + 0x014, 1 << 10)

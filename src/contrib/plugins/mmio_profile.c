@@ -26,28 +26,28 @@ typedef struct {
 } PageCount;
 
 static GMutex lock;
-static GHashTable *pages; /* key: uint64_t paddr, value: PageCount* */
+static GHashTable* pages; /* key: uint64_t paddr, value: PageCount* */
 static uint64_t total_accesses;
 
-static gint sort_by_total(gconstpointer a, gconstpointer b)
-{
-    const PageCount *pa = (const PageCount *)a;
-    const PageCount *pb = (const PageCount *)b;
+static gint sort_by_total(gconstpointer a, gconstpointer b) {
+    const PageCount* pa = (const PageCount*)a;
+    const PageCount* pb = (const PageCount*)b;
     uint64_t ta = pa->reads + pa->writes;
     uint64_t tb = pb->reads + pb->writes;
-    if (ta < tb) return 1;
-    if (ta > tb) return -1;
+    if (ta < tb)
+        return 1;
+    if (ta > tb)
+        return -1;
     return 0;
 }
 
-static void vcpu_mem(unsigned int cpu_index, qemu_plugin_meminfo_t meminfo,
-                     uint64_t vaddr, void *udata)
-{
-    struct qemu_plugin_hwaddr *hwaddr = qemu_plugin_get_hwaddr(meminfo, vaddr);
+static void vcpu_mem(unsigned int cpu_index, qemu_plugin_meminfo_t meminfo, uint64_t vaddr,
+                     void* udata) {
+    struct qemu_plugin_hwaddr* hwaddr = qemu_plugin_get_hwaddr(meminfo, vaddr);
     uint64_t paddr;
     bool is_write;
-    PageCount *pc;
-    uint64_t *key;
+    PageCount* pc;
+    uint64_t* key;
 
     if (!hwaddr) {
         return;
@@ -62,7 +62,7 @@ static void vcpu_mem(unsigned int cpu_index, qemu_plugin_meminfo_t meminfo,
 
     g_mutex_lock(&lock);
     total_accesses++;
-    pc = (PageCount *) g_hash_table_lookup(pages, &paddr);
+    pc = (PageCount*)g_hash_table_lookup(pages, &paddr);
     if (!pc) {
         key = g_new(uint64_t, 1);
         *key = paddr;
@@ -78,36 +78,31 @@ static void vcpu_mem(unsigned int cpu_index, qemu_plugin_meminfo_t meminfo,
     g_mutex_unlock(&lock);
 }
 
-static void vcpu_tb_trans(qemu_plugin_id_t id, struct qemu_plugin_tb *tb)
-{
+static void vcpu_tb_trans(qemu_plugin_id_t id, struct qemu_plugin_tb* tb) {
     size_t n = qemu_plugin_tb_n_insns(tb);
     for (size_t i = 0; i < n; i++) {
-        struct qemu_plugin_insn *insn = qemu_plugin_tb_get_insn(tb, i);
-        qemu_plugin_register_vcpu_mem_cb(insn, vcpu_mem,
-                                          QEMU_PLUGIN_CB_NO_REGS,
-                                          QEMU_PLUGIN_MEM_RW, NULL);
+        struct qemu_plugin_insn* insn = qemu_plugin_tb_get_insn(tb, i);
+        qemu_plugin_register_vcpu_mem_cb(insn, vcpu_mem, QEMU_PLUGIN_CB_NO_REGS, QEMU_PLUGIN_MEM_RW,
+                                         NULL);
     }
 }
 
-static void plugin_exit(qemu_plugin_id_t id, void *p)
-{
+static void plugin_exit(qemu_plugin_id_t id, void* p) {
     g_autoptr(GString) report = g_string_new("");
-    GList *values;
-    GList *it;
+    GList* values;
+    GList* it;
 
-    g_string_append_printf(report,
-        "mmio_profile total peripheral accesses: %" PRIu64 "\n", total_accesses);
-    g_string_append_printf(report,
-        "paddr, reads, writes, total\n");
+    g_string_append_printf(report, "mmio_profile total peripheral accesses: %" PRIu64 "\n",
+                           total_accesses);
+    g_string_append_printf(report, "paddr, reads, writes, total\n");
 
     values = g_hash_table_get_values(pages);
     values = g_list_sort(values, sort_by_total);
 
     for (it = values; it; it = it->next) {
-        PageCount *pc = (PageCount *)it->data;
-        g_string_append_printf(report,
-            "0x%08" PRIx64 ", %" PRIu64 ", %" PRIu64 ", %" PRIu64 "\n",
-            pc->paddr, pc->reads, pc->writes, pc->reads + pc->writes);
+        PageCount* pc = (PageCount*)it->data;
+        g_string_append_printf(report, "0x%08" PRIx64 ", %" PRIu64 ", %" PRIu64 ", %" PRIu64 "\n",
+                               pc->paddr, pc->reads, pc->writes, pc->reads + pc->writes);
     }
     g_list_free(values);
 
@@ -115,9 +110,7 @@ static void plugin_exit(qemu_plugin_id_t id, void *p)
 }
 
 QEMU_PLUGIN_EXPORT
-int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_t *info,
-                        int argc, char **argv)
-{
+int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_t* info, int argc, char** argv) {
     pages = g_hash_table_new(g_int64_hash, g_int64_equal);
     qemu_plugin_register_vcpu_tb_trans_cb(id, vcpu_tb_trans);
     qemu_plugin_register_atexit_cb(id, plugin_exit, NULL);

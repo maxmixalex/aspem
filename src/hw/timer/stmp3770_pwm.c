@@ -28,27 +28,27 @@
 #include "hw/stmp3770_profile.h"
 #include <stdio.h>
 
-#define PWM_VERSION     0x01010000
+#define PWM_VERSION 0x01010000
 
-#define REG_CTRL0       0x000
-#define REG_CTRL0_SET   0x004
-#define REG_CTRL0_CLR   0x008
-#define REG_CTRL0_TOG   0x00C
-#define REG_ACTIVE(ch)  (0x010 + ((ch) * 0x20))
-#define REG_PERIOD(ch)  (0x020 + ((ch) * 0x20))
-#define REG_VERSION     0x0B0
+#define REG_CTRL0 0x000
+#define REG_CTRL0_SET 0x004
+#define REG_CTRL0_CLR 0x008
+#define REG_CTRL0_TOG 0x00C
+#define REG_ACTIVE(ch) (0x010 + ((ch) * 0x20))
+#define REG_PERIOD(ch) (0x020 + ((ch) * 0x20))
+#define REG_VERSION 0x0B0
 
-#define CTRL0_SFTRST    (1U << 31)
-#define CTRL0_CLKGATE   (1U << 30)
-#define CTRL0_PRESENT   (0x1FU << 25)
+#define CTRL0_SFTRST (1U << 31)
+#define CTRL0_CLKGATE (1U << 30)
+#define CTRL0_PRESENT (0x1FU << 25)
 #define CTRL0_PWM2_ANA_CTRL_ENABLE (1U << 5)
-#define CTRL0_RW_MASK   (CTRL0_SFTRST | CTRL0_CLKGATE | 0x3FU)
-#define CTRL0_RESET     (CTRL0_SFTRST | CTRL0_CLKGATE | CTRL0_PRESENT)
-#define PERIOD_RW_MASK  0x00FFFFFF
+#define CTRL0_RW_MASK (CTRL0_SFTRST | CTRL0_CLKGATE | 0x3FU)
+#define CTRL0_RESET (CTRL0_SFTRST | CTRL0_CLKGATE | CTRL0_PRESENT)
+#define PERIOD_RW_MASK 0x00FFFFFF
 #define CTRL0_PWM_ENABLE(chan) (1U << (chan))
 
 #define PWM_CLOCK_HZ 24000000
-#define PERIOD_MATT  (1U << 23)
+#define PERIOD_MATT (1U << 23)
 #define PERIOD_CDIV_SHIFT 20
 #define PERIOD_ACTIVE_STATE_SHIFT 16
 #define PERIOD_INACTIVE_STATE_SHIFT 18
@@ -57,12 +57,11 @@ static const uint16_t pwm_dividers[] = {
     1, 2, 4, 8, 16, 64, 256, 1024,
 };
 
-static void pwm_reset(DeviceState *dev);
-static void pwm_rearm_channel(STMP3770PWMState *s, unsigned ch);
-static int pwm_post_load(void *opaque, int version_id);
+static void pwm_reset(DeviceState* dev);
+static void pwm_rearm_channel(STMP3770PWMState* s, unsigned ch);
+static int pwm_post_load(void* opaque, int version_id);
 
-static uint8_t pwm_state_to_level(uint32_t state)
-{
+static uint8_t pwm_state_to_level(uint32_t state) {
     switch (state) {
     case 2:
         return 0;
@@ -73,17 +72,13 @@ static uint8_t pwm_state_to_level(uint32_t state)
     }
 }
 
-static bool pwm_channel_enabled(const STMP3770PWMState *s, unsigned ch)
-{
-    return !(s->ctrl0 & (CTRL0_SFTRST | CTRL0_CLKGATE)) &&
-           (s->ctrl0 & CTRL0_PWM_ENABLE(ch)) &&
-           (ch != 2 || !(s->ctrl0 & CTRL0_PWM2_ANA_CTRL_ENABLE) ||
-            s->pwm2_analog_enable);
+static bool pwm_channel_enabled(const STMP3770PWMState* s, unsigned ch) {
+    return !(s->ctrl0 & (CTRL0_SFTRST | CTRL0_CLKGATE)) && (s->ctrl0 & CTRL0_PWM_ENABLE(ch)) &&
+           (ch != 2 || !(s->ctrl0 & CTRL0_PWM2_ANA_CTRL_ENABLE) || s->pwm2_analog_enable);
 }
 
-static void pwm_update_output(STMP3770PWMState *s, unsigned ch)
-{
-    STMP3770PWMChannel *channel = &s->channel[ch];
+static void pwm_update_output(STMP3770PWMState* s, unsigned ch) {
+    STMP3770PWMChannel* channel = &s->channel[ch];
     uint32_t active;
     uint32_t period;
     uint32_t state;
@@ -121,13 +116,11 @@ static void pwm_update_output(STMP3770PWMState *s, unsigned ch)
     }
 }
 
-static void pwm_latch_channel(STMP3770PWMState *s, unsigned ch)
-{
-    STMP3770PWMChannel *channel = &s->channel[ch];
+static void pwm_latch_channel(STMP3770PWMState* s, unsigned ch) {
+    STMP3770PWMChannel* channel = &s->channel[ch];
     uint32_t cdiv = (channel->pending_period >> PERIOD_CDIV_SHIFT) & 0x7;
-    uint32_t frequency = channel->pending_period & PERIOD_MATT ?
-                         PWM_CLOCK_HZ * 2 :
-                         PWM_CLOCK_HZ / pwm_dividers[cdiv];
+    uint32_t frequency = channel->pending_period & PERIOD_MATT ? PWM_CLOCK_HZ * 2
+                                                               : PWM_CLOCK_HZ / pwm_dividers[cdiv];
 
     channel->latched_active = channel->pending_active;
     channel->latched_period = channel->pending_period;
@@ -141,17 +134,15 @@ static void pwm_latch_channel(STMP3770PWMState *s, unsigned ch)
     ptimer_transaction_commit(channel->ptimer);
 }
 
-static void pwm_channel_tick(void *opaque)
-{
-    STMP3770PWMCallbackInfo *info = opaque;
-    STMP3770PWMState *s = info->s;
+static void pwm_channel_tick(void* opaque) {
+    STMP3770PWMCallbackInfo* info = opaque;
+    STMP3770PWMState* s = info->s;
     unsigned ch = info->channel;
-    STMP3770PWMChannel *channel = &s->channel[ch];
+    STMP3770PWMChannel* channel = &s->channel[ch];
     uint32_t period;
     int64_t t0 = EMU_PROF_TIME_START();
 
-    if (!pwm_channel_enabled(s, ch) || !channel->running ||
-        !channel->latched) {
+    if (!pwm_channel_enabled(s, ch) || !channel->running || !channel->latched) {
         goto out;
     }
 
@@ -181,10 +172,8 @@ out:
     EMU_PROF_TIME_END(EMU_PROF_PWM_TICK, t0);
 }
 
-static void pwm_stop_channel(STMP3770PWMState *s, unsigned ch,
-                             bool preserve_phase)
-{
-    STMP3770PWMChannel *channel = &s->channel[ch];
+static void pwm_stop_channel(STMP3770PWMState* s, unsigned ch, bool preserve_phase) {
+    STMP3770PWMChannel* channel = &s->channel[ch];
 
     ptimer_transaction_begin(channel->ptimer);
     ptimer_stop(channel->ptimer);
@@ -200,9 +189,8 @@ static void pwm_stop_channel(STMP3770PWMState *s, unsigned ch,
     }
 }
 
-static void pwm_rearm_channel(STMP3770PWMState *s, unsigned ch)
-{
-    STMP3770PWMChannel *channel = &s->channel[ch];
+static void pwm_rearm_channel(STMP3770PWMState* s, unsigned ch) {
+    STMP3770PWMChannel* channel = &s->channel[ch];
 
     if (s->ctrl0 & CTRL0_SFTRST) {
         pwm_stop_channel(s, ch, false);
@@ -226,8 +214,7 @@ static void pwm_rearm_channel(STMP3770PWMState *s, unsigned ch)
     pwm_update_output(s, ch);
 }
 
-static void pwm_rearm_all(STMP3770PWMState *s)
-{
+static void pwm_rearm_all(STMP3770PWMState* s) {
     unsigned ch;
 
     for (ch = 0; ch < STMP3770_PWM_NUM_CHANNELS; ch++) {
@@ -235,8 +222,7 @@ static void pwm_rearm_all(STMP3770PWMState *s)
     }
 }
 
-static uint32_t pwm_apply_sct(uint32_t current, uint32_t value, int sct)
-{
+static uint32_t pwm_apply_sct(uint32_t current, uint32_t value, int sct) {
     switch (sct) {
     case 0:
         return value;
@@ -251,15 +237,14 @@ static uint32_t pwm_apply_sct(uint32_t current, uint32_t value, int sct)
     g_assert_not_reached();
 }
 
-static uint64_t pwm_read(void *opaque, hwaddr offset, unsigned size)
-{
-    STMP3770PWMState *s = opaque;
+static uint64_t pwm_read(void* opaque, hwaddr offset, unsigned size) {
+    STMP3770PWMState* s = opaque;
     int ch;
 
     if (size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-pwm: unsupported read size %u at offset "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-pwm: unsupported read size %u at offset " HWADDR_FMT_plx "\n", size,
+                      offset);
         return 0;
     }
 
@@ -280,29 +265,26 @@ static uint64_t pwm_read(void *opaque, hwaddr offset, unsigned size)
     }
 
     qemu_log_mask(LOG_GUEST_ERROR,
-                  "stmp3770-pwm: read from unimplemented offset "
-                  HWADDR_FMT_plx "\n", offset);
+                  "stmp3770-pwm: read from unimplemented offset " HWADDR_FMT_plx "\n", offset);
     return 0;
 }
 
-static void pwm_write(void *opaque, hwaddr offset,
-                      uint64_t value, unsigned size)
-{
-    STMP3770PWMState *s = opaque;
+static void pwm_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
+    STMP3770PWMState* s = opaque;
     int sct = (offset >> 2) & 3;
     int ch;
 
     if (size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-pwm: unsupported write size %u at offset "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-pwm: unsupported write size %u at offset " HWADDR_FMT_plx "\n",
+                      size, offset);
         return;
     }
 
     if ((offset & ~0xC) == REG_CTRL0) {
         uint32_t current = s->ctrl0 & CTRL0_RW_MASK;
-        uint32_t next = pwm_apply_sct(current, (uint32_t)value & CTRL0_RW_MASK,
-                                      sct) & CTRL0_RW_MASK;
+        uint32_t next =
+            pwm_apply_sct(current, (uint32_t)value & CTRL0_RW_MASK, sct) & CTRL0_RW_MASK;
 
         s->ctrl0 = CTRL0_PRESENT | next;
         if (s->ctrl0 & CTRL0_SFTRST) {
@@ -315,9 +297,8 @@ static void pwm_write(void *opaque, hwaddr offset,
 
     for (ch = 0; ch < STMP3770_PWM_NUM_CHANNELS; ch++) {
         if ((offset & ~0xC) == REG_PERIOD(ch)) {
-            s->period[ch] =
-                pwm_apply_sct(s->period[ch], (uint32_t)value & PERIOD_RW_MASK,
-                              sct) & PERIOD_RW_MASK;
+            s->period[ch] = pwm_apply_sct(s->period[ch], (uint32_t)value & PERIOD_RW_MASK, sct) &
+                            PERIOD_RW_MASK;
             s->channel[ch].pending_active = s->active[ch];
             s->channel[ch].pending_period = s->period[ch];
             s->channel[ch].pending = true;
@@ -328,30 +309,28 @@ static void pwm_write(void *opaque, hwaddr offset,
             return;
         }
         if ((offset & ~0xC) == REG_ACTIVE(ch)) {
-            s->active[ch] = pwm_apply_sct(s->active[ch], (uint32_t)value,
-                                          sct);
+            s->active[ch] = pwm_apply_sct(s->active[ch], (uint32_t)value, sct);
             return;
         }
     }
 
     qemu_log_mask(LOG_GUEST_ERROR,
-                  "stmp3770-pwm: write to unimplemented offset "
-                  HWADDR_FMT_plx "\n", offset);
+                  "stmp3770-pwm: write to unimplemented offset " HWADDR_FMT_plx "\n", offset);
 }
 
 static const MemoryRegionOps pwm_ops = {
     .read = pwm_read,
     .write = pwm_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid = {
-        .min_access_size = 1,
-        .max_access_size = 4,
-    },
+    .valid =
+        {
+            .min_access_size = 1,
+            .max_access_size = 4,
+        },
 };
 
-static void pwm_reset(DeviceState *dev)
-{
-    STMP3770PWMState *s = STMP3770_PWM(dev);
+static void pwm_reset(DeviceState* dev) {
+    STMP3770PWMState* s = STMP3770_PWM(dev);
     unsigned ch;
 
     s->ctrl0 = CTRL0_RESET;
@@ -359,7 +338,7 @@ static void pwm_reset(DeviceState *dev)
     memset(s->duty, 0, sizeof(s->duty));
     memset(s->active, 0, sizeof(s->active));
     for (ch = 0; ch < STMP3770_PWM_NUM_CHANNELS; ch++) {
-        STMP3770PWMChannel *channel = &s->channel[ch];
+        STMP3770PWMChannel* channel = &s->channel[ch];
 
         ptimer_transaction_begin(channel->ptimer);
         ptimer_stop(channel->ptimer);
@@ -377,13 +356,11 @@ static void pwm_reset(DeviceState *dev)
     }
 }
 
-static void pwm_realize(DeviceState *dev, Error **errp)
-{
-    STMP3770PWMState *s = STMP3770_PWM(dev);
-    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+static void pwm_realize(DeviceState* dev, Error** errp) {
+    STMP3770PWMState* s = STMP3770_PWM(dev);
+    SysBusDevice* sbd = SYS_BUS_DEVICE(dev);
 
-    memory_region_init_io(&s->iomem, OBJECT(dev), &pwm_ops, s,
-                          TYPE_STMP3770_PWM, 0x2000);
+    memory_region_init_io(&s->iomem, OBJECT(dev), &pwm_ops, s, TYPE_STMP3770_PWM, 0x2000);
     sysbus_init_mmio(sbd, &s->iomem);
 }
 
@@ -391,41 +368,32 @@ static const VMStateDescription vmstate_pwm_channel = {
     .name = "stmp3770-pwm-channel",
     .version_id = 1,
     .minimum_version_id = 1,
-    .fields = (const VMStateField[]) {
+    .fields = (const VMStateField[]){
         VMSTATE_PTIMER(ptimer, STMP3770PWMChannel),
         VMSTATE_UINT32(latched_active, STMP3770PWMChannel),
         VMSTATE_UINT32(latched_period, STMP3770PWMChannel),
         VMSTATE_UINT32(pending_active, STMP3770PWMChannel),
         VMSTATE_UINT32(pending_period, STMP3770PWMChannel),
-        VMSTATE_UINT16(counter, STMP3770PWMChannel),
-        VMSTATE_BOOL(pending, STMP3770PWMChannel),
-        VMSTATE_BOOL(latched, STMP3770PWMChannel),
-        VMSTATE_BOOL(running, STMP3770PWMChannel),
-        VMSTATE_END_OF_LIST()
-    }
-};
+        VMSTATE_UINT16(counter, STMP3770PWMChannel), VMSTATE_BOOL(pending, STMP3770PWMChannel),
+        VMSTATE_BOOL(latched, STMP3770PWMChannel), VMSTATE_BOOL(running, STMP3770PWMChannel),
+        VMSTATE_END_OF_LIST()}};
 
 static const VMStateDescription vmstate_pwm = {
     .name = "stmp3770-pwm",
     .version_id = 3,
     .minimum_version_id = 1,
     .post_load = pwm_post_load,
-    .fields = (const VMStateField[]) {
+    .fields = (const VMStateField[]){
         VMSTATE_UINT32(ctrl0, STMP3770PWMState),
         VMSTATE_UINT32_ARRAY(period, STMP3770PWMState, STMP3770_PWM_NUM_CHANNELS),
         VMSTATE_UINT32_ARRAY(duty, STMP3770PWMState, STMP3770_PWM_NUM_CHANNELS),
         VMSTATE_UINT32_ARRAY(active, STMP3770PWMState, STMP3770_PWM_NUM_CHANNELS),
-        VMSTATE_STRUCT_ARRAY(channel, STMP3770PWMState,
-                             STMP3770_PWM_NUM_CHANNELS, 2,
+        VMSTATE_STRUCT_ARRAY(channel, STMP3770PWMState, STMP3770_PWM_NUM_CHANNELS, 2,
                              vmstate_pwm_channel, STMP3770PWMChannel),
-        VMSTATE_BOOL_V(pwm2_analog_enable, STMP3770PWMState, 3),
-        VMSTATE_END_OF_LIST()
-    }
-};
+        VMSTATE_BOOL_V(pwm2_analog_enable, STMP3770PWMState, 3), VMSTATE_END_OF_LIST()}};
 
-static void pwm_init(Object *obj)
-{
-    STMP3770PWMState *s = STMP3770_PWM(obj);
+static void pwm_init(Object* obj) {
+    STMP3770PWMState* s = STMP3770_PWM(obj);
     unsigned ch;
 
     s->ctrl0 = CTRL0_RESET;
@@ -433,14 +401,13 @@ static void pwm_init(Object *obj)
         s->cb_info[ch].s = s;
         s->cb_info[ch].channel = ch;
         s->channel[ch].ptimer = ptimer_init(pwm_channel_tick, &s->cb_info[ch],
-                                             PTIMER_POLICY_NO_COUNTER_ROUND_DOWN |
-                                             PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT);
+                                            PTIMER_POLICY_NO_COUNTER_ROUND_DOWN |
+                                                PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT);
     }
 }
 
-static int pwm_post_load(void *opaque, int version_id)
-{
-    STMP3770PWMState *s = STMP3770_PWM(opaque);
+static int pwm_post_load(void* opaque, int version_id) {
+    STMP3770PWMState* s = STMP3770_PWM(opaque);
     unsigned ch;
 
     if (version_id < 2) {
@@ -456,18 +423,15 @@ static int pwm_post_load(void *opaque, int version_id)
     return 0;
 }
 
-static void pwm_class_init(ObjectClass *oc, const void *data)
-{
-    DeviceClass *dc = DEVICE_CLASS(oc);
+static void pwm_class_init(ObjectClass* oc, const void* data) {
+    DeviceClass* dc = DEVICE_CLASS(oc);
 
     dc->realize = pwm_realize;
     device_class_set_legacy_reset(dc, pwm_reset);
     dc->vmsd = &vmstate_pwm;
 }
 
-void stmp3770_pwm_set_pinctrl(STMP3770PWMState *s,
-                               STMP3770PINCTRLState *pinctrl)
-{
+void stmp3770_pwm_set_pinctrl(STMP3770PWMState* s, STMP3770PINCTRLState* pinctrl) {
     unsigned ch;
 
     s->pinctrl = pinctrl;
@@ -476,15 +440,12 @@ void stmp3770_pwm_set_pinctrl(STMP3770PWMState *s,
     }
 }
 
-void stmp3770_pwm_set_pwm2_analog_enable(STMP3770PWMState *s,
-                                          bool enabled)
-{
+void stmp3770_pwm_set_pwm2_analog_enable(STMP3770PWMState* s, bool enabled) {
     s->pwm2_analog_enable = enabled;
     pwm_update_output(s, 2);
 }
 
-void stmp3770_pwm_set_timer(STMP3770PWMState *s, STMP3770TimerState *timer)
-{
+void stmp3770_pwm_set_timer(STMP3770PWMState* s, STMP3770TimerState* timer) {
     unsigned ch;
 
     s->timer = timer;
@@ -494,15 +455,14 @@ void stmp3770_pwm_set_timer(STMP3770PWMState *s, STMP3770TimerState *timer)
 }
 
 static const TypeInfo pwm_type_info = {
-    .name          = TYPE_STMP3770_PWM,
-    .parent        = TYPE_SYS_BUS_DEVICE,
+    .name = TYPE_STMP3770_PWM,
+    .parent = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(STMP3770PWMState),
     .instance_init = pwm_init,
-    .class_init    = pwm_class_init,
+    .class_init = pwm_class_init,
 };
 
-static void pwm_register_types(void)
-{
+static void pwm_register_types(void) {
     type_register_static(&pwm_type_info);
 }
 

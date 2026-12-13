@@ -6,41 +6,30 @@
  * column inputs must therefore read high.
  */
 
-
-
 #include "common/uart.h"
 #define PINCTRL_BASE 0x80018000
-#define PINCTRL_DOUT0 (*(volatile unsigned int *)(PINCTRL_BASE + 0x400))
-#define PINCTRL_DOUT1 (*(volatile unsigned int *)(PINCTRL_BASE + 0x410))
-#define PINCTRL_DOUT2 (*(volatile unsigned int *)(PINCTRL_BASE + 0x420))
-#define PINCTRL_DIN0  (*(volatile unsigned int *)(PINCTRL_BASE + 0x500))
-#define PINCTRL_DIN1  (*(volatile unsigned int *)(PINCTRL_BASE + 0x510))
-#define PINCTRL_DOE0  (*(volatile unsigned int *)(PINCTRL_BASE + 0x600))
-#define PINCTRL_DOE1  (*(volatile unsigned int *)(PINCTRL_BASE + 0x610))
-#define PINCTRL_DOE2  (*(volatile unsigned int *)(PINCTRL_BASE + 0x620))
+#define PINCTRL_DOUT0 (*(volatile unsigned int*)(PINCTRL_BASE + 0x400))
+#define PINCTRL_DOUT1 (*(volatile unsigned int*)(PINCTRL_BASE + 0x410))
+#define PINCTRL_DOUT2 (*(volatile unsigned int*)(PINCTRL_BASE + 0x420))
+#define PINCTRL_DIN0 (*(volatile unsigned int*)(PINCTRL_BASE + 0x500))
+#define PINCTRL_DIN1 (*(volatile unsigned int*)(PINCTRL_BASE + 0x510))
+#define PINCTRL_DOE0 (*(volatile unsigned int*)(PINCTRL_BASE + 0x600))
+#define PINCTRL_DOE1 (*(volatile unsigned int*)(PINCTRL_BASE + 0x610))
+#define PINCTRL_DOE2 (*(volatile unsigned int*)(PINCTRL_BASE + 0x620))
 
-#define KEY_COL_MASK ((1U << 22) | (1U << 23) | (1U << 25) | \
-                      (1U << 26) | (1U << 27))
-#define KEY_ROW2_MASK ((1U << 14) | (1U << 8) | (1U << 7) | \
-                       (1U << 6) | (1U << 5) | (1U << 4) | \
-                       (1U << 3) | (1U << 2))
-
-
-
+#define KEY_COL_MASK ((1U << 22) | (1U << 23) | (1U << 25) | (1U << 26) | (1U << 27))
+#define KEY_ROW2_MASK                                                                              \
+    ((1U << 14) | (1U << 8) | (1U << 7) | (1U << 6) | (1U << 5) | (1U << 4) | (1U << 3) | (1U << 2))
 
 void _start(void) __attribute__((section(".text.startup"), naked));
 
-void _start(void)
-{
-    __asm__ volatile (
-        "ldr sp, =0x00080000\n\t"
-        "bl main\n\t"
-        "b .\n\t"
-    );
+void _start(void) {
+    __asm__ volatile("ldr sp, =0x00080000\n\t"
+                     "bl main\n\t"
+                     "b .\n\t");
 }
 
-void main(void)
-{
+void main(void) {
     unsigned int din1;
     unsigned int pass;
 

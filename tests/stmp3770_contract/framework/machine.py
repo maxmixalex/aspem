@@ -7,7 +7,6 @@ from contextlib import asynccontextmanager
 
 from framework.constants import QEMU_BINARY, QEMU_CWD
 
-
 _repo_root = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 )
@@ -56,14 +55,20 @@ class QTestMachine:
         """Spawn QEMU and connect to the qtest socket."""
         self._proc = await asyncio.create_subprocess_exec(
             QEMU_BINARY,
-            "-M", "stmp3770",
-            "-display", "none",
-            "-monitor", "none",
-            "-serial", "none",
+            "-M",
+            "stmp3770",
+            "-display",
+            "none",
+            "-monitor",
+            "none",
+            "-serial",
+            "none",
             "-chardev",
             f"socket,id=qtest,host=127.0.0.1,port={self.port},server=on,wait=off",
-            "-accel", "qtest",
-            "-qtest", "chardev:qtest",
+            "-accel",
+            "qtest",
+            "-qtest",
+            "chardev:qtest",
             *self.extra_args,
             cwd=QEMU_CWD,
             stdout=asyncio.subprocess.DEVNULL,
@@ -83,7 +88,7 @@ class QTestMachine:
                     timeout=1.0,
                 )
                 return
-            except (asyncio.TimeoutError, OSError, ConnectionRefusedError):
+            except (TimeoutError, OSError, ConnectionRefusedError):
                 if asyncio.get_event_loop().time() >= deadline:
                     break
                 await asyncio.sleep(0.05)
@@ -104,9 +109,7 @@ class QTestMachine:
         return self._stderr_buf
 
     async def _readline(self, timeout_ms=5000):
-        line = await asyncio.wait_for(
-            self._reader.readuntil(b"\n"), timeout=timeout_ms / 1000.0
-        )
+        line = await asyncio.wait_for(self._reader.readuntil(b"\n"), timeout=timeout_ms / 1000.0)
         text = line.decode("utf-8", errors="replace").rstrip("\r\n")
         return text
 
@@ -164,9 +167,7 @@ class QTestMachine:
 
     async def set_irq_in(self, qom_path, name, num, level):
         gpio_name = name or "unnamed-gpio-in"
-        resp = await self.cmd(
-            f"set_irq_in {qom_path} {gpio_name} {num} {level}"
-        )
+        resp = await self.cmd(f"set_irq_in {qom_path} {gpio_name} {num} {level}")
         if resp != "OK":
             raise AssertionError(f"Unexpected set_irq_in response: {resp}")
 

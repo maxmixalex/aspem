@@ -54,14 +54,14 @@ typedef struct EmuSvcHistEntry {
 
 extern EmuSvcHistEntry emu_svc_histogram[EMU_SVC_HIST_SIZE];
 
-#define EMU_PROF_INC(ev)        qatomic_inc(&emu_profile_counts[(ev)])
-#define EMU_PROF_TIME_START()   qemu_clock_get_ns(QEMU_CLOCK_REALTIME)
-#define EMU_PROF_TIME_END(ev, start)                                 \
-    do {                                                            \
-        int64_t _dt = qemu_clock_get_ns(QEMU_CLOCK_REALTIME) - (start); \
-        qatomic_fetch_add(&emu_profile_times_ns[(ev)], _dt);        \
+#define EMU_PROF_INC(ev) qatomic_inc(&emu_profile_counts[(ev)])
+#define EMU_PROF_TIME_START() qemu_clock_get_ns(QEMU_CLOCK_REALTIME)
+#define EMU_PROF_TIME_END(ev, start)                                                               \
+    do {                                                                                           \
+        int64_t _dt = qemu_clock_get_ns(QEMU_CLOCK_REALTIME) - (start);                            \
+        qatomic_fetch_add(&emu_profile_times_ns[(ev)], _dt);                                       \
     } while (0)
 
-void stmp3770_profile_init(MachineState *machine);
+void stmp3770_profile_init(MachineState* machine);
 
 #endif /* HW_STMP3770_PROFILE_H */

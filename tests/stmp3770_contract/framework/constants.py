@@ -44,7 +44,9 @@ DCP_PKT_CHECK_HASH = 0x00004000
 DCP_PKT_ALL_SWAPS = 0x00FC0000
 
 # Environment-aware defaults
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+REPO_ROOT = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+)
 QEMU_CWD = os.environ.get("ASPEM_QEMU_CWD", os.path.join(REPO_ROOT, "build", "qemu", "build"))
 QEMU_BINARY = os.environ.get(
     "ASPEM_QEMU_BINARY",

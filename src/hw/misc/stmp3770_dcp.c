@@ -19,44 +19,44 @@
 #include "qemu/module.h"
 #include "system/address-spaces.h"
 
-#define DCP_CHANNELS               4
-#define DCP_MMIO_SIZE               0x2000
+#define DCP_CHANNELS 4
+#define DCP_MMIO_SIZE 0x2000
 
-#define REG_CTRL                    0x000
-#define REG_STAT                    0x010
-#define REG_CHANNELCTRL             0x020
-#define REG_CAPABILITY0             0x030
-#define REG_CAPABILITY1             0x040
-#define REG_CONTEXT                 0x050
-#define REG_KEY                     0x060
-#define REG_KEYDATA                 0x070
-#define REG_PACKET0                 0x080
-#define REG_CH_BASE                 0x100
-#define REG_CH_STRIDE               0x040
-#define REG_CH_CMDPTR               0x000
-#define REG_CH_SEMA                 0x010
-#define REG_CH_STAT                 0x020
-#define REG_CH_OPTS                 0x030
-#define REG_CSCCTRL0                0x300
-#define REG_CSCSTAT                 0x310
-#define REG_CSCOUTBUFPARAM          0x320
-#define REG_CSCINBUFPARAM           0x330
-#define REG_CSCRGB                  0x340
-#define REG_CSCLUMA                 0x350
-#define REG_CSCCHROMAU              0x360
-#define REG_CSCCHROMAV              0x370
-#define REG_CSCCOEFF0               0x380
-#define REG_CSCCOEFF1               0x390
-#define REG_CSCCOEFF2               0x3a0
-#define REG_CSCXSCALE                0x3e0
-#define REG_CSCYSCALE                0x3f0
-#define REG_DBGSELECT                0x400
-#define REG_DBGDATA                  0x410
-#define REG_VERSION                 0x420
+#define REG_CTRL 0x000
+#define REG_STAT 0x010
+#define REG_CHANNELCTRL 0x020
+#define REG_CAPABILITY0 0x030
+#define REG_CAPABILITY1 0x040
+#define REG_CONTEXT 0x050
+#define REG_KEY 0x060
+#define REG_KEYDATA 0x070
+#define REG_PACKET0 0x080
+#define REG_CH_BASE 0x100
+#define REG_CH_STRIDE 0x040
+#define REG_CH_CMDPTR 0x000
+#define REG_CH_SEMA 0x010
+#define REG_CH_STAT 0x020
+#define REG_CH_OPTS 0x030
+#define REG_CSCCTRL0 0x300
+#define REG_CSCSTAT 0x310
+#define REG_CSCOUTBUFPARAM 0x320
+#define REG_CSCINBUFPARAM 0x330
+#define REG_CSCRGB 0x340
+#define REG_CSCLUMA 0x350
+#define REG_CSCCHROMAU 0x360
+#define REG_CSCCHROMAV 0x370
+#define REG_CSCCOEFF0 0x380
+#define REG_CSCCOEFF1 0x390
+#define REG_CSCCOEFF2 0x3a0
+#define REG_CSCXSCALE 0x3e0
+#define REG_CSCYSCALE 0x3f0
+#define REG_DBGSELECT 0x400
+#define REG_DBGDATA 0x410
+#define REG_VERSION 0x420
 
-#define REG_SET                     0x4
-#define REG_CLR                     0x8
-#define REG_TOG                     0xc
+#define REG_SET 0x4
+#define REG_CLR 0x8
+#define REG_TOG 0xc
 
 /*
  * Per-channel SCT alias availability per PDF Table 649 (address table):
@@ -69,80 +69,86 @@
  * CSCSTAT: SET only (no CLR, no TOG).
  */
 static const bool dcp_ch_stat_has_tog[DCP_CHANNELS] = {
-    false, false, true, true,
+    false,
+    false,
+    true,
+    true,
 };
 static const bool dcp_ch_opts_has_tog[DCP_CHANNELS] = {
-    false, true, true, true,
+    false,
+    true,
+    true,
+    true,
 };
 
-#define CTRL_SFTRST                 (1U << 31)
-#define CTRL_CLKGATE                (1U << 30)
-#define CTRL_PRESENT_MASK           (3U << 28)
-#define CTRL_GATHER_RESIDUAL        (1U << 23)
-#define CTRL_CONTEXT_CACHING        (1U << 22)
-#define CTRL_CONTEXT_SWITCHING      (1U << 21)
-#define CTRL_WRITABLE_MASK          0xc0e001ffU
-#define CTRL_RESET                  0xf0800000U
-#define STAT_OTP_KEY_READY          (1U << 28)
-#define STAT_WRITABLE_MASK          0x0000010fU
-#define CHANNELCTRL_WRITABLE_MASK   0x0007ffffU
-#define CH_STAT_WRITABLE_MASK       0x00ff003eU
-#define CH_OPTS_WRITABLE_MASK       0x0000ffffU
-#define CSCCTRL0_WRITABLE_MASK       0x00007ff1U
-#define CSCSTAT_WRITABLE_MASK        0x00ff0035U
+#define CTRL_SFTRST (1U << 31)
+#define CTRL_CLKGATE (1U << 30)
+#define CTRL_PRESENT_MASK (3U << 28)
+#define CTRL_GATHER_RESIDUAL (1U << 23)
+#define CTRL_CONTEXT_CACHING (1U << 22)
+#define CTRL_CONTEXT_SWITCHING (1U << 21)
+#define CTRL_WRITABLE_MASK 0xc0e001ffU
+#define CTRL_RESET 0xf0800000U
+#define STAT_OTP_KEY_READY (1U << 28)
+#define STAT_WRITABLE_MASK 0x0000010fU
+#define CHANNELCTRL_WRITABLE_MASK 0x0007ffffU
+#define CH_STAT_WRITABLE_MASK 0x00ff003eU
+#define CH_OPTS_WRITABLE_MASK 0x0000ffffU
+#define CSCCTRL0_WRITABLE_MASK 0x00007ff1U
+#define CSCSTAT_WRITABLE_MASK 0x00ff0035U
 #define CSCOUTBUFPARAM_WRITABLE_MASK 0x00ffffffU
-#define CSCINBUFPARAM_WRITABLE_MASK  0x00000fffU
-#define CSCCOEFF0_WRITABLE_MASK      0x03ffffffU
-#define CSCCOEFF1_WRITABLE_MASK      0x03ff03ffU
-#define CSCXSCALE_WRITABLE_MASK      0x03ffffffU
-#define DBGSELECT_WRITABLE_MASK      0x000000ffU
+#define CSCINBUFPARAM_WRITABLE_MASK 0x00000fffU
+#define CSCCOEFF0_WRITABLE_MASK 0x03ffffffU
+#define CSCCOEFF1_WRITABLE_MASK 0x03ff03ffU
+#define CSCXSCALE_WRITABLE_MASK 0x03ffffffU
+#define DBGSELECT_WRITABLE_MASK 0x000000ffU
 
-#define PACKET_CTRL_INTERRUPT       (1U << 0)
-#define PACKET_CTRL_DECR_SEMA       (1U << 1)
-#define PACKET_CTRL_CHAIN           (1U << 2)
-#define PACKET_CTRL_CHAIN_CONTIG    (1U << 3)
-#define PACKET_CTRL_MEMCOPY         (1U << 4)
-#define PACKET_CTRL_CIPHER          (1U << 5)
-#define PACKET_CTRL_HASH            (1U << 6)
-#define PACKET_CTRL_BLIT            (1U << 7)
-#define PACKET_CTRL_CIPHER_ENCRYPT  (1U << 8)
-#define PACKET_CTRL_CIPHER_INIT     (1U << 9)
-#define PACKET_CTRL_OTP_KEY         (1U << 10)
-#define PACKET_CTRL_PAYLOAD_KEY     (1U << 11)
-#define PACKET_CTRL_HASH_INIT       (1U << 12)
-#define PACKET_CTRL_HASH_TERM       (1U << 13)
-#define PACKET_CTRL_CHECK_HASH      (1U << 14)
-#define PACKET_CTRL_HASH_OUTPUT     (1U << 15)
-#define PACKET_CTRL_CONSTANT_FILL   (1U << 16)
-#define PACKET_CTRL_KEY_BYTESWAP    (1U << 18)
-#define PACKET_CTRL_KEY_WORDSWAP    (1U << 19)
-#define PACKET_CTRL_INPUT_BYTESWAP  (1U << 20)
-#define PACKET_CTRL_INPUT_WORDSWAP  (1U << 21)
+#define PACKET_CTRL_INTERRUPT (1U << 0)
+#define PACKET_CTRL_DECR_SEMA (1U << 1)
+#define PACKET_CTRL_CHAIN (1U << 2)
+#define PACKET_CTRL_CHAIN_CONTIG (1U << 3)
+#define PACKET_CTRL_MEMCOPY (1U << 4)
+#define PACKET_CTRL_CIPHER (1U << 5)
+#define PACKET_CTRL_HASH (1U << 6)
+#define PACKET_CTRL_BLIT (1U << 7)
+#define PACKET_CTRL_CIPHER_ENCRYPT (1U << 8)
+#define PACKET_CTRL_CIPHER_INIT (1U << 9)
+#define PACKET_CTRL_OTP_KEY (1U << 10)
+#define PACKET_CTRL_PAYLOAD_KEY (1U << 11)
+#define PACKET_CTRL_HASH_INIT (1U << 12)
+#define PACKET_CTRL_HASH_TERM (1U << 13)
+#define PACKET_CTRL_CHECK_HASH (1U << 14)
+#define PACKET_CTRL_HASH_OUTPUT (1U << 15)
+#define PACKET_CTRL_CONSTANT_FILL (1U << 16)
+#define PACKET_CTRL_KEY_BYTESWAP (1U << 18)
+#define PACKET_CTRL_KEY_WORDSWAP (1U << 19)
+#define PACKET_CTRL_INPUT_BYTESWAP (1U << 20)
+#define PACKET_CTRL_INPUT_WORDSWAP (1U << 21)
 #define PACKET_CTRL_OUTPUT_BYTESWAP (1U << 22)
 #define PACKET_CTRL_OUTPUT_WORDSWAP (1U << 23)
 
-#define PACKET_CTRL1_CIPHER_SELECT(x)   ((x) & 0xf)
-#define PACKET_CTRL1_CIPHER_MODE(x)     (((x) >> 4) & 0xf)
-#define PACKET_CTRL1_KEY_SELECT(x)      (((x) >> 8) & 0xff)
-#define PACKET_CTRL1_HASH_SELECT(x)     (((x) >> 16) & 0xf)
+#define PACKET_CTRL1_CIPHER_SELECT(x) ((x) & 0xf)
+#define PACKET_CTRL1_CIPHER_MODE(x) (((x) >> 4) & 0xf)
+#define PACKET_CTRL1_KEY_SELECT(x) (((x) >> 8) & 0xff)
+#define PACKET_CTRL1_HASH_SELECT(x) (((x) >> 16) & 0xf)
 
-#define DCP_CIPHER_AES128       0
-#define DCP_CIPHER_MODE_ECB     0
-#define DCP_CIPHER_MODE_CBC     1
-#define DCP_HASH_SHA1           0
-#define DCP_HASH_CRC32          1
+#define DCP_CIPHER_AES128 0
+#define DCP_CIPHER_MODE_ECB 0
+#define DCP_CIPHER_MODE_CBC 1
+#define DCP_HASH_SHA1 0
+#define DCP_HASH_CRC32 1
 
-#define CH_ERROR_HASH_MISMATCH      (1U << 1)
-#define CH_ERROR_SETUP              (1U << 2)
-#define CH_ERROR_PACKET             (1U << 3)
-#define CH_ERROR_SRC                (1U << 4)
-#define CH_ERROR_DST                (1U << 5)
-#define CH_STAT_ERROR_BITS          0x3eU
-#define CH_ERROR_NEXT_CHAIN_ZERO    0x01U
-#define CH_ERROR_NO_CHAIN           0x02U
-#define CH_ERROR_CONTEXT            0x03U
-#define CH_ERROR_PAYLOAD            0x04U
-#define CH_ERROR_INVALID_MODE       0x05U
+#define CH_ERROR_HASH_MISMATCH (1U << 1)
+#define CH_ERROR_SETUP (1U << 2)
+#define CH_ERROR_PACKET (1U << 3)
+#define CH_ERROR_SRC (1U << 4)
+#define CH_ERROR_DST (1U << 5)
+#define CH_STAT_ERROR_BITS 0x3eU
+#define CH_ERROR_NEXT_CHAIN_ZERO 0x01U
+#define CH_ERROR_NO_CHAIN 0x02U
+#define CH_ERROR_CONTEXT 0x03U
+#define CH_ERROR_PAYLOAD 0x04U
+#define CH_ERROR_INVALID_MODE 0x05U
 
 typedef struct DCPWorkPacket {
     uint32_t next;
@@ -196,16 +202,14 @@ struct STMP3770DCPState {
     int32_t cur_channel;
 
     /* OTP controller providing the hardware key (NULL when unconnected). */
-    STMP3770OCOTPState *ocotp;
+    STMP3770OCOTPState* ocotp;
 };
 
-void stmp3770_dcp_set_ocotp(STMP3770DCPState *s, STMP3770OCOTPState *ocotp)
-{
+void stmp3770_dcp_set_ocotp(STMP3770DCPState* s, STMP3770OCOTPState* ocotp) {
     s->ocotp = ocotp;
 }
 
-static void dcp_update_irq(STMP3770DCPState *s)
-{
+static void dcp_update_irq(STMP3770DCPState* s) {
     uint32_t pending = s->stat & 0x0f;
     bool ch0_merged = s->channelctrl & (1U << 16);
     bool vmi = (pending & 0x01) && (s->ctrl & 0x01) && !ch0_merged;
@@ -222,8 +226,7 @@ static void dcp_update_irq(STMP3770DCPState *s)
     qemu_set_irq(s->irq, shared);
 }
 
-static void dcp_reset_registers(STMP3770DCPState *s)
-{
+static void dcp_reset_registers(STMP3770DCPState* s) {
     s->ctrl = CTRL_RESET;
     s->stat = STAT_OTP_KEY_READY;
     s->channelctrl = 0;
@@ -257,9 +260,7 @@ static void dcp_reset_registers(STMP3770DCPState *s)
     dcp_update_irq(s);
 }
 
-static uint32_t dcp_apply_sct(uint32_t old, uint32_t value, uint32_t mask,
-                              unsigned int modifier)
-{
+static uint32_t dcp_apply_sct(uint32_t old, uint32_t value, uint32_t mask, unsigned int modifier) {
     uint32_t writable = old & mask;
 
     switch (modifier) {
@@ -285,19 +286,15 @@ static uint32_t dcp_apply_sct(uint32_t old, uint32_t value, uint32_t mask,
  * stalled on a latched error (PDF 15.3 CHnSTAT: processing stops until the
  * error is handled by software).
  */
-static bool dcp_channel_ready(STMP3770DCPState *s, unsigned int ch)
-{
-    return !(s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) &&
-           (s->channelctrl & (1U << ch)) && s->ch_sema[ch] != 0 &&
-           !(s->ch_stat[ch] & CH_STAT_ERROR_BITS);
+static bool dcp_channel_ready(STMP3770DCPState* s, unsigned int ch) {
+    return !(s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) && (s->channelctrl & (1U << ch)) &&
+           s->ch_sema[ch] != 0 && !(s->ch_stat[ch] & CH_STAT_ERROR_BITS);
 }
 
 /* Terminating error: the chain is aborted and the semaphore is consumed. */
-static void dcp_channel_error(STMP3770DCPState *s, unsigned int ch,
-                              uint32_t error_bit, uint32_t error_code)
-{
-    s->ch_stat[ch] = (s->ch_stat[ch] & 0xff000000U) |
-                     ((error_code & 0xff) << 16) | error_bit;
+static void dcp_channel_error(STMP3770DCPState* s, unsigned int ch, uint32_t error_bit,
+                              uint32_t error_code) {
+    s->ch_stat[ch] = (s->ch_stat[ch] & 0xff000000U) | ((error_code & 0xff) << 16) | error_bit;
     s->ch_sema[ch] = 0;
     s->stat |= 1U << ch;
     dcp_update_irq(s);
@@ -308,28 +305,23 @@ static void dcp_channel_error(STMP3770DCPState *s, unsigned int ch,
  * is handled by software"): the semaphore is preserved so that the channel
  * resumes once software clears the CHnSTAT error bits.
  */
-static void dcp_channel_stall(STMP3770DCPState *s, unsigned int ch,
-                              uint32_t error_bit, uint32_t error_code)
-{
-    s->ch_stat[ch] = (s->ch_stat[ch] & 0xff000000U) |
-                     ((error_code & 0xff) << 16) | error_bit;
+static void dcp_channel_stall(STMP3770DCPState* s, unsigned int ch, uint32_t error_bit,
+                              uint32_t error_code) {
+    s->ch_stat[ch] = (s->ch_stat[ch] & 0xff000000U) | ((error_code & 0xff) << 16) | error_bit;
     s->stat |= 1U << ch;
     dcp_update_irq(s);
 }
 
-static bool dcp_context_switching(STMP3770DCPState *s)
-{
+static bool dcp_context_switching(STMP3770DCPState* s) {
     return (s->ctrl & CTRL_CONTEXT_SWITCHING) && s->context != 0;
 }
 
 /* PDF 15.2 context buffer layout: channel N cipher at 0x78-0x28*N. */
-static hwaddr dcp_context_cipher_addr(STMP3770DCPState *s, unsigned int ch)
-{
+static hwaddr dcp_context_cipher_addr(STMP3770DCPState* s, unsigned int ch) {
     return (hwaddr)s->context + 0x78 - ch * 0x28;
 }
 
-static hwaddr dcp_context_hash_addr(STMP3770DCPState *s, unsigned int ch)
-{
+static hwaddr dcp_context_hash_addr(STMP3770DCPState* s, unsigned int ch) {
     return dcp_context_cipher_addr(s, ch) + 0x10;
 }
 
@@ -338,9 +330,7 @@ static hwaddr dcp_context_hash_addr(STMP3770DCPState *s, unsigned int ch)
  * packet (CBC cipher context and/or SHA-1 hash context, PDF: "the control
  * logic writes to the context buffer only if the function is being used").
  */
-static bool dcp_context_save(STMP3770DCPState *s, unsigned int ch,
-                             bool cbc, bool sha1)
-{
+static bool dcp_context_save(STMP3770DCPState* s, unsigned int ch, bool cbc, bool sha1) {
     uint32_t buf[6];
     int i;
 
@@ -351,8 +341,7 @@ static bool dcp_context_save(STMP3770DCPState *s, unsigned int ch,
         for (i = 0; i < 4; i++) {
             buf[i] = ldl_le_p(s->ch_cipher_ctx[ch] + 4 * i);
         }
-        if (address_space_write(&address_space_memory,
-                                dcp_context_cipher_addr(s, ch),
+        if (address_space_write(&address_space_memory, dcp_context_cipher_addr(s, ch),
                                 MEMTXATTRS_UNSPECIFIED, buf, 16) != MEMTX_OK) {
             return false;
         }
@@ -363,8 +352,7 @@ static bool dcp_context_save(STMP3770DCPState *s, unsigned int ch,
         }
         /* 32-bit hash bit counter (PDF 15.1.1). */
         buf[5] = cpu_to_le32(s->ch_hash_len[ch] * 8);
-        if (address_space_write(&address_space_memory,
-                                dcp_context_hash_addr(s, ch),
+        if (address_space_write(&address_space_memory, dcp_context_hash_addr(s, ch),
                                 MEMTXATTRS_UNSPECIFIED, buf, 24) != MEMTX_OK) {
             return false;
         }
@@ -377,19 +365,15 @@ static bool dcp_context_save(STMP3770DCPState *s, unsigned int ch,
  * channel has used the engine.  Per PDF, no reload occurs when the same
  * channel resumes without an intermediate operation from another channel.
  */
-static bool dcp_context_load(STMP3770DCPState *s, unsigned int ch,
-                             bool cbc, bool sha1)
-{
+static bool dcp_context_load(STMP3770DCPState* s, unsigned int ch, bool cbc, bool sha1) {
     uint32_t buf[6];
     int i;
 
-    if (!dcp_context_switching(s) || s->last_channel < 0 ||
-        s->last_channel == (int32_t)ch) {
+    if (!dcp_context_switching(s) || s->last_channel < 0 || s->last_channel == (int32_t)ch) {
         return true;
     }
     if (cbc) {
-        if (address_space_read(&address_space_memory,
-                               dcp_context_cipher_addr(s, ch),
+        if (address_space_read(&address_space_memory, dcp_context_cipher_addr(s, ch),
                                MEMTXATTRS_UNSPECIFIED, buf, 16) != MEMTX_OK) {
             return false;
         }
@@ -398,8 +382,7 @@ static bool dcp_context_load(STMP3770DCPState *s, unsigned int ch,
         }
     }
     if (sha1) {
-        if (address_space_read(&address_space_memory,
-                               dcp_context_hash_addr(s, ch),
+        if (address_space_read(&address_space_memory, dcp_context_hash_addr(s, ch),
                                MEMTXATTRS_UNSPECIFIED, buf, 24) != MEMTX_OK) {
             return false;
         }
@@ -427,8 +410,7 @@ static bool dcp_context_load(STMP3770DCPState *s, unsigned int ch,
  * byte-stream order ("big-endian data" per the PDF).  The payload CBC IV
  * follows the KEY swap controls.
  */
-static void dcp_apply_swaps(uint32_t w[4], bool byteswap, bool wordswap)
-{
+static void dcp_apply_swaps(uint32_t w[4], bool byteswap, bool wordswap) {
     uint32_t t;
     int i;
 
@@ -447,8 +429,7 @@ static void dcp_apply_swaps(uint32_t w[4], bool byteswap, bool wordswap)
     }
 }
 
-static void dcp_words_to_block(uint8_t out[16], const uint32_t w[4])
-{
+static void dcp_words_to_block(uint8_t out[16], const uint32_t w[4]) {
     int j;
     int c;
 
@@ -459,8 +440,7 @@ static void dcp_words_to_block(uint8_t out[16], const uint32_t w[4])
     }
 }
 
-static void dcp_block_to_words(uint32_t w[4], const uint8_t in[16])
-{
+static void dcp_block_to_words(uint32_t w[4], const uint8_t in[16]) {
     int j;
     int c;
 
@@ -475,13 +455,11 @@ static void dcp_block_to_words(uint32_t w[4], const uint8_t in[16])
 }
 
 /* Compact SHA-1 (FIPS PUB 180-1) for the DCP hashing engine. */
-static uint32_t dcp_sha1_rol(uint32_t v, int n)
-{
+static uint32_t dcp_sha1_rol(uint32_t v, int n) {
     return (v << n) | (v >> (32 - n));
 }
 
-static void dcp_sha1_block(uint32_t h[5], const uint8_t *data)
-{
+static void dcp_sha1_block(uint32_t h[5], const uint8_t* data) {
     uint32_t w[80];
     uint32_t a;
     uint32_t b;
@@ -533,8 +511,7 @@ static void dcp_sha1_block(uint32_t h[5], const uint8_t *data)
     h[4] += e;
 }
 
-static void dcp_sha1_init(STMP3770DCPState *s, unsigned int ch)
-{
+static void dcp_sha1_init(STMP3770DCPState* s, unsigned int ch) {
     s->ch_sha_h[ch][0] = 0x67452301;
     s->ch_sha_h[ch][1] = 0xefcdab89;
     s->ch_sha_h[ch][2] = 0x98badcfe;
@@ -543,9 +520,8 @@ static void dcp_sha1_init(STMP3770DCPState *s, unsigned int ch)
     s->ch_hash_len[ch] = 0;
 }
 
-static void dcp_sha1_update(STMP3770DCPState *s, unsigned int ch,
-                            const uint8_t *data, uint32_t len)
-{
+static void dcp_sha1_update(STMP3770DCPState* s, unsigned int ch, const uint8_t* data,
+                            uint32_t len) {
     uint32_t buffered = s->ch_hash_len[ch] & 63;
 
     s->ch_hash_len[ch] += len;
@@ -570,12 +546,11 @@ static void dcp_sha1_update(STMP3770DCPState *s, unsigned int ch,
     }
 }
 
-static void dcp_sha1_final(STMP3770DCPState *s, unsigned int ch)
-{
+static void dcp_sha1_final(STMP3770DCPState* s, unsigned int ch) {
     /* PDF 15.1.1: hardware implements a 32-bit bit counter. */
     uint32_t bits = s->ch_hash_len[ch] * 8;
     uint32_t buffered = s->ch_hash_len[ch] & 63;
-    uint8_t *buf = s->ch_hash_buf[ch];
+    uint8_t* buf = s->ch_hash_buf[ch];
 
     buf[buffered++] = 0x80;
     if (buffered > 56) {
@@ -600,8 +575,7 @@ static void dcp_sha1_final(STMP3770DCPState *s, unsigned int ch)
  * 0xffffffff, trailing bytes padded with zeros to a 32-bit boundary and
  * no post-pended length or final complement.
  */
-static uint32_t dcp_crc32_byte(uint32_t crc, uint8_t byte)
-{
+static uint32_t dcp_crc32_byte(uint32_t crc, uint8_t byte) {
     int i;
 
     crc ^= byte;
@@ -611,11 +585,8 @@ static uint32_t dcp_crc32_byte(uint32_t crc, uint8_t byte)
     return crc;
 }
 
-static bool dcp_load_cipher_key(STMP3770DCPState *s, uint32_t ctrl0,
-                                uint32_t ctrl1, hwaddr payload,
-                                uint32_t *payload_off, AES_KEY *aes_key,
-                                bool encrypt)
-{
+static bool dcp_load_cipher_key(STMP3770DCPState* s, uint32_t ctrl0, uint32_t ctrl1, hwaddr payload,
+                                uint32_t* payload_off, AES_KEY* aes_key, bool encrypt) {
     uint32_t kw[4];
     uint8_t key_bytes[16];
     unsigned int sel = PACKET_CTRL1_KEY_SELECT(ctrl1);
@@ -625,8 +596,7 @@ static bool dcp_load_cipher_key(STMP3770DCPState *s, uint32_t ctrl0,
         uint32_t raw_key[4];
 
         /* PAYLOAD_KEY takes precedence over OTP_KEY (PDF Table 668). */
-        if (address_space_read(&address_space_memory, payload,
-                               MEMTXATTRS_UNSPECIFIED, raw_key,
+        if (address_space_read(&address_space_memory, payload, MEMTXATTRS_UNSPECIFIED, raw_key,
                                sizeof(raw_key)) != MEMTX_OK) {
             return false;
         }
@@ -643,8 +613,7 @@ static bool dcp_load_cipher_key(STMP3770DCPState *s, uint32_t ctrl0,
             kw[i] = s->key_data[sel & 3][i];
         }
     }
-    dcp_apply_swaps(kw, ctrl0 & PACKET_CTRL_KEY_BYTESWAP,
-                    ctrl0 & PACKET_CTRL_KEY_WORDSWAP);
+    dcp_apply_swaps(kw, ctrl0 & PACKET_CTRL_KEY_BYTESWAP, ctrl0 & PACKET_CTRL_KEY_WORDSWAP);
     dcp_words_to_block(key_bytes, kw);
     if (encrypt) {
         AES_set_encrypt_key(key_bytes, 128, aes_key);
@@ -654,9 +623,8 @@ static bool dcp_load_cipher_key(STMP3770DCPState *s, uint32_t ctrl0,
     return true;
 }
 
-static void dcp_cipher_block(uint32_t ctrl0, bool cbc, const AES_KEY *aes_key,
-                             uint8_t prev[16], uint8_t data[16])
-{
+static void dcp_cipher_block(uint32_t ctrl0, bool cbc, const AES_KEY* aes_key, uint8_t prev[16],
+                             uint8_t data[16]) {
     bool encrypt = ctrl0 & PACKET_CTRL_CIPHER_ENCRYPT;
     uint32_t w[4];
     uint8_t block[16];
@@ -665,8 +633,7 @@ static void dcp_cipher_block(uint32_t ctrl0, bool cbc, const AES_KEY *aes_key,
     for (i = 0; i < 4; i++) {
         w[i] = ldl_le_p(data + 4 * i);
     }
-    dcp_apply_swaps(w, ctrl0 & PACKET_CTRL_INPUT_BYTESWAP,
-                    ctrl0 & PACKET_CTRL_INPUT_WORDSWAP);
+    dcp_apply_swaps(w, ctrl0 & PACKET_CTRL_INPUT_BYTESWAP, ctrl0 & PACKET_CTRL_INPUT_WORDSWAP);
     dcp_words_to_block(block, w);
 
     if (cbc) {
@@ -693,16 +660,14 @@ static void dcp_cipher_block(uint32_t ctrl0, bool cbc, const AES_KEY *aes_key,
     }
 
     dcp_block_to_words(w, block);
-    dcp_apply_swaps(w, ctrl0 & PACKET_CTRL_OUTPUT_BYTESWAP,
-                    ctrl0 & PACKET_CTRL_OUTPUT_WORDSWAP);
+    dcp_apply_swaps(w, ctrl0 & PACKET_CTRL_OUTPUT_BYTESWAP, ctrl0 & PACKET_CTRL_OUTPUT_WORDSWAP);
     for (i = 0; i < 4; i++) {
         stl_le_p(data + 4 * i, w[i]);
     }
 }
 
-static void dcp_hash_bytes(STMP3770DCPState *s, unsigned int ch, bool crc32,
-                           const uint8_t *data, uint32_t len)
-{
+static void dcp_hash_bytes(STMP3770DCPState* s, unsigned int ch, bool crc32, const uint8_t* data,
+                           uint32_t len) {
     uint32_t i;
 
     if (crc32) {
@@ -718,8 +683,7 @@ static void dcp_hash_bytes(STMP3770DCPState *s, unsigned int ch, bool crc32,
     }
 }
 
-static void dcp_process_packet(STMP3770DCPState *s, unsigned int ch)
-{
+static void dcp_process_packet(STMP3770DCPState* s, unsigned int ch) {
     DCPWorkPacket raw;
     DCPWorkPacket packet;
     uint32_t tag;
@@ -748,9 +712,8 @@ static void dcp_process_packet(STMP3770DCPState *s, unsigned int ch)
     }
 
     packet_addr = s->ch_cmdptr[ch];
-    if (address_space_read(&address_space_memory, packet_addr,
-                           MEMTXATTRS_UNSPECIFIED, &raw, sizeof(raw)) !=
-        MEMTX_OK) {
+    if (address_space_read(&address_space_memory, packet_addr, MEMTXATTRS_UNSPECIFIED, &raw,
+                           sizeof(raw)) != MEMTX_OK) {
         dcp_channel_stall(s, ch, CH_ERROR_PACKET, 0);
         return;
     }
@@ -801,16 +764,14 @@ static void dcp_process_packet(STMP3770DCPState *s, unsigned int ch)
     }
 
     encrypt = packet.ctrl0 & PACKET_CTRL_CIPHER_ENCRYPT;
-    cbc = cipher &&
-          PACKET_CTRL1_CIPHER_MODE(packet.ctrl1) == DCP_CIPHER_MODE_CBC;
+    cbc = cipher && PACKET_CTRL1_CIPHER_MODE(packet.ctrl1) == DCP_CIPHER_MODE_CBC;
     crc32 = hash && hash_select == DCP_HASH_CRC32;
     hash_output = packet.ctrl0 & PACKET_CTRL_HASH_OUTPUT;
     check_hash = packet.ctrl0 & PACKET_CTRL_CHECK_HASH;
 
     if (cipher) {
-        if (!dcp_load_cipher_key(s, packet.ctrl0, packet.ctrl1,
-                                 packet.payload, &payload_off, &aes_key,
-                                 encrypt)) {
+        if (!dcp_load_cipher_key(s, packet.ctrl0, packet.ctrl1, packet.payload, &payload_off,
+                                 &aes_key, encrypt)) {
             dcp_channel_stall(s, ch, CH_ERROR_PACKET, CH_ERROR_PAYLOAD);
             return;
         }
@@ -820,8 +781,7 @@ static void dcp_process_packet(STMP3770DCPState *s, unsigned int ch)
                 uint32_t w[4];
                 int i;
 
-                if (address_space_read(&address_space_memory,
-                                       packet.payload + payload_off,
+                if (address_space_read(&address_space_memory, packet.payload + payload_off,
                                        MEMTXATTRS_UNSPECIFIED, raw_iv,
                                        sizeof(raw_iv)) != MEMTX_OK) {
                     dcp_channel_stall(s, ch, CH_ERROR_PACKET, CH_ERROR_PAYLOAD);
@@ -877,9 +837,8 @@ static void dcp_process_packet(STMP3770DCPState *s, unsigned int ch)
                 stl_le_p(buffer + i, packet.source);
             }
         } else {
-            if (address_space_read(&address_space_memory, source,
-                                   MEMTXATTRS_UNSPECIFIED, buffer, length) !=
-                MEMTX_OK) {
+            if (address_space_read(&address_space_memory, source, MEMTXATTRS_UNSPECIFIED, buffer,
+                                   length) != MEMTX_OK) {
                 dcp_channel_stall(s, ch, CH_ERROR_SRC, 0);
                 return;
             }
@@ -894,14 +853,12 @@ static void dcp_process_packet(STMP3770DCPState *s, unsigned int ch)
             size_t off;
 
             for (off = 0; off < length; off += 16) {
-                dcp_cipher_block(packet.ctrl0, cbc, &aes_key, prev,
-                                 buffer + off);
+                dcp_cipher_block(packet.ctrl0, cbc, &aes_key, prev, buffer + off);
             }
         }
         if (memcopy || cipher) {
-            if (address_space_write(&address_space_memory, destination,
-                                    MEMTXATTRS_UNSPECIFIED, buffer, length) !=
-                MEMTX_OK) {
+            if (address_space_write(&address_space_memory, destination, MEMTXATTRS_UNSPECIFIED,
+                                    buffer, length) != MEMTX_OK) {
                 dcp_channel_stall(s, ch, CH_ERROR_DST, 0);
                 return;
             }
@@ -946,10 +903,8 @@ static void dcp_process_packet(STMP3770DCPState *s, unsigned int ch)
             }
             if (check_hash) {
                 /* Sample the expected digest before overwriting the payload. */
-                if (address_space_read(&address_space_memory,
-                                       packet.payload + payload_off,
-                                       MEMTXATTRS_UNSPECIFIED, expected,
-                                       words * 4) != MEMTX_OK) {
+                if (address_space_read(&address_space_memory, packet.payload + payload_off,
+                                       MEMTXATTRS_UNSPECIFIED, expected, words * 4) != MEMTX_OK) {
                     dcp_channel_stall(s, ch, CH_ERROR_PACKET, CH_ERROR_PAYLOAD);
                     return;
                 }
@@ -962,10 +917,8 @@ static void dcp_process_packet(STMP3770DCPState *s, unsigned int ch)
             for (i = 0; i < words; i++) {
                 uint32_t le = cpu_to_le32(result[i]);
 
-                if (address_space_write(&address_space_memory,
-                                        packet.payload + 4 * i,
-                                        MEMTXATTRS_UNSPECIFIED, &le,
-                                        sizeof(le)) != MEMTX_OK) {
+                if (address_space_write(&address_space_memory, packet.payload + 4 * i,
+                                        MEMTXATTRS_UNSPECIFIED, &le, sizeof(le)) != MEMTX_OK) {
                     dcp_channel_stall(s, ch, CH_ERROR_PACKET, CH_ERROR_PAYLOAD);
                     return;
                 }
@@ -984,9 +937,8 @@ static void dcp_process_packet(STMP3770DCPState *s, unsigned int ch)
     }
 
     raw.status = cpu_to_le32((tag << 24) | 1U);
-    if (address_space_write(&address_space_memory, packet_addr + 0x1c,
-                            MEMTXATTRS_UNSPECIFIED, &raw.status,
-                            sizeof(raw.status)) != MEMTX_OK) {
+    if (address_space_write(&address_space_memory, packet_addr + 0x1c, MEMTXATTRS_UNSPECIFIED,
+                            &raw.status, sizeof(raw.status)) != MEMTX_OK) {
         dcp_channel_stall(s, ch, CH_ERROR_PACKET, 0);
         return;
     }
@@ -1024,8 +976,7 @@ static void dcp_process_packet(STMP3770DCPState *s, unsigned int ch)
  */
 #define DCP_ARBITRATION_LIMIT 1024
 
-static void dcp_arbitrate(STMP3770DCPState *s)
-{
+static void dcp_arbitrate(STMP3770DCPState* s) {
     unsigned int skip = 0;
     unsigned int count = 0;
 
@@ -1078,33 +1029,30 @@ static void dcp_arbitrate(STMP3770DCPState *s)
     }
     s->cur_channel = -1;
     if (count >= DCP_ARBITRATION_LIMIT) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-dcp: arbitration packet limit reached\n");
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-dcp: arbitration packet limit reached\n");
     }
     dcp_update_irq(s);
 }
 
-#define CSCCTRL0_ENABLE         (1U << 0)
-#define CSCCTRL0_DELTA          (1U << 10)
-#define CSCCTRL0_SUBSAMPLE      (1U << 11)
-#define CSCCTRL0_ROTATE         (1U << 12)
-#define CSCCTRL0_SCALE          (1U << 13)
-#define CSCCTRL0_UPSAMPLE       (1U << 14)
+#define CSCCTRL0_ENABLE (1U << 0)
+#define CSCCTRL0_DELTA (1U << 10)
+#define CSCCTRL0_SUBSAMPLE (1U << 11)
+#define CSCCTRL0_ROTATE (1U << 12)
+#define CSCCTRL0_SCALE (1U << 13)
+#define CSCCTRL0_UPSAMPLE (1U << 14)
 
-#define CSCSTAT_COMPLETE        (1U << 0)
-#define CSCSTAT_ERROR_SETUP     (1U << 2)
-#define CSCSTAT_ERROR_SRC       (1U << 4)
-#define CSCSTAT_ERROR_DST       (1U << 5)
-#define CSCSTAT_DYNAMIC_MASK    0x00ff0035U
+#define CSCSTAT_COMPLETE (1U << 0)
+#define CSCSTAT_ERROR_SETUP (1U << 2)
+#define CSCSTAT_ERROR_SRC (1U << 4)
+#define CSCSTAT_ERROR_DST (1U << 5)
+#define CSCSTAT_DYNAMIC_MASK 0x00ff0035U
 
-#define CSC_ERROR_LUMA          0x01U
-#define CSC_ERROR_CHROMA_U      0x03U
-#define CSC_ERROR_CHROMA_V      0x04U
+#define CSC_ERROR_LUMA 0x01U
+#define CSC_ERROR_CHROMA_U 0x03U
+#define CSC_ERROR_CHROMA_V 0x04U
 
-static void dcp_csc_finish(STMP3770DCPState *s, uint32_t status)
-{
-    s->cscstat = (s->cscstat & ~CSCSTAT_DYNAMIC_MASK) |
-                 (status & CSCSTAT_DYNAMIC_MASK);
+static void dcp_csc_finish(STMP3770DCPState* s, uint32_t status) {
+    s->cscstat = (s->cscstat & ~CSCSTAT_DYNAMIC_MASK) | (status & CSCSTAT_DYNAMIC_MASK);
     /* ENABLE is software-managed; CSCSTAT.COMPLETE reports completion. */
     s->stat |= 1U << 8;
     dcp_update_irq(s);
@@ -1115,8 +1063,7 @@ static void dcp_csc_finish(STMP3770DCPState *s, uint32_t status)
  * planar YUV/YCbCr to RGB frame conversion.  Scaling, rotation and delta
  * green subsampling are not modeled.
  */
-static void dcp_csc_run(STMP3770DCPState *s)
-{
+static void dcp_csc_run(STMP3770DCPState* s) {
     uint32_t ctrl0 = s->cscctrl0;
     uint32_t rgb_format = (ctrl0 >> 8) & 3;
     uint32_t yuv_format = (ctrl0 >> 4) & 0xf;
@@ -1140,8 +1087,7 @@ static void dcp_csc_run(STMP3770DCPState *s)
     uint32_t y;
 
     if (ctrl0 & (CSCCTRL0_SCALE | CSCCTRL0_ROTATE | CSCCTRL0_SUBSAMPLE)) {
-        qemu_log_mask(LOG_UNIMP,
-                      "stmp3770-dcp: CSC scale/rotate/subsample\n");
+        qemu_log_mask(LOG_UNIMP, "stmp3770-dcp: CSC scale/rotate/subsample\n");
         dcp_csc_finish(s, CSCSTAT_ERROR_SETUP);
         return;
     }
@@ -1156,9 +1102,9 @@ static void dcp_csc_run(STMP3770DCPState *s)
 
         x = 0;
         while (x < out_line) {
-            uint8_t yv[2] = { 0, 0 };
-            uint8_t uu[2] = { 0, 0 };
-            uint8_t vv[2] = { 0, 0 };
+            uint8_t yv[2] = {0, 0};
+            uint8_t uu[2] = {0, 0};
+            uint8_t vv[2] = {0, 0};
             unsigned int pair = (rgb_format == 3 && x + 1 < out_line) ? 2 : 1;
             unsigned int p;
 
@@ -1166,28 +1112,19 @@ static void dcp_csc_run(STMP3770DCPState *s)
                 uint32_t cx = (x + p) / 2;
                 uint32_t cx1 = MIN(cx + 1, in_chroma ? in_chroma - 1 : 0);
 
-                if (address_space_read(&address_space_memory,
-                                       luma + y * in_line + x + p,
-                                       MEMTXATTRS_UNSPECIFIED, &yv[p], 1) !=
-                    MEMTX_OK) {
-                    dcp_csc_finish(s, CSCSTAT_ERROR_SRC |
-                                   (CSC_ERROR_LUMA << 16));
+                if (address_space_read(&address_space_memory, luma + y * in_line + x + p,
+                                       MEMTXATTRS_UNSPECIFIED, &yv[p], 1) != MEMTX_OK) {
+                    dcp_csc_finish(s, CSCSTAT_ERROR_SRC | (CSC_ERROR_LUMA << 16));
                     return;
                 }
-                if (address_space_read(&address_space_memory,
-                                       chromau + chroma_y * in_chroma + cx,
-                                       MEMTXATTRS_UNSPECIFIED, &uu[p], 1) !=
-                    MEMTX_OK) {
-                    dcp_csc_finish(s, CSCSTAT_ERROR_SRC |
-                                   (CSC_ERROR_CHROMA_U << 16));
+                if (address_space_read(&address_space_memory, chromau + chroma_y * in_chroma + cx,
+                                       MEMTXATTRS_UNSPECIFIED, &uu[p], 1) != MEMTX_OK) {
+                    dcp_csc_finish(s, CSCSTAT_ERROR_SRC | (CSC_ERROR_CHROMA_U << 16));
                     return;
                 }
-                if (address_space_read(&address_space_memory,
-                                       chromav + chroma_y * in_chroma + cx,
-                                       MEMTXATTRS_UNSPECIFIED, &vv[p], 1) !=
-                    MEMTX_OK) {
-                    dcp_csc_finish(s, CSCSTAT_ERROR_SRC |
-                                   (CSC_ERROR_CHROMA_V << 16));
+                if (address_space_read(&address_space_memory, chromav + chroma_y * in_chroma + cx,
+                                       MEMTXATTRS_UNSPECIFIED, &vv[p], 1) != MEMTX_OK) {
+                    dcp_csc_finish(s, CSCSTAT_ERROR_SRC | (CSC_ERROR_CHROMA_V << 16));
                     return;
                 }
                 if ((ctrl0 & CSCCTRL0_UPSAMPLE) && ((x + p) & 1)) {
@@ -1196,18 +1133,14 @@ static void dcp_csc_run(STMP3770DCPState *s)
 
                     if (address_space_read(&address_space_memory,
                                            chromau + chroma_y * in_chroma + cx1,
-                                           MEMTXATTRS_UNSPECIFIED, &u1, 1) !=
-                        MEMTX_OK) {
-                        dcp_csc_finish(s, CSCSTAT_ERROR_SRC |
-                                       (CSC_ERROR_CHROMA_U << 16));
+                                           MEMTXATTRS_UNSPECIFIED, &u1, 1) != MEMTX_OK) {
+                        dcp_csc_finish(s, CSCSTAT_ERROR_SRC | (CSC_ERROR_CHROMA_U << 16));
                         return;
                     }
                     if (address_space_read(&address_space_memory,
                                            chromav + chroma_y * in_chroma + cx1,
-                                           MEMTXATTRS_UNSPECIFIED, &v1, 1) !=
-                        MEMTX_OK) {
-                        dcp_csc_finish(s, CSCSTAT_ERROR_SRC |
-                                       (CSC_ERROR_CHROMA_V << 16));
+                                           MEMTXATTRS_UNSPECIFIED, &v1, 1) != MEMTX_OK) {
+                        dcp_csc_finish(s, CSCSTAT_ERROR_SRC | (CSC_ERROR_CHROMA_V << 16));
                         return;
                     }
                     uu[p] = (uu[p] + u1 + 1) / 2;
@@ -1217,12 +1150,10 @@ static void dcp_csc_run(STMP3770DCPState *s)
 
             if (rgb_format == 3) {
                 /* Interleaved YCbCr 4:2:2 (PDF Table 634): U Y0 V Y1. */
-                uint8_t out[4] = { uu[0], yv[0], vv[0], yv[1] };
+                uint8_t out[4] = {uu[0], yv[0], vv[0], yv[1]};
 
-                if (address_space_write(&address_space_memory,
-                                        rgb + 2 * (y * out_line + x),
-                                        MEMTXATTRS_UNSPECIFIED, out,
-                                        pair * 2) != MEMTX_OK) {
+                if (address_space_write(&address_space_memory, rgb + 2 * (y * out_line + x),
+                                        MEMTXATTRS_UNSPECIFIED, out, pair * 2) != MEMTX_OK) {
                     dcp_csc_finish(s, CSCSTAT_ERROR_DST);
                     return;
                 }
@@ -1240,21 +1171,19 @@ static void dcp_csc_run(STMP3770DCPState *s)
                     b = MAX(0, MIN(255, b));
                     if (rgb_format == 0) {
                         /* RGB16_565 */
-                        uint16_t px = ((uint16_t)(r >> 3) << 11) |
-                                      ((uint16_t)(g >> 2) << 5) |
+                        uint16_t px = ((uint16_t)(r >> 3) << 11) | ((uint16_t)(g >> 2) << 5) |
                                       (uint16_t)(b >> 3);
-                        uint8_t out[2] = { px & 0xff, px >> 8 };
+                        uint8_t out[2] = {px & 0xff, px >> 8};
 
                         if (address_space_write(&address_space_memory,
                                                 rgb + 2 * (y * out_line + x + p),
-                                                MEMTXATTRS_UNSPECIFIED, out,
-                                                2) != MEMTX_OK) {
+                                                MEMTXATTRS_UNSPECIFIED, out, 2) != MEMTX_OK) {
                             dcp_csc_finish(s, CSCSTAT_ERROR_DST);
                             return;
                         }
                     } else {
                         /* RGB24 unpacked; delta swaps R/G on odd lines. */
-                        uint8_t out[4] = { 0, r, g, b };
+                        uint8_t out[4] = {0, r, g, b};
 
                         if ((ctrl0 & CSCCTRL0_DELTA) && (y & 1)) {
                             out[1] = g;
@@ -1263,8 +1192,7 @@ static void dcp_csc_run(STMP3770DCPState *s)
                         }
                         if (address_space_write(&address_space_memory,
                                                 rgb + 4 * (y * out_line + x + p),
-                                                MEMTXATTRS_UNSPECIFIED, out,
-                                                4) != MEMTX_OK) {
+                                                MEMTXATTRS_UNSPECIFIED, out, 4) != MEMTX_OK) {
                             dcp_csc_finish(s, CSCSTAT_ERROR_DST);
                             return;
                         }
@@ -1279,29 +1207,25 @@ static void dcp_csc_run(STMP3770DCPState *s)
     s->cscbuf[1] += field * in_line;
     s->cscbuf[2] += chroma_lines * in_chroma;
     s->cscbuf[3] += chroma_lines * in_chroma;
-    s->cscbuf[0] += (uint32_t)field * out_line * (rgb_format == 0 ? 2 :
-                                                  rgb_format == 2 ? 4 : 2);
+    s->cscbuf[0] += (uint32_t)field * out_line * (rgb_format == 0 ? 2 : rgb_format == 2 ? 4 : 2);
     dcp_csc_finish(s, CSCSTAT_COMPLETE);
 }
 
-static int dcp_channel_from_offset(hwaddr base)
-{
+static int dcp_channel_from_offset(hwaddr base) {
     if (base < REG_CH_BASE || base >= REG_CH_BASE + DCP_CHANNELS * REG_CH_STRIDE) {
         return -1;
     }
     return (base - REG_CH_BASE) / REG_CH_STRIDE;
 }
 
-static uint64_t dcp_read(void *opaque, hwaddr offset, unsigned size)
-{
-    STMP3770DCPState *s = STMP3770_DCP(opaque);
+static uint64_t dcp_read(void* opaque, hwaddr offset, unsigned size) {
+    STMP3770DCPState* s = STMP3770_DCP(opaque);
     hwaddr base = offset & ~0xfULL;
     unsigned int modifier = offset & 0xf;
     int ch;
 
     if (size != 4) {
-        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-dcp: unsupported read size %u\n",
-                      size);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-dcp: unsupported read size %u\n", size);
         return 0;
     }
 
@@ -1376,8 +1300,8 @@ static uint64_t dcp_read(void *opaque, hwaddr offset, unsigned size)
 
     ch = dcp_channel_from_offset(base);
     if (ch < 0) {
-        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-dcp: read from offset 0x%"
-                      HWADDR_PRIx "\n", offset);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-dcp: read from offset 0x%" HWADDR_PRIx "\n",
+                      offset);
         return 0;
     }
 
@@ -1398,18 +1322,15 @@ static uint64_t dcp_read(void *opaque, hwaddr offset, unsigned size)
     }
 }
 
-static void dcp_write(void *opaque, hwaddr offset, uint64_t value,
-                      unsigned size)
-{
-    STMP3770DCPState *s = STMP3770_DCP(opaque);
+static void dcp_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
+    STMP3770DCPState* s = STMP3770_DCP(opaque);
     uint32_t val = value;
     hwaddr base = offset & ~0xfULL;
     unsigned int modifier = offset & 0xf;
     int ch;
 
     if (size != 4) {
-        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-dcp: unsupported write size %u\n",
-                      size);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-dcp: unsupported write size %u\n", size);
         return;
     }
 
@@ -1430,8 +1351,7 @@ static void dcp_write(void *opaque, hwaddr offset, uint64_t value,
         dcp_update_irq(s);
         return;
     case REG_CHANNELCTRL:
-        s->channelctrl = dcp_apply_sct(s->channelctrl, val,
-                                       CHANNELCTRL_WRITABLE_MASK, modifier);
+        s->channelctrl = dcp_apply_sct(s->channelctrl, val, CHANNELCTRL_WRITABLE_MASK, modifier);
         dcp_update_irq(s);
         dcp_arbitrate(s);
         return;
@@ -1457,8 +1377,7 @@ static void dcp_write(void *opaque, hwaddr offset, uint64_t value,
     case REG_CSCCTRL0: {
         uint32_t old = s->cscctrl0;
 
-        s->cscctrl0 = dcp_apply_sct(s->cscctrl0, val,
-                                    CSCCTRL0_WRITABLE_MASK, modifier);
+        s->cscctrl0 = dcp_apply_sct(s->cscctrl0, val, CSCCTRL0_WRITABLE_MASK, modifier);
         if (!(old & CSCCTRL0_ENABLE) && (s->cscctrl0 & CSCCTRL0_ENABLE)) {
             dcp_csc_run(s);
         }
@@ -1467,8 +1386,7 @@ static void dcp_write(void *opaque, hwaddr offset, uint64_t value,
     case REG_CSCSTAT:
         /* PDF Table 649: CSCSTAT has SET only, no CLR/TOG. */
         if (modifier == 0 || modifier == REG_SET) {
-            s->cscstat = dcp_apply_sct(s->cscstat, val,
-                                       CSCSTAT_WRITABLE_MASK, modifier);
+            s->cscstat = dcp_apply_sct(s->cscstat, val, CSCSTAT_WRITABLE_MASK, modifier);
         }
         return;
     case REG_CSCOUTBUFPARAM:
@@ -1497,8 +1415,7 @@ static void dcp_write(void *opaque, hwaddr offset, uint64_t value,
     case REG_CSCCOEFF1:
     case REG_CSCCOEFF2:
         if (modifier == 0) {
-            s->csccoeff[(base - REG_CSCCOEFF0) / 0x10] =
-                val & CSCCOEFF1_WRITABLE_MASK;
+            s->csccoeff[(base - REG_CSCCOEFF0) / 0x10] = val & CSCCOEFF1_WRITABLE_MASK;
         }
         return;
     case REG_CSCXSCALE:
@@ -1522,8 +1439,8 @@ static void dcp_write(void *opaque, hwaddr offset, uint64_t value,
 
     ch = dcp_channel_from_offset(base);
     if (ch < 0) {
-        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-dcp: write to offset 0x%"
-                      HWADDR_PRIx "\n", offset);
+        qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-dcp: write to offset 0x%" HWADDR_PRIx "\n",
+                      offset);
         return;
     }
 
@@ -1546,8 +1463,7 @@ static void dcp_write(void *opaque, hwaddr offset, uint64_t value,
         if (modifier == REG_TOG && !dcp_ch_stat_has_tog[ch]) {
             break;
         }
-        s->ch_stat[ch] = dcp_apply_sct(s->ch_stat[ch], val,
-                                       CH_STAT_WRITABLE_MASK, modifier);
+        s->ch_stat[ch] = dcp_apply_sct(s->ch_stat[ch], val, CH_STAT_WRITABLE_MASK, modifier);
         /* Clearing latched error bits makes the channel schedulable again. */
         dcp_arbitrate(s);
         break;
@@ -1555,8 +1471,7 @@ static void dcp_write(void *opaque, hwaddr offset, uint64_t value,
         if (modifier == REG_TOG && !dcp_ch_opts_has_tog[ch]) {
             break;
         }
-        s->ch_opts[ch] = dcp_apply_sct(s->ch_opts[ch], val,
-                                       CH_OPTS_WRITABLE_MASK, modifier);
+        s->ch_opts[ch] = dcp_apply_sct(s->ch_opts[ch], val, CH_OPTS_WRITABLE_MASK, modifier);
         break;
     default:
         break;
@@ -1567,24 +1482,22 @@ static const MemoryRegionOps dcp_ops = {
     .read = dcp_read,
     .write = dcp_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid = {
-        .min_access_size = 4,
-        .max_access_size = 4,
-    },
+    .valid =
+        {
+            .min_access_size = 4,
+            .max_access_size = 4,
+        },
 };
 
-static void dcp_reset(DeviceState *dev)
-{
+static void dcp_reset(DeviceState* dev) {
     dcp_reset_registers(STMP3770_DCP(dev));
 }
 
-static void dcp_realize(DeviceState *dev, Error **errp)
-{
-    STMP3770DCPState *s = STMP3770_DCP(dev);
-    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
+static void dcp_realize(DeviceState* dev, Error** errp) {
+    STMP3770DCPState* s = STMP3770_DCP(dev);
+    SysBusDevice* sbd = SYS_BUS_DEVICE(dev);
 
-    memory_region_init_io(&s->iomem, OBJECT(dev), &dcp_ops, s,
-                          TYPE_STMP3770_DCP, DCP_MMIO_SIZE);
+    memory_region_init_io(&s->iomem, OBJECT(dev), &dcp_ops, s, TYPE_STMP3770_DCP, DCP_MMIO_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq_vmi);
     sysbus_init_irq(sbd, &s->irq);
@@ -1594,7 +1507,7 @@ static const VMStateDescription vmstate_dcp = {
     .name = "stmp3770-dcp",
     .version_id = 3,
     .minimum_version_id = 1,
-    .fields = (const VMStateField[]) {
+    .fields = (const VMStateField[]){
         VMSTATE_UINT32(ctrl, STMP3770DCPState),
         VMSTATE_UINT32(stat, STMP3770DCPState),
         VMSTATE_UINT32(channelctrl, STMP3770DCPState),
@@ -1615,25 +1528,18 @@ static const VMStateDescription vmstate_dcp = {
         VMSTATE_UINT32(cscxscale, STMP3770DCPState),
         VMSTATE_UINT32(cscyscale, STMP3770DCPState),
         VMSTATE_UINT32(dbgselect, STMP3770DCPState),
-        VMSTATE_UINT8_2DARRAY_V(ch_cipher_ctx, STMP3770DCPState,
-                                DCP_CHANNELS, 16, 2),
-        VMSTATE_UINT32_2DARRAY_V(ch_sha_h, STMP3770DCPState,
-                                 DCP_CHANNELS, 5, 2),
+        VMSTATE_UINT8_2DARRAY_V(ch_cipher_ctx, STMP3770DCPState, DCP_CHANNELS, 16, 2),
+        VMSTATE_UINT32_2DARRAY_V(ch_sha_h, STMP3770DCPState, DCP_CHANNELS, 5, 2),
         VMSTATE_UINT32_ARRAY_V(ch_crc, STMP3770DCPState, DCP_CHANNELS, 2),
-        VMSTATE_UINT32_ARRAY_V(ch_hash_len, STMP3770DCPState,
-                               DCP_CHANNELS, 2),
-        VMSTATE_UINT8_2DARRAY_V(ch_hash_buf, STMP3770DCPState,
-                                DCP_CHANNELS, 64, 2),
+        VMSTATE_UINT32_ARRAY_V(ch_hash_len, STMP3770DCPState, DCP_CHANNELS, 2),
+        VMSTATE_UINT8_2DARRAY_V(ch_hash_buf, STMP3770DCPState, DCP_CHANNELS, 64, 2),
         VMSTATE_INT32_V(arb_last, STMP3770DCPState, 3),
         VMSTATE_INT32_V(last_channel, STMP3770DCPState, 3),
         VMSTATE_INT32_V(cur_channel, STMP3770DCPState, 3),
-        VMSTATE_END_OF_LIST()
-    }
-};
+        VMSTATE_END_OF_LIST()}};
 
-static void dcp_class_init(ObjectClass *oc, const void *data)
-{
-    DeviceClass *dc = DEVICE_CLASS(oc);
+static void dcp_class_init(ObjectClass* oc, const void* data) {
+    DeviceClass* dc = DEVICE_CLASS(oc);
 
     dc->realize = dcp_realize;
     device_class_set_legacy_reset(dc, dcp_reset);
@@ -1647,8 +1553,7 @@ static const TypeInfo dcp_type_info = {
     .class_init = dcp_class_init,
 };
 
-static void dcp_register_types(void)
-{
+static void dcp_register_types(void) {
     type_register_static(&dcp_type_info);
 }
 

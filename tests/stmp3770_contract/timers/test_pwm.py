@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import LRADC_BASE, PINCTRL_BASE, PWM_BASE
 
 
@@ -46,19 +45,14 @@ async def test_pwm_register_contract(machine):
         await machine.writel(PWM_BASE + active_offset + 0x00C, 0x00000006)
         assert await machine.readl(PWM_BASE + active_offset) == (
             ((active | 0x00000003) & ~0x00000001) ^ 0x00000006
-        ), (
-            f"PWM ACTIVE{channel} SET/CLR/TOG aliases must update the documented register"
-        )
+        ), f"PWM ACTIVE{channel} SET/CLR/TOG aliases must update the documented register"
 
         await machine.writel(PWM_BASE + period_offset + 0x004, 0x00000003)
         await machine.writel(PWM_BASE + period_offset + 0x008, 0x00000001)
         await machine.writel(PWM_BASE + period_offset + 0x00C, 0x00000006)
         assert await machine.readl(PWM_BASE + period_offset) == (
-            ((((period & 0x00FFFFFF) | 0x00000003) & ~0x00000001) ^ 0x00000006)
-            & 0x00FFFFFF
-        ), (
-            f"PWM PERIOD{channel} SET/CLR/TOG aliases must preserve reserved bits"
-        )
+            ((((period & 0x00FFFFFF) | 0x00000003) & ~0x00000001) ^ 0x00000006) & 0x00FFFFFF
+        ), f"PWM PERIOD{channel} SET/CLR/TOG aliases must preserve reserved bits"
 
     assert await machine.readl(PWM_BASE + 0x100) == 0, (
         "PWM must not expose the obsolete synthetic PERIOD register map"
@@ -113,9 +107,7 @@ async def test_pwm_waveform_contract(machine):
     assert await machine.readl(PWM_BASE + 0x000) == 0xFE000000, (
         "PWM SFTRST must reset the block and automatically gate its clock"
     )
-    assert await machine.readl(PWM_BASE + 0x010) == 0, (
-        "PWM SFTRST must clear staged ACTIVE state"
-    )
+    assert await machine.readl(PWM_BASE + 0x010) == 0, "PWM SFTRST must clear staged ACTIVE state"
 
 
 @pytest.mark.asyncio

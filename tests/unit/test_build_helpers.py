@@ -99,8 +99,7 @@ class BuildHelperTests(unittest.TestCase):
 
                 resolved = resolve_bash(
                     {"PATH": os.pathsep.join([bad_tmp, good_tmp])},
-                    is_compatible=lambda path: Path(path).resolve()
-                    == good_bash.resolve(),
+                    is_compatible=lambda path: Path(path).resolve() == good_bash.resolve(),
                 )
 
                 self.assertEqual(Path(resolved).resolve(), good_bash.resolve())
@@ -109,7 +108,9 @@ class BuildHelperTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             git_bash = root / "Git" / "bin" / ("bash.exe" if os.name == "nt" else "bash")
-            msys_bash = root / "msys64" / "usr" / "bin" / ("bash.exe" if os.name == "nt" else "bash")
+            msys_bash = (
+                root / "msys64" / "usr" / "bin" / ("bash.exe" if os.name == "nt" else "bash")
+            )
             git_bash.parent.mkdir(parents=True)
             msys_bash.parent.mkdir(parents=True)
             git_bash.write_text("", encoding="utf-8")

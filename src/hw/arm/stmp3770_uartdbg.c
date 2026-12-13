@@ -17,18 +17,18 @@
 #include "qemu/log.h"
 #include "qemu/module.h"
 
-#define UARTDBG_DR    0x000
-#define UARTDBG_RSR   0x004
-#define UARTDBG_FR    0x018
-#define UARTDBG_IBRD  0x024
-#define UARTDBG_FBRD  0x028
+#define UARTDBG_DR 0x000
+#define UARTDBG_RSR 0x004
+#define UARTDBG_FR 0x018
+#define UARTDBG_IBRD 0x024
+#define UARTDBG_FBRD 0x028
 #define UARTDBG_LCR_H 0x02c
-#define UARTDBG_CR    0x030
-#define UARTDBG_IFLS  0x034
-#define UARTDBG_IMSC  0x038
-#define UARTDBG_RIS   0x03c
-#define UARTDBG_MIS   0x040
-#define UARTDBG_ICR   0x044
+#define UARTDBG_CR 0x030
+#define UARTDBG_IFLS 0x034
+#define UARTDBG_IMSC 0x038
+#define UARTDBG_RIS 0x03c
+#define UARTDBG_MIS 0x040
+#define UARTDBG_ICR 0x044
 #define UARTDBG_DMACR 0x048
 
 #define UARTDBG_FIFO_DEPTH 16
@@ -53,13 +53,11 @@
 
 #define UARTDBG_UARTCLK_HZ 24000000ULL
 
-static unsigned uartdbg_fifo_depth(const STMP3770UARTDebugState *s)
-{
+static unsigned uartdbg_fifo_depth(const STMP3770UARTDebugState* s) {
     return (s->lcr & UARTDBG_LCR_FEN) ? UARTDBG_FIFO_DEPTH : 1;
 }
 
-static uint32_t uartdbg_flags(const STMP3770UARTDebugState *s)
-{
+static uint32_t uartdbg_flags(const STMP3770UARTDebugState* s) {
     uint32_t flags = UARTDBG_FR_TXFE;
     unsigned depth = uartdbg_fifo_depth(s);
 
@@ -82,13 +80,11 @@ static uint32_t uartdbg_flags(const STMP3770UARTDebugState *s)
     return flags;
 }
 
-static void uartdbg_update_irq(STMP3770UARTDebugState *s)
-{
+static void uartdbg_update_irq(STMP3770UARTDebugState* s) {
     qemu_set_irq(s->irq, (s->ris & s->imsc) != 0);
 }
 
-static unsigned uartdbg_fifo_threshold(unsigned iflsel)
-{
+static unsigned uartdbg_fifo_threshold(unsigned iflsel) {
     if (iflsel == 0 || iflsel > 4) {
         return 1;
     }
@@ -98,8 +94,7 @@ static unsigned uartdbg_fifo_threshold(unsigned iflsel)
     return iflsel * 4;
 }
 
-static void uartdbg_update_ris(STMP3770UARTDebugState *s)
-{
+static void uartdbg_update_ris(STMP3770UARTDebugState* s) {
     unsigned rx_iflsel = (s->ifls >> 3) & 0x7;
     unsigned tx_iflsel = s->ifls & 0x7;
     unsigned rx_threshold = uartdbg_fifo_threshold(rx_iflsel);
@@ -107,10 +102,10 @@ static void uartdbg_update_ris(STMP3770UARTDebugState *s)
 
     bool rx_level = s->rx_count >= rx_threshold;
     bool tx_level = s->tx_count < tx_threshold;
-    bool rx_enabled = (s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE)) ==
-                       (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE);
-    bool tx_enabled = (s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE)) ==
-                       (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE);
+    bool rx_enabled =
+        (s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE)) == (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE);
+    bool tx_enabled =
+        (s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE)) == (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE);
 
     /* STMP3770 section 23.3.8: FIFO interrupts latch on crossing the
      * selected level. An ICR acknowledgement must stay cleared until a
@@ -131,8 +126,7 @@ static void uartdbg_update_ris(STMP3770UARTDebugState *s)
     uartdbg_update_irq(s);
 }
 
-static uint64_t uartdbg_bit_time_ns(const STMP3770UARTDebugState *s)
-{
+static uint64_t uartdbg_bit_time_ns(const STMP3770UARTDebugState* s) {
     uint64_t divisor = ((uint64_t)s->ibrd << 6) | s->fbrd;
 
     if (divisor == 0) {
@@ -141,8 +135,7 @@ static uint64_t uartdbg_bit_time_ns(const STMP3770UARTDebugState *s)
     return divisor * 16 * NANOSECONDS_PER_SECOND / (64 * UARTDBG_UARTCLK_HZ);
 }
 
-static uint64_t uartdbg_byte_time_ns(const STMP3770UARTDebugState *s)
-{
+static uint64_t uartdbg_byte_time_ns(const STMP3770UARTDebugState* s) {
     uint64_t bit_time = uartdbg_bit_time_ns(s);
     unsigned wlen_field;
     unsigned wlen;
@@ -163,10 +156,9 @@ static uint64_t uartdbg_byte_time_ns(const STMP3770UARTDebugState *s)
     return bit_time * frame_bits;
 }
 
-static void uartdbg_put_rx(STMP3770UARTDebugState *s, uint16_t value);
+static void uartdbg_put_rx(STMP3770UARTDebugState* s, uint16_t value);
 
-static void uartdbg_tx_send(STMP3770UARTDebugState *s)
-{
+static void uartdbg_tx_send(STMP3770UARTDebugState* s) {
     uint8_t ch = s->tx_byte;
 
     s->tx_shift_busy = false;
@@ -181,16 +173,14 @@ static void uartdbg_tx_send(STMP3770UARTDebugState *s)
     }
 }
 
-static void uartdbg_tx_process(STMP3770UARTDebugState *s)
-{
+static void uartdbg_tx_process(STMP3770UARTDebugState* s) {
     uint64_t byte_time;
 
     if (s->tx_shift_busy || s->tx_count == 0) {
         return;
     }
 
-    if ((s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE)) !=
-            (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE)) {
+    if ((s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE)) != (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE)) {
         return;
     }
 
@@ -211,8 +201,7 @@ static void uartdbg_tx_process(STMP3770UARTDebugState *s)
         byte_time = uartdbg_byte_time_ns(s);
         if (byte_time != 0) {
             s->tx_baud_timer_active = true;
-            timer_mod(s->tx_baud_timer,
-                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + byte_time);
+            timer_mod(s->tx_baud_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + byte_time);
             return;
         }
         uartdbg_tx_send(s);
@@ -220,9 +209,8 @@ static void uartdbg_tx_process(STMP3770UARTDebugState *s)
     }
 }
 
-static void uartdbg_tx_baud_cb(void *opaque)
-{
-    STMP3770UARTDebugState *s = STMP3770_UARTDBG(opaque);
+static void uartdbg_tx_baud_cb(void* opaque) {
+    STMP3770UARTDebugState* s = STMP3770_UARTDBG(opaque);
 
     s->tx_baud_timer_active = false;
     if (s->tx_shift_busy) {
@@ -234,14 +222,12 @@ static void uartdbg_tx_baud_cb(void *opaque)
     uartdbg_tx_process(s);
 }
 
-static void uartdbg_reset_fifo(STMP3770UARTDebugState *s)
-{
+static void uartdbg_reset_fifo(STMP3770UARTDebugState* s) {
     s->rx_pos = 0;
     s->rx_count = 0;
 }
 
-static void uartdbg_put_rx(STMP3770UARTDebugState *s, uint16_t value)
-{
+static void uartdbg_put_rx(STMP3770UARTDebugState* s, uint16_t value) {
     unsigned depth = uartdbg_fifo_depth(s);
     unsigned slot;
 
@@ -258,8 +244,7 @@ static void uartdbg_put_rx(STMP3770UARTDebugState *s, uint16_t value)
     uartdbg_update_ris(s);
 }
 
-static uint32_t uartdbg_get_rx(STMP3770UARTDebugState *s)
-{
+static uint32_t uartdbg_get_rx(STMP3770UARTDebugState* s) {
     unsigned depth = uartdbg_fifo_depth(s);
     uint16_t value = 0;
 
@@ -275,20 +260,17 @@ static uint32_t uartdbg_get_rx(STMP3770UARTDebugState *s)
     return value;
 }
 
-static int uartdbg_can_receive(void *opaque)
-{
-    STMP3770UARTDebugState *s = STMP3770_UARTDBG(opaque);
+static int uartdbg_can_receive(void* opaque) {
+    STMP3770UARTDebugState* s = STMP3770_UARTDBG(opaque);
 
     return uartdbg_fifo_depth(s) - s->rx_count;
 }
 
-static void uartdbg_receive(void *opaque, const uint8_t *buf, int size)
-{
-    STMP3770UARTDebugState *s = STMP3770_UARTDBG(opaque);
+static void uartdbg_receive(void* opaque, const uint8_t* buf, int size) {
+    STMP3770UARTDebugState* s = STMP3770_UARTDBG(opaque);
     int i;
 
-    if ((s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE)) !=
-        (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE)) {
+    if ((s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE)) != (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE)) {
         return;
     }
 
@@ -297,18 +279,16 @@ static void uartdbg_receive(void *opaque, const uint8_t *buf, int size)
     }
 }
 
-static void uartdbg_event(void *opaque, QEMUChrEvent event)
-{
-    STMP3770UARTDebugState *s = STMP3770_UARTDBG(opaque);
+static void uartdbg_event(void* opaque, QEMUChrEvent event) {
+    STMP3770UARTDebugState* s = STMP3770_UARTDBG(opaque);
 
     if (event == CHR_EVENT_BREAK) {
         uartdbg_put_rx(s, 1U << 10);
     }
 }
 
-static void uartdbg_reset(DeviceState *dev)
-{
-    STMP3770UARTDebugState *s = STMP3770_UARTDBG(dev);
+static void uartdbg_reset(DeviceState* dev) {
+    STMP3770UARTDebugState* s = STMP3770_UARTDBG(dev);
 
     s->rsr = 0;
     s->ibrd = 0;
@@ -334,16 +314,15 @@ static void uartdbg_reset(DeviceState *dev)
     uartdbg_update_ris(s);
 }
 
-static uint64_t uartdbg_read(void *opaque, hwaddr offset, unsigned size)
-{
-    STMP3770UARTDebugState *s = STMP3770_UARTDBG(opaque);
+static uint64_t uartdbg_read(void* opaque, hwaddr offset, unsigned size) {
+    STMP3770UARTDebugState* s = STMP3770_UARTDBG(opaque);
 
     /* Allow byte/halfword/word reads for firmware that accesses DR with
      * narrow loads. */
     if (size != 1 && size != 2 && size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-uartdbg: unsupported read size %u at offset "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-uartdbg: unsupported read size %u at offset " HWADDR_FMT_plx "\n",
+                      size, offset);
         return 0;
     }
 
@@ -374,16 +353,14 @@ static uint64_t uartdbg_read(void *opaque, hwaddr offset, unsigned size)
         return s->dmacr;
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-uartdbg: read from unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-uartdbg: read from unimplemented offset " HWADDR_FMT_plx "\n",
+                      offset);
         return 0;
     }
 }
 
-static void uartdbg_write(void *opaque, hwaddr offset, uint64_t value,
-                          unsigned size)
-{
-    STMP3770UARTDebugState *s = STMP3770_UARTDBG(opaque);
+static void uartdbg_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
+    STMP3770UARTDebugState* s = STMP3770_UARTDBG(opaque);
     uint8_t ch;
 
     /* The PL011-style UART allows byte, halfword and word accesses to the
@@ -391,8 +368,8 @@ static void uartdbg_write(void *opaque, hwaddr offset, uint64_t value,
      * to DR for character output. */
     if (size != 1 && size != 2 && size != 4) {
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-uartdbg: unsupported write size %u at offset "
-                      HWADDR_FMT_plx "\n", size, offset);
+                      "stmp3770-uartdbg: unsupported write size %u at offset " HWADDR_FMT_plx "\n",
+                      size, offset);
         return;
     }
 
@@ -403,8 +380,7 @@ static void uartdbg_write(void *opaque, hwaddr offset, uint64_t value,
             (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE)) {
             if (s->tx_count < uartdbg_fifo_depth(s)) {
                 if (s->lcr & UARTDBG_LCR_FEN) {
-                    unsigned slot = (s->tx_pos + s->tx_count) &
-                                    (UARTDBG_FIFO_DEPTH - 1);
+                    unsigned slot = (s->tx_pos + s->tx_count) & (UARTDBG_FIFO_DEPTH - 1);
                     s->tx_fifo[slot] = ch;
                     s->tx_count++;
                 } else {
@@ -460,8 +436,8 @@ static void uartdbg_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     default:
         qemu_log_mask(LOG_GUEST_ERROR,
-                      "stmp3770-uartdbg: write to unimplemented offset "
-                      HWADDR_FMT_plx "\n", offset);
+                      "stmp3770-uartdbg: write to unimplemented offset " HWADDR_FMT_plx "\n",
+                      offset);
         break;
     }
 }
@@ -470,19 +446,18 @@ static const MemoryRegionOps uartdbg_ops = {
     .read = uartdbg_read,
     .write = uartdbg_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid = {
-        .min_access_size = 1,
-        .max_access_size = 4,
-    },
+    .valid =
+        {
+            .min_access_size = 1,
+            .max_access_size = 4,
+        },
 };
 
-static void uartdbg_init(Object *obj)
-{
-    STMP3770UARTDebugState *s = STMP3770_UARTDBG(obj);
-    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
+static void uartdbg_init(Object* obj) {
+    STMP3770UARTDebugState* s = STMP3770_UARTDBG(obj);
+    SysBusDevice* sbd = SYS_BUS_DEVICE(obj);
 
-    memory_region_init_io(&s->iomem, obj, &uartdbg_ops, s,
-                          TYPE_STMP3770_UARTDBG, 0x2000);
+    memory_region_init_io(&s->iomem, obj, &uartdbg_ops, s, TYPE_STMP3770_UARTDBG, 0x2000);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
 
@@ -490,17 +465,15 @@ static void uartdbg_init(Object *obj)
     s->tx_baud_timer_active = false;
 }
 
-static void uartdbg_realize(DeviceState *dev, Error **errp)
-{
-    STMP3770UARTDebugState *s = STMP3770_UARTDBG(dev);
+static void uartdbg_realize(DeviceState* dev, Error** errp) {
+    STMP3770UARTDebugState* s = STMP3770_UARTDBG(dev);
 
-    qemu_chr_fe_set_handlers(&s->chr, uartdbg_can_receive, uartdbg_receive,
-                             uartdbg_event, NULL, s, NULL, true);
+    qemu_chr_fe_set_handlers(&s->chr, uartdbg_can_receive, uartdbg_receive, uartdbg_event, NULL, s,
+                             NULL, true);
 }
 
-static void uartdbg_instance_finalize(Object *obj)
-{
-    STMP3770UARTDebugState *s = STMP3770_UARTDBG(obj);
+static void uartdbg_instance_finalize(Object* obj) {
+    STMP3770UARTDebugState* s = STMP3770_UARTDBG(obj);
 
     if (s->tx_baud_timer) {
         timer_free(s->tx_baud_timer);
@@ -508,9 +481,8 @@ static void uartdbg_instance_finalize(Object *obj)
     }
 }
 
-static int uartdbg_post_load(void *opaque, int version_id)
-{
-    STMP3770UARTDebugState *s = opaque;
+static int uartdbg_post_load(void* opaque, int version_id) {
+    STMP3770UARTDebugState* s = opaque;
 
     if (version_id < 3) {
         /* Version 2 had one pending tx_byte and no queue. Preserve its
@@ -526,16 +498,13 @@ static int uartdbg_post_load(void *opaque, int version_id)
             }
         }
     }
-    if (s->rx_count > uartdbg_fifo_depth(s) ||
-        s->tx_count > uartdbg_fifo_depth(s) ||
-        s->tx_pos >= UARTDBG_FIFO_DEPTH ||
-        s->tx_shift_busy != s->tx_baud_timer_active) {
+    if (s->rx_count > uartdbg_fifo_depth(s) || s->tx_count > uartdbg_fifo_depth(s) ||
+        s->tx_pos >= UARTDBG_FIFO_DEPTH || s->tx_shift_busy != s->tx_baud_timer_active) {
         return -EINVAL;
     }
     /* Derived threshold history is reconstructed without latching a new
      * event. The migrated RIS already contains the interrupt latch state. */
-    s->rx_irq_level = s->rx_count >=
-                     uartdbg_fifo_threshold((s->ifls >> 3) & 7);
+    s->rx_irq_level = s->rx_count >= uartdbg_fifo_threshold((s->ifls >> 3) & 7);
     s->tx_irq_level = s->tx_count < uartdbg_fifo_threshold(s->ifls & 7);
     uartdbg_update_irq(s);
     return 0;
@@ -546,7 +515,7 @@ static const VMStateDescription vmstate_uartdbg = {
     .post_load = uartdbg_post_load,
     .version_id = 3,
     .minimum_version_id = 2,
-    .fields = (const VMStateField[]) {
+    .fields = (const VMStateField[]){
         VMSTATE_UINT32(rsr, STMP3770UARTDebugState),
         VMSTATE_UINT32(ibrd, STMP3770UARTDebugState),
         VMSTATE_UINT32(fbrd, STMP3770UARTDebugState),
@@ -556,29 +525,24 @@ static const VMStateDescription vmstate_uartdbg = {
         VMSTATE_UINT32(imsc, STMP3770UARTDebugState),
         VMSTATE_UINT32(ris, STMP3770UARTDebugState),
         VMSTATE_UINT32(dmacr, STMP3770UARTDebugState),
-        VMSTATE_UINT16_ARRAY(rx_fifo, STMP3770UARTDebugState,
-                             UARTDBG_FIFO_DEPTH),
+        VMSTATE_UINT16_ARRAY(rx_fifo, STMP3770UARTDebugState, UARTDBG_FIFO_DEPTH),
         VMSTATE_UINT8(rx_pos, STMP3770UARTDebugState),
         VMSTATE_UINT8(rx_count, STMP3770UARTDebugState),
         VMSTATE_UINT8(tx_count, STMP3770UARTDebugState),
         VMSTATE_UINT8(tx_byte, STMP3770UARTDebugState),
         VMSTATE_BOOL(tx_baud_timer_active, STMP3770UARTDebugState),
         VMSTATE_TIMER_PTR(tx_baud_timer, STMP3770UARTDebugState),
-        VMSTATE_UINT8_ARRAY_V(tx_fifo, STMP3770UARTDebugState,
-                             UARTDBG_FIFO_DEPTH, 3),
+        VMSTATE_UINT8_ARRAY_V(tx_fifo, STMP3770UARTDebugState, UARTDBG_FIFO_DEPTH, 3),
         VMSTATE_UINT8_V(tx_pos, STMP3770UARTDebugState, 3),
         VMSTATE_BOOL_V(tx_shift_busy, STMP3770UARTDebugState, 3),
-        VMSTATE_END_OF_LIST()
-    }
-};
+        VMSTATE_END_OF_LIST()}};
 
 static const Property uartdbg_properties[] = {
     DEFINE_PROP_CHR("chardev", STMP3770UARTDebugState, chr),
 };
 
-static void uartdbg_class_init(ObjectClass *oc, const void *data)
-{
-    DeviceClass *dc = DEVICE_CLASS(oc);
+static void uartdbg_class_init(ObjectClass* oc, const void* data) {
+    DeviceClass* dc = DEVICE_CLASS(oc);
 
     dc->realize = uartdbg_realize;
     device_class_set_legacy_reset(dc, uartdbg_reset);
@@ -595,8 +559,7 @@ static const TypeInfo uartdbg_type_info = {
     .class_init = uartdbg_class_init,
 };
 
-static void uartdbg_register_types(void)
-{
+static void uartdbg_register_types(void) {
     type_register_static(&uartdbg_type_info);
 }
 

@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import OCROM_BASE, SRAM_BASE
 
 

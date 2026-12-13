@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import APBX_BASE, DRI_BASE, ICOLL_BASE
 from helpers.dma import DMA_IRQONCMPLT, DMA_ONE_PIO_WORD, DMA_SEMAPHORE, write_descriptor
 

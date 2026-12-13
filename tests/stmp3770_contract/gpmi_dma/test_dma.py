@@ -1,5 +1,4 @@
 import pytest
-
 from framework.constants import APBH_BASE, APBX_BASE, SRAM_BASE
 from helpers.dma import DMA_IRQONCMPLT, DMA_SEMAPHORE, write_descriptor
 
@@ -18,9 +17,7 @@ async def test_dma_ctrl1_and_devsel_contract(machine):
 
     await machine.writel(APBH_BASE + 0x018, 0x00FFFFFF)
     ctrl1 = await machine.readl(APBH_BASE + 0x010)
-    assert ctrl1 == 0, (
-        f"APBH CTRL1 CLR must clear all writable bits: got 0x{ctrl1:x}"
-    )
+    assert ctrl1 == 0, f"APBH CTRL1 CLR must clear all writable bits: got 0x{ctrl1:x}"
 
     await machine.writel(APBH_BASE + 0x014, 1 << 16)
     ctrl1 = await machine.readl(APBH_BASE + 0x010)
@@ -31,9 +28,7 @@ async def test_dma_ctrl1_and_devsel_contract(machine):
 
     await machine.writel(APBH_BASE + 0x020, 0xFFFFFFFF)
     devsel = await machine.readl(APBH_BASE + 0x020)
-    assert devsel == 0, (
-        f"APBH DEVSEL must be entirely read-only: got 0x{devsel:x}"
-    )
+    assert devsel == 0, f"APBH DEVSEL must be entirely read-only: got 0x{devsel:x}"
 
     await machine.writel(APBX_BASE + 0x020, 0xFFFFFFFF)
     apbx_devsel = await machine.readl(APBX_BASE + 0x020)
@@ -98,54 +93,38 @@ async def test_dma_reset_freeze_clkgate_contract(machine):
         f"APBH CH0 must load and run a NO_DMA_XFER command: got 0x{current:x}"
     )
     cmd = await machine.readl(apbh_ch0_cmd)
-    assert cmd == 0x48, (
-        f"APBH CH0 CMD must reflect the loaded command: got 0x{cmd:x}"
-    )
+    assert cmd == 0x48, f"APBH CH0 CMD must reflect the loaded command: got 0x{cmd:x}"
     ctrl1 = await machine.readl(APBH_BASE + 0x010)
-    assert ctrl1 == 1, (
-        f"APBH CH0 must set CMDCMPLT_IRQ in CTRL1: got 0x{ctrl1:x}"
-    )
+    assert ctrl1 == 1, f"APBH CH0 must set CMDCMPLT_IRQ in CTRL1: got 0x{ctrl1:x}"
 
     await machine.writel(APBH_BASE + 0x004, 0x00010000)
     ctrl0 = await machine.readl(APBH_BASE + 0x000)
-    assert ctrl0 == 0, (
-        f"APBH CH0 RESET bit must auto-clear: got 0x{ctrl0:x}"
-    )
+    assert ctrl0 == 0, f"APBH CH0 RESET bit must auto-clear: got 0x{ctrl0:x}"
     current = await machine.readl(apbh_ch0_cur)
-    assert current == 0, (
-        f"APBH CH0 CURCMDAR must be cleared by RESET: got 0x{current:x}"
-    )
+    assert current == 0, f"APBH CH0 CURCMDAR must be cleared by RESET: got 0x{current:x}"
     cmd = await machine.readl(apbh_ch0_cmd)
-    assert cmd == 0, (
-        f"APBH CH0 CMD must be cleared by RESET: got 0x{cmd:x}"
-    )
+    assert cmd == 0, f"APBH CH0 CMD must be cleared by RESET: got 0x{cmd:x}"
     await machine.writel(APBH_BASE + 0x018, 0x00FFFFFF)
 
     # APBH CH0 FREEZE prevents command launch, clearing it resumes.
     await machine.writel(APBH_BASE + 0x004, 0x00000001)
     await write_descriptor_and_kick(apbh_ch0_nxt, apbh_ch0_sema, apbh_ch0_desc)
     current = await machine.readl(apbh_ch0_cur)
-    assert current == 0, (
-        f"APBH CH0 must not launch while FREEZE is set: got 0x{current:x}"
-    )
+    assert current == 0, f"APBH CH0 must not launch while FREEZE is set: got 0x{current:x}"
     await machine.writel(APBH_BASE + 0x008, 0x00000001)
     current = await machine.readl(apbh_ch0_cur)
     assert current == apbh_ch0_desc, (
         f"APBH CH0 must resume and load the command when FREEZE is cleared: got 0x{current:x}"
     )
     sema = await machine.readl(apbh_ch0_sema)
-    assert sema == 0, (
-        f"APBH CH0 SEMA must be decremented after resumed launch: got 0x{sema:x}"
-    )
+    assert sema == 0, f"APBH CH0 SEMA must be decremented after resumed launch: got 0x{sema:x}"
     await machine.writel(APBH_BASE + 0x018, 0x00FFFFFF)
 
     # APBH CH1 CLKGATE_CHANNEL prevents command launch, clearing it resumes.
     await machine.writel(APBH_BASE + 0x004, 0x00000200)
     await write_descriptor_and_kick(apbh_ch1_nxt, apbh_ch1_sema, apbh_ch1_desc)
     current = await machine.readl(apbh_ch1_cur)
-    assert current == 0, (
-        f"APBH CH1 must not launch while CLKGATE_CHANNEL is set: got 0x{current:x}"
-    )
+    assert current == 0, f"APBH CH1 must not launch while CLKGATE_CHANNEL is set: got 0x{current:x}"
     await machine.writel(APBH_BASE + 0x008, 0x00000200)
     current = await machine.readl(apbh_ch1_cur)
     assert current == apbh_ch1_desc, (
@@ -161,21 +140,15 @@ async def test_dma_reset_freeze_clkgate_contract(machine):
     )
     await machine.writel(APBX_BASE + 0x004, 0x00010000)
     ctrl0 = await machine.readl(APBX_BASE + 0x000)
-    assert ctrl0 == 0, (
-        f"APBX CH0 RESET bit must auto-clear: got 0x{ctrl0:x}"
-    )
+    assert ctrl0 == 0, f"APBX CH0 RESET bit must auto-clear: got 0x{ctrl0:x}"
     current = await machine.readl(apbx_ch0_cur)
-    assert current == 0, (
-        f"APBX CH0 CURCMDAR must be cleared by RESET: got 0x{current:x}"
-    )
+    assert current == 0, f"APBX CH0 CURCMDAR must be cleared by RESET: got 0x{current:x}"
     await machine.writel(APBX_BASE + 0x018, 0x00FFFFFF)
 
     await machine.writel(APBX_BASE + 0x004, 0x00000001)
     await write_descriptor_and_kick(apbx_ch0_nxt, apbx_ch0_sema, apbx_desc)
     current = await machine.readl(apbx_ch0_cur)
-    assert current == 0, (
-        f"APBX CH0 must not launch while FREEZE is set: got 0x{current:x}"
-    )
+    assert current == 0, f"APBX CH0 must not launch while FREEZE is set: got 0x{current:x}"
     await machine.writel(APBX_BASE + 0x008, 0x00000001)
     current = await machine.readl(apbx_ch0_cur)
     assert current == apbx_desc, (
