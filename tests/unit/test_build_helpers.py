@@ -203,7 +203,7 @@ class BuildHelperTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_collect_release_files_includes_binary_dependencies_and_runtime_images(self):
+    def test_collect_release_files_includes_binary_dependencies_but_no_guest_images(self):
         with tempfile.TemporaryDirectory() as tmp:
             build_dir = Path(tmp) / "qemu" / "build"
             runtime_dir = Path(tmp) / "runtime"
@@ -212,7 +212,7 @@ class BuildHelperTests(unittest.TestCase):
             runtime_dir.mkdir()
             dep_dir.mkdir(parents=True)
 
-            binary = build_dir / ("qemu-system-arm.exe" if os.name == "nt" else "qemu-system-arm")
+            binary = build_dir / "qemu-system-arm.exe"
             binary.write_text("exe", encoding="utf-8")
             (build_dir / "libglib-2.0-0.dll").write_text("dll", encoding="utf-8")
             (build_dir / "qemu-system-arm.pdb").write_text("debug", encoding="utf-8")
@@ -225,7 +225,6 @@ class BuildHelperTests(unittest.TestCase):
 
             files = collect_release_files(
                 build_dir,
-                runtime_files=[rom, flash],
                 dependency_names=["libpixman-1-0.dll", "kernel32.dll"],
                 path_env=str(dep_dir),
                 os_name="nt",
@@ -236,8 +235,8 @@ class BuildHelperTests(unittest.TestCase):
             self.assertIn(Path(binary.name), relpaths)
             self.assertIn(Path("libglib-2.0-0.dll"), relpaths)
             self.assertIn(Path("libpixman-1-0.dll"), relpaths)
-            self.assertIn(Path("rom.bin"), relpaths)
-            self.assertIn(Path("flash.bin"), relpaths)
+            self.assertNotIn(Path("rom.bin"), relpaths)
+            self.assertNotIn(Path("flash.bin"), relpaths)
             self.assertNotIn(Path("qemu-system-arm.pdb"), relpaths)
             self.assertNotIn(Path("kernel32.dll"), relpaths)
 
@@ -255,7 +254,7 @@ class BuildHelperTests(unittest.TestCase):
 
             self.assertEqual(files, [(binary, Path("Aspem.exe"))])
 
-    def test_collect_release_files_can_place_runtime_and_firmware_files_under_subdirectories(self):
+    def test_collect_release_files_places_runtime_under_subdirectory(self):
         with tempfile.TemporaryDirectory() as tmp:
             build_dir = Path(tmp) / "build"
             dep_dir = Path(tmp) / "deps"
@@ -276,13 +275,11 @@ class BuildHelperTests(unittest.TestCase):
 
             files = collect_release_files(
                 build_dir,
-                runtime_files=[rom, flash],
                 dependency_names=[path_dll.name],
                 path_env=str(dep_dir),
                 os_name="nt",
                 binary_dest_name=Path("bin") / "Aspem-runtime.exe",
                 dependency_dest_dir="bin",
-                runtime_dest_dir="firmware",
             )
 
             relpaths = {dest for _, dest in files}
@@ -290,8 +287,7 @@ class BuildHelperTests(unittest.TestCase):
             self.assertIn(Path("bin") / "Aspem-runtime.exe", relpaths)
             self.assertIn(Path("bin") / local_dll.name, relpaths)
             self.assertIn(Path("bin") / path_dll.name, relpaths)
-            self.assertIn(Path("firmware") / "rom.bin", relpaths)
-            self.assertIn(Path("firmware") / "flash.bin", relpaths)
+            self.assertEqual(len(relpaths), 3)
 
     def test_parse_objdump_dll_names_extracts_pe_imports(self):
         output = """
@@ -310,6 +306,7 @@ The Import Tables (interpreted .idata section contents)
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / ("tool.exe" if os.name == "nt" else "tool")
             exe.write_text("", encoding="utf-8")
+            exe.chmod(0o755)
 
             resolved = find_executable(exe.name, path_env=str(Path(tmp)))
 
@@ -335,28 +332,12 @@ The Import Tables (interpreted .idata section contents)
             )
 
     def test_prepend_path_entries_deduplicates_and_preserves_existing_order(self):
-        original = os.pathsep.join([
-            "C:" + "\\existing",
-            "D:" + "\\shared",
-            "C:" + "\\existing",
-        ])
-        combined = prepend_path_entries(
-            original,
-            [
-                "D:" + "\\shared",
-                "E:" + "\\new",
-                "C:" + "\\existing",
-            ],
-        )
-
-        self.assertEqual(
-            combined.split(os.pathsep),
-            [
-                "D:" + "\\shared",
-                "E:" + "\\new",
-                "C:" + "\\existing",
-            ],
-        )
+        existing = os.path.join("tools", "existing")
+        shared = os.path.join("tools", "shared")
+        new = os.path.join("tools", "new")
+        original = os.pathsep.join([existing, shared, existing])
+        combined = prepend_path_entries(original, [shared, new, existing])
+        self.assertEqual(combined.split(os.pathsep), [shared, new, existing])
 
     def test_resolve_windows_dll_dependencies_walks_transitive_imports(self):
         with tempfile.TemporaryDirectory() as tmp:

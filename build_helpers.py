@@ -207,13 +207,11 @@ def find_executable(name, path_env=None):
     raise FileNotFoundError(f"Executable not found in PATH: {name}")
 
 
-def collect_release_files(build_dir, runtime_files=None, dependency_names=None,
+def collect_release_files(build_dir, dependency_names=None,
                           path_env=None, os_name=None, import_reader=None,
-                          binary_dest_name=None, dependency_dest_dir=None,
-                          runtime_dest_dir=None):
+                          binary_dest_name=None, dependency_dest_dir=None):
     """Return (source, relative_dest) files needed by the runnable release dir."""
     build_path = Path(build_dir)
-    runtime_files = runtime_files or []
     dependency_names = dependency_names or []
     path_env = os.environ.get("PATH", "") if path_env is None else path_env
     os_name = os.name if os_name is None else os_name
@@ -245,11 +243,6 @@ def collect_release_files(build_dir, runtime_files=None, dependency_names=None,
         ):
             add_file(dependency, dependency.name, dependency_dest_dir)
 
-    for runtime_file in runtime_files:
-        path = Path(runtime_file)
-        if path.exists():
-            add_file(path, dest_dir=runtime_dest_dir)
-
     return files
 
 
@@ -278,9 +271,7 @@ def _path_bash_candidates(path):
             if emitted:
                 yield emitted
 
-        if os.name != "nt":
-            continue
-
+        # MSYS shells can also be reached from POSIX Python in MSYS2.
         derived = []
         if base.name.lower() == "cmd":
             derived.extend(base.parent / "bin" / name for name in names)
