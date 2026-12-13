@@ -14,6 +14,7 @@
  */
 
 #include "hw/usb/stmp3770_usb.h"
+#include "hw/usb/stmp3770_usbphy.h"
 #include "hw/stmp3770_profile.h"
 
 /* Register offsets */
@@ -105,6 +106,12 @@
 #define USBSTS_GPTIMER1 (1U << 25)
 #define USBSTS_PCI (1U << 2)
 
+#define OTGSC_ID (1U << 8)
+#define OTGSC_AVV (1U << 9)
+#define OTGSC_ASV (1U << 10)
+#define OTGSC_BSV (1U << 11)
+#define OTGSC_BSE (1U << 12)
+#define OTGSC_CABLE_MASK (OTGSC_ID | OTGSC_AVV | OTGSC_ASV | OTGSC_BSV | OTGSC_BSE)
 #define OTGSC_ONEMST (1U << 13)
 #define OTGSC_ONEMSS (1U << 21)
 
@@ -236,9 +243,10 @@ static hwaddr usb_dqh_addr(STMP3770USBState* s, unsigned int ep, bool is_tx) {
 }
 
 /* Write a 32-bit little-endian word to guest physical memory. */
-static void usb_mem_write32(hwaddr addr, uint32_t val) {
+static bool usb_mem_write32(hwaddr addr, uint32_t val) {
     uint32_t le = cpu_to_le32(val);
-    address_space_write(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED, &le, 4);
+    return address_space_write(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED, &le, 4) ==
+           MEMTX_OK;
 }
 
 /*
@@ -257,12 +265,13 @@ static bool usb_dtd_read(hwaddr dtd_addr, uint32_t dtd[8]) {
 }
 
 /* Write a dTD (32 bytes) back to guest memory. */
-static void usb_dtd_write(hwaddr dtd_addr, const uint32_t dtd[8]) {
+static bool usb_dtd_write(hwaddr dtd_addr, const uint32_t dtd[8]) {
     uint32_t le[8];
     for (int i = 0; i < 8; i++) {
         le[i] = cpu_to_le32(dtd[i]);
     }
-    address_space_write(&address_space_memory, dtd_addr, MEMTXATTRS_UNSPECIFIED, le, USB_DTD_SIZE);
+    return address_space_write(&address_space_memory, dtd_addr, MEMTXATTRS_UNSPECIFIED, le,
+                               USB_DTD_SIZE) == MEMTX_OK;
 }
 
 /* Read a contiguous buffer from guest memory using dTD page pointers. */
@@ -361,8 +370,8 @@ static bool usb_device_prime(STMP3770USBState* s, unsigned ep, bool is_tx) {
         s->endptstat &= ~bit;
         return false;
     }
-    usb_mem_write32(qh + 4, next & ~0x1FU);
-    usb_dtd_write(qh + 8, dtd);
+    if (!usb_mem_write32(qh + 4, next & ~0x1FU) || !usb_dtd_write(qh + 8, dtd))
+        return false;
     s->endptstat |= bit;
     return true;
 }
@@ -381,10 +390,14 @@ static bool usb_device_complete(STMP3770USBState* s, unsigned ep, bool is_tx, ui
     /* TOTAL_BYTES is the number of bytes REMAINING after a transfer. */
     dtd[1] = (dtd[1] & ~(DTD_STATUS_ACTIVE | DTD_TOTAL_BYTES_MASK)) |
              ((total - done) << DTD_TOTAL_BYTES_SHIFT);
-    usb_dtd_write(le32_to_cpu(current_le) & ~0x1FU, dtd);
-    usb_dtd_write(qh + 8, dtd);
+    if (!usb_dtd_write(le32_to_cpu(current_le) & ~0x1FU, dtd) || !usb_dtd_write(qh + 8, dtd))
+        return false;
     s->endptcomplete |= bit;
     s->endptstat &= ~bit;
+    if (ep == 0 && is_tx && total == 0 && (s->device_addr & DEVICEADDR_USBADRA)) {
+        s->device_addr = s->device_addr_staged;
+        s->device_addr_staged = 0;
+    }
     if (dtd[1] & DTD_IOC) {
         s->usbsts |= USBSTS_UI;
     }
@@ -474,8 +487,8 @@ static void usb_device_setup_inject(STMP3770USBState* s, unsigned int ep) {
 
     /* Hardware SETUP buffer begins at dQH+0x28. The original
      * updater uses dQH+0x30 as software bookkeeping; do not overwrite it. */
-    usb_mem_write32(qh_addr + 0x28, setup[0]);
-    usb_mem_write32(qh_addr + 0x2C, setup[1]);
+    if (!usb_mem_write32(qh_addr + 0x28, setup[0]) || !usb_mem_write32(qh_addr + 0x2C, setup[1]))
+        return;
 
     usb_setup_clear_control_stalls(s, ep);
 
@@ -483,6 +496,130 @@ static void usb_device_setup_inject(STMP3770USBState* s, unsigned int ep) {
     s->endptsetupstat |= (1U << ep);
     s->usbsts |= USBSTS_UI;
     usb_update_irq(s);
+}
+
+static AspemUSBResult usb_host_ready(const STMP3770USBState* s) {
+    if (!s->host_connected)
+        return ASPEM_USB_DISCONNECTED;
+    if ((s->usbmode & 3U) != 2U || !(s->usbcmd & USBCMD_RUN))
+        return ASPEM_USB_NAK;
+    return ASPEM_USB_OK;
+}
+
+AspemUSBResult stmp3770_usb_host_reset(STMP3770USBState* s, bool asserted, bool high_speed) {
+    if (!s->host_connected)
+        return ASPEM_USB_DISCONNECTED;
+    if (asserted && usb_host_ready(s) != ASPEM_USB_OK)
+        return ASPEM_USB_NAK;
+    if (asserted && !s->host_reset_active) {
+        s->host_reset_active = true;
+        s->portsc1 =
+            (s->portsc1 & ~(PORTSC1_PE | PORTSC1_PSPD | PORTSC1_HSP)) | PORTSC1_PR | PORTSC1_CCS;
+        s->device_addr = s->device_addr_staged = 0;
+        s->endptstat = s->endptprime = 0;
+        s->endptsetupstat = s->endptcomplete = 0;
+        s->usbsts |= USBSTS_URI;
+        usb_update_irq(s);
+    } else if (!asserted && s->host_reset_active) {
+        s->host_reset_active = false;
+        s->portsc1 = (s->portsc1 & ~(PORTSC1_PR | PORTSC1_PSPD | PORTSC1_HSP)) | PORTSC1_PE;
+        if (high_speed && !(s->portsc1 & PORTSC1_PFSC))
+            s->portsc1 |= PORTSC1_PSPD_HIGH | PORTSC1_HSP;
+        s->usbsts |= USBSTS_PCI;
+        usb_update_irq(s);
+    }
+    return ASPEM_USB_OK;
+}
+
+static AspemUSBResult usb_host_address(const STMP3770USBState* s, unsigned address) {
+    AspemUSBResult result = usb_host_ready(s);
+    if (result != ASPEM_USB_OK)
+        return result;
+    if (address > 127)
+        return ASPEM_USB_ERROR;
+    if (s->host_reset_active || address != (s->device_addr >> 25))
+        return ASPEM_USB_NAK;
+    return ASPEM_USB_OK;
+}
+
+AspemUSBResult stmp3770_usb_host_setup(STMP3770USBState* s, unsigned address,
+                                       const uint8_t setup[8]) {
+    AspemUSBResult result = usb_host_address(s, address);
+    if (result != ASPEM_USB_OK)
+        return result;
+    if (!setup)
+        return ASPEM_USB_ERROR;
+    if (s->endptsetupstat & 1U)
+        return ASPEM_USB_NAK;
+    if (address_space_write(&address_space_memory, usb_dqh_addr(s, 0, false) + 0x28,
+                            MEMTXATTRS_UNSPECIFIED, setup, 8) != MEMTX_OK)
+        return ASPEM_USB_ERROR;
+    /* A new control request aborts any previous pending address/transfer. */
+    s->device_addr &= ~DEVICEADDR_USBADRA;
+    s->device_addr_staged = 0;
+    s->endptstat &= ~0x00010001U;
+    usb_setup_clear_control_stalls(s, 0);
+    s->endptsetupstat |= 1U;
+    s->usbsts |= USBSTS_UI;
+    usb_update_irq(s);
+    return ASPEM_USB_OK;
+}
+
+static AspemUSBResult usb_host_dtd(STMP3770USBState* s, unsigned address, unsigned ep, bool tx,
+                                   uint32_t dtd[8]) {
+    AspemUSBResult result = usb_host_address(s, address);
+    if (result != ASPEM_USB_OK)
+        return result;
+    if (ep >= STMP3770_USB_NUM_ENDPOINTS)
+        return ASPEM_USB_ERROR;
+    unsigned shift = tx ? 16 : 0;
+    if (!(s->endptctrl[ep] & (0x80U << shift)))
+        return ASPEM_USB_NAK;
+    if (s->endptctrl[ep] & (1U << shift))
+        return ASPEM_USB_STALL;
+    if (!(s->endptstat & (1U << (ep + shift))))
+        return ASPEM_USB_NAK;
+    if (!usb_dtd_read(usb_dqh_addr(s, ep, tx) + 8, dtd))
+        return ASPEM_USB_ERROR;
+    return (dtd[1] & DTD_STATUS_ACTIVE) ? ASPEM_USB_OK : ASPEM_USB_NAK;
+}
+
+AspemUSBResult stmp3770_usb_host_in(STMP3770USBState* s, unsigned address, unsigned ep,
+                                    uint8_t* data, size_t capacity, size_t* actual) {
+    uint32_t dtd[8], done = 0;
+    if (!actual || (!data && capacity))
+        return ASPEM_USB_ERROR;
+    *actual = 0;
+    AspemUSBResult result = usb_host_dtd(s, address, ep, true, dtd);
+    if (result != ASPEM_USB_OK)
+        return result;
+    uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
+    if (capacity < total)
+        return ASPEM_USB_BUFFER_SIZE;
+    if (!usb_dtd_buffer_read(dtd, data, total, &done) ||
+        !usb_device_complete(s, ep, true, dtd, done))
+        return ASPEM_USB_ERROR;
+    *actual = done;
+    return ASPEM_USB_OK;
+}
+
+AspemUSBResult stmp3770_usb_host_out(STMP3770USBState* s, unsigned address, unsigned ep,
+                                     const uint8_t* data, size_t length, size_t* actual) {
+    uint32_t dtd[8], done = 0;
+    if (!actual || (!data && length))
+        return ASPEM_USB_ERROR;
+    *actual = 0;
+    AspemUSBResult result = usb_host_dtd(s, address, ep, false, dtd);
+    if (result != ASPEM_USB_OK)
+        return result;
+    uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
+    if (length > total)
+        return ASPEM_USB_BUFFER_SIZE;
+    if (!usb_dtd_buffer_write(dtd, data, (uint32_t)length, &done) ||
+        !usb_device_complete(s, ep, false, dtd, done))
+        return ASPEM_USB_ERROR;
+    *actual = done;
+    return ASPEM_USB_OK;
 }
 
 /*
@@ -524,6 +661,34 @@ static void usb_update_irq(STMP3770USBState* s) {
     uint32_t otgsc_irq = (otgsc_status & otgsc_en) & 0x7FU;
 
     qemu_set_irq(s->irq, (usb_irq | otgsc_irq) != 0);
+}
+
+/* An explicitly configured host cable represents a B-device connection.
+ * Keep the unconnected controller's reset contract for standalone tests. */
+static void usb_update_cable(STMP3770USBState* s, bool notify) {
+    if (!s->cable_configured)
+        return;
+    uint32_t old = s->otgsc & OTGSC_CABLE_MASK;
+    uint32_t inputs =
+        OTGSC_ID | (s->host_connected ? OTGSC_AVV | OTGSC_ASV | OTGSC_BSV : OTGSC_BSE);
+    s->otgsc = (s->otgsc & ~OTGSC_CABLE_MASK) | inputs;
+    if (notify)
+        s->otgsc |= (old ^ inputs) << 8;
+    usb_update_irq(s);
+}
+
+void stmp3770_usb_set_host_connected(STMP3770USBState* s, bool connected) {
+    s->cable_configured = true;
+    s->host_connected = connected;
+    if (!connected) {
+        s->host_reset_active = false;
+        if (!usb_host_mode(s)) {
+            s->portsc1 &= ~(PORTSC1_PR | PORTSC1_PE | PORTSC1_CCS | PORTSC1_PSPD | PORTSC1_HSP);
+            s->endptstat = 0;
+            s->device_addr = s->device_addr_staged = 0;
+        }
+    }
+    usb_update_cable(s, true);
 }
 
 static bool usb_host_mode(const STMP3770USBState* s) {
@@ -646,6 +811,7 @@ static void usb_controller_reset(STMP3770USBState* s) {
     s->otgsc = USBCTRL_OTGSC_DEVICE_RESET;
     s->usbmode = 0;
     s->usbmode_written = false;
+    s->host_reset_active = false;
     s->endptsetupstat = 0;
     s->endptprime = 0;
     s->endptflush = 0;
@@ -682,6 +848,7 @@ static void usb_controller_reset(STMP3770USBState* s) {
     s->vh_out_len = 0;
     s->vh_in_status = 0;
     s->vh_in_addr = 0;
+    usb_update_cable(s, false);
 }
 
 static uint64_t usb_read(void* opaque, hwaddr offset, unsigned size) {
@@ -726,6 +893,10 @@ static uint64_t usb_read(void* opaque, hwaddr offset, unsigned size) {
     }
 
     switch (offset) {
+    case REG_CAPLENGTH:
+        return 0x01000040;
+    case REG_DCIVERSION:
+        return 0x00000001;
     case REG_ID:
         return USBCTRL_ID_RESET;
     case REG_HWGENERAL:
@@ -808,8 +979,18 @@ static uint64_t usb_read(void* opaque, hwaddr offset, unsigned size) {
         return 0;
     case REG_PORTSC1: {
         uint32_t v = s->portsc1 & PORTSC1_KNOWN_MASK;
-        if ((v & PORTSC1_PP) == 0) {
+        if (usb_host_mode(s) && !(v & PORTSC1_PP))
             v &= ~PORTSC1_PR;
+        if (!usb_host_mode(s) && s->phy) {
+            bool detect = false;
+            unsigned lines = stmp3770_usbphy_detect_lines(s->phy, &detect);
+            if (detect || s->host_reset_active || s->cable_configured) {
+                v &= ~PORTSC1_LS;
+                if (!detect && !s->host_reset_active && s->host_connected &&
+                    (s->usbmode & 3U) == 2U && (s->usbcmd & USBCMD_RUN))
+                    lines = 2; /* full-speed idle J, abstract bus */
+                v |= (lines & 3U) << 10;
+            }
         }
         return v;
     }
@@ -978,17 +1159,16 @@ static void usb_write(void* opaque, hwaddr offset, uint64_t value, unsigned size
         s->portsc1 &= PORTSC1_KNOWN_MASK;
 
         /* PR is only meaningful when port power is on. */
-        if ((s->portsc1 & PORTSC1_PP) == 0) {
+        if (usb_host_mode(s) && !(s->portsc1 & PORTSC1_PP))
             s->portsc1 &= ~PORTSC1_PR;
-        }
 
         bool new_pr = (s->portsc1 & PORTSC1_PR) != 0;
-        if (!old_pr && new_pr) {
+        if (usb_host_mode(s) && !old_pr && new_pr) {
             ptimer_transaction_begin(s->port_reset_ptimer);
             ptimer_set_limit(s->port_reset_ptimer, 10000, 1);
             ptimer_run(s->port_reset_ptimer, 1);
             ptimer_transaction_commit(s->port_reset_ptimer);
-        } else if (old_pr && !new_pr) {
+        } else if (usb_host_mode(s) && old_pr && !new_pr) {
             ptimer_transaction_begin(s->port_reset_ptimer);
             ptimer_stop(s->port_reset_ptimer);
             ptimer_transaction_commit(s->port_reset_ptimer);

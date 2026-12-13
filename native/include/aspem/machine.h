@@ -60,9 +60,28 @@ bool aspem_machine_input(AspemMachine* machine, uint32_t base, const char* bank,
                          bool level);
 /* Matrix key: row*8+column, 10 rows by 5 columns; ON/C is code 80. */
 bool aspem_machine_key(AspemMachine* machine, unsigned key, bool pressed);
-/* One external USB host cable drives both POWER VBUS and USB PHY detection.
- * This does not establish a host protocol session or imply enumeration. */
+/* One external USB host cable drives POWER VBUS, USB PHY and OTG inputs.
+ * Attachment alone does not imply enumeration. */
 bool aspem_machine_set_usb_connected(AspemMachine* machine, bool connected);
+/* Virtual upstream USB host, at the descriptor transaction level. Each IN or
+ * OUT call services at most one guest dTD; callers schedule guest execution
+ * between requests. No guest memory address is supplied by the host. */
+typedef enum { // NOLINT(performance-enum-size)
+    ASPEM_USB_OK = 0,
+    ASPEM_USB_NAK,
+    ASPEM_USB_STALL,
+    ASPEM_USB_DISCONNECTED,
+    ASPEM_USB_BUFFER_SIZE,
+    ASPEM_USB_ERROR
+} AspemUSBResult;
+AspemUSBResult aspem_machine_usb_reset(AspemMachine* machine, bool asserted, bool high_speed);
+AspemUSBResult aspem_machine_usb_setup(AspemMachine* machine, unsigned address,
+                                       const uint8_t setup[8]);
+AspemUSBResult aspem_machine_usb_in(AspemMachine* machine, unsigned address, unsigned endpoint,
+                                    uint8_t* data, size_t capacity, size_t* actual);
+AspemUSBResult aspem_machine_usb_out(AspemMachine* machine, unsigned address, unsigned endpoint,
+                                     const uint8_t* data, size_t length, size_t* actual);
+
 /* Raw 12-bit physical battery ADC input; sampled only by guest conversions. */
 bool aspem_machine_set_battery_adc(AspemMachine* machine, unsigned code);
 bool aspem_machine_frame(const AspemMachine* machine, uint8_t* pixels, size_t length);

@@ -289,6 +289,7 @@ static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
     m->rtc = rtc;
     m->lcdif = lcd;
     m->usbphy = phy;
+    STMP3770_USB(usb)->phy = STMP3770_USBPHY(phy);
     STMP3770GPMIState* nand = STMP3770_GPMI(gpmi);
     nand->nand_profile = m->nand_profile;
     if (config->chip_id)
@@ -635,7 +636,46 @@ bool aspem_machine_set_usb_connected(AspemMachine* m, bool connected) {
     native_enter(m);
     qemu_set_irq(power, connected);
     qemu_set_irq(phy, connected);
+    stmp3770_usb_set_host_connected(STMP3770_USB(device_at(m, STMP3770_USB_ADDR)), connected);
     return complete(m, true);
+}
+AspemUSBResult aspem_machine_usb_reset(AspemMachine* m, bool asserted, bool high_speed) {
+    if (!m || m->powered_off)
+        return ASPEM_USB_DISCONNECTED;
+    native_enter(m);
+    AspemUSBResult result = stmp3770_usb_host_reset(STMP3770_USB(device_at(m, STMP3770_USB_ADDR)),
+                                                    asserted, high_speed);
+    return complete(m, true) ? result : ASPEM_USB_ERROR;
+}
+AspemUSBResult aspem_machine_usb_setup(AspemMachine* m, unsigned address, const uint8_t setup[8]) {
+    if (!m || m->powered_off)
+        return ASPEM_USB_DISCONNECTED;
+    native_enter(m);
+    AspemUSBResult result =
+        stmp3770_usb_host_setup(STMP3770_USB(device_at(m, STMP3770_USB_ADDR)), address, setup);
+    return complete(m, true) ? result : ASPEM_USB_ERROR;
+}
+AspemUSBResult aspem_machine_usb_in(AspemMachine* m, unsigned address, unsigned endpoint,
+                                    uint8_t* data, size_t capacity, size_t* actual) {
+    if (actual)
+        *actual = 0;
+    if (!m || m->powered_off)
+        return ASPEM_USB_DISCONNECTED;
+    native_enter(m);
+    AspemUSBResult result = stmp3770_usb_host_in(STMP3770_USB(device_at(m, STMP3770_USB_ADDR)),
+                                                 address, endpoint, data, capacity, actual);
+    return complete(m, true) ? result : ASPEM_USB_ERROR;
+}
+AspemUSBResult aspem_machine_usb_out(AspemMachine* m, unsigned address, unsigned endpoint,
+                                     const uint8_t* data, size_t length, size_t* actual) {
+    if (actual)
+        *actual = 0;
+    if (!m || m->powered_off)
+        return ASPEM_USB_DISCONNECTED;
+    native_enter(m);
+    AspemUSBResult result = stmp3770_usb_host_out(STMP3770_USB(device_at(m, STMP3770_USB_ADDR)),
+                                                  address, endpoint, data, length, actual);
+    return complete(m, true) ? result : ASPEM_USB_ERROR;
 }
 bool aspem_machine_set_battery_adc(AspemMachine* m, unsigned code) {
     if (!m || code > 0xfff)

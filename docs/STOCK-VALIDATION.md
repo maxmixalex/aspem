@@ -196,3 +196,36 @@ virtual time, not part of the requested post-boot slot budget. The tested
 OFF and ON behavior applies to the functional NAND boot path. RTC alarm and
 USB power-on events, arbitrary interrupted flash transactions, power-rail
 sequencing, physical ECC and USB transfer remain outside this validation.
+
+## USB controller and virtual upstream host (2026-12-13)
+
+The original driver reads the combined CAPLENGTH/HCIVERSION word at 0x100.
+Returning zero for this access caused incorrect operational register offsets.
+The capability registers now support the corresponding word accesses.
+Board cable changes drive OTG session inputs and change indications as well
+as the POWER and PHY state. The PHY line-detection model represents weak
+pull-ups and host pull-downs, rather than electrical waveforms.
+
+The native machine API exposes upstream bus reset, eight-byte SETUP, IN
+and OUT transactions against the device controller and its guest DMA
+queue heads/transfer descriptors. It reports NAK, STALL, disconnect,
+buffer size and other errors; SET_ADDRESS takes effect at the EP0 status
+stage. Transfers currently process at most one dTD per call. Packet-level
+timing, descriptor chains and host operating-system passthrough are not
+implemented by this interface.
+
+Native controller tests cover capability words, attach/detach, PHY line
+states, reset, interrupts, SETUP reception, address advance, IN and short
+OUT, buffer bounds, NAK and STALL. These tests use synthetic guest DMA
+structures, not a successful enumeration of the original HP firmware.
+
+In the private original Rev 17818 tests, corrected capability reads lead
+to the expected operational-register accesses, but the cold-attached and
+HOME hot-plug scenarios still do not establish a running USB device with
+primed endpoint queues. Enumeration, HP Connectivity Kit interoperability
+and original-system file transfer therefore remain unqualified. No guest
+patches or synthetic USB descriptors are used to bypass initialization.
+
+The complete unplugged HOME calculation, OFF, four-second stopped-CPU
+interval, ON/C and persisted-history regression passes after the USB
+changes. The input raw NAND hash is unchanged.

@@ -82,6 +82,7 @@ static void usbphy_host_input(void* opaque, int n, int level) {
     STMP3770USBPHYState* s = opaque;
 
     s->host_connected = !!level;
+    s->cable_configured = true;
     usbphy_update_plugin(s);
 }
 
@@ -110,6 +111,18 @@ static uint32_t usbphy_ctrl_read(STMP3770USBPHYState* s) {
     return ctrl;
 }
 
+unsigned stmp3770_usbphy_detect_lines(const STMP3770USBPHYState* s, bool* active) {
+    /* ENDEVPLUGINDETECT connects weak pullups to both data wires. A PC's
+     * stronger 15 kOhm terminations win; with no host, the locally enabled
+     * pulldowns (DEBUG.HSTPULLDOWN/ENHSTPULLDOWN) determine the sample. */
+    *active = !(s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) && (s->ctrl & (1U << 4));
+    if (!*active || s->host_connected)
+        return 0;
+    unsigned override = (s->debug >> 4) & 3U;
+    unsigned pulldown = (s->debug >> 2) & 3U;
+    return override & ~pulldown;
+}
+
 static uint64_t usbphy_read(void* opaque, hwaddr offset, unsigned size) {
     STMP3770USBPHYState* s = opaque;
 
@@ -132,7 +145,8 @@ static uint64_t usbphy_read(void* opaque, hwaddr offset, unsigned size) {
     case REG_STATUS:
         /* Physical cable detection is separate from guest-programmed
          * polarity. The guest handles the event and flips polarity itself. */
-        return (s->status & ~(1U << 6)) |
+        return (s->status & ~((1U << 6) | STATUS_OTGID_STATUS)) |
+               (s->cable_configured ? STATUS_OTGID_STATUS : 0) |
                ((s->host_connected && (s->ctrl & (1U << 4))) ? (1U << 6) : 0);
     case REG_DEBUG:
         return s->debug;

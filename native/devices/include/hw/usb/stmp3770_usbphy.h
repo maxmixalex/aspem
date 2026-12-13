@@ -24,7 +24,7 @@ struct STMP3770USBPHYState {
 
     MemoryRegion iomem;
     qemu_irq irq;
-    bool host_connected;
+    bool host_connected, cable_configured;
     bool plugin_condition;
 
     uint32_t pwd;
@@ -35,5 +35,8 @@ struct STMP3770USBPHYState {
     uint32_t debug;
     uint32_t debug1;
 };
+
+/* Logical D+/D- sample while the resistive detector is enabled. */
+unsigned stmp3770_usbphy_detect_lines(const STMP3770USBPHYState* s, bool* active);
 
 #endif /* STMP3770_USBPHY_H */

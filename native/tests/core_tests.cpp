@@ -11,6 +11,112 @@ static void check(bool value, const char* msg) {
         std::exit(1);
     }
 }
+static void test_usb_host(AspemMachine* m) {
+    constexpr uint32_t usb = 0x80080000;
+    auto wr = [&](uint32_t addr, uint32_t value) {
+        check(aspem_machine_write(m, addr, 4, value), "USB register/memory write");
+    };
+    auto rd = [&](uint32_t addr) {
+        uint32_t value = 0;
+        check(aspem_machine_read(m, addr, 4, &value), "USB register/memory read");
+        return value;
+    };
+    check(rd(usb + 0x100) == 0x01000040, "combined host capability word");
+    check(rd(usb + 0x120) == 1, "combined device capability word");
+    check(aspem_machine_usb_reset(m, true, false) == ASPEM_USB_DISCONNECTED,
+          "no host reset on detached cable");
+    check(aspem_machine_set_usb_connected(m, false), "select absent upstream cable");
+    wr(0x8007c038, 0xc0000000);
+    wr(0x8007c034, 0x10);
+    wr(0x8007c058, 0x0c);
+    wr(0x8007c054, 0x30);
+    check((rd(usb + 0x184) & 0xc00) == 0xc00, "weak pullups with no cable give SE1");
+    check(aspem_machine_set_usb_connected(m, true), "attach upstream host");
+    check((rd(usb + 0x184) & 0xc00) == 0, "external pulldowns give SE0 during detection");
+    check((rd(usb + 0x1a4) & 0x1f00) == 0xf00, "OTG cable voltage and ID inputs");
+    wr(0x8007c038, 0x10);
+    check(aspem_machine_usb_reset(m, true, false) == ASPEM_USB_NAK,
+          "device not running must not accept a host reset");
+    wr(usb + 0x140, 2);
+    check((rd(usb + 0x1a4) & 0x1f00) == 0xf00, "OTG cable inputs survive controller reset");
+    wr(usb + 0x1a8, 2);
+    wr(usb + 0x140, 1);
+    wr(usb + 0x148, 0x45);
+    constexpr uint32_t qh = 0x10000, tx = 0x12000, rx = 0x12020, buffer = 0x14000;
+    wr(usb + 0x158, qh);
+    check(aspem_machine_usb_reset(m, true, false) == ASPEM_USB_OK, "host bus reset begin");
+    check((rd(usb + 0x184) & 0x100) && (rd(usb + 0x144) & 0x40), "reset state and URI");
+    wr(usb + 0x184, 0);
+    check((rd(usb + 0x184) & 0x100) != 0, "guest write cannot end upstream reset");
+    check((rd(0x80000040) & (1U << 11)) != 0, "USB bus-reset interrupt reaches ICOLL");
+    const std::array<uint8_t, 8> setup{0, 5, 7, 0, 0, 0, 0, 0};
+    check(aspem_machine_usb_setup(m, 0, setup.data()) == ASPEM_USB_NAK,
+          "no SETUP while reset held");
+    check(aspem_machine_usb_reset(m, false, false) == ASPEM_USB_OK, "host bus reset release");
+    check(!(rd(usb + 0x184) & 0x100) && (rd(usb + 0x144) & 4), "port change after reset");
+    check(aspem_machine_usb_setup(m, 1, setup.data()) == ASPEM_USB_NAK, "wrong address ignored");
+    wr(qh + 0x30, 0x12345678);
+    check(aspem_machine_usb_setup(m, 0, setup.data()) == ASPEM_USB_OK, "SET_ADDRESS SETUP");
+    check(rd(qh + 0x28) == 0x00070500 && rd(qh + 0x2c) == 0 && rd(qh + 0x30) == 0x12345678,
+          "SETUP DMA preserves adjacent word");
+    check(rd(usb + 0x1ac) == 1, "guest receives setup status");
+    check(aspem_machine_usb_setup(m, 0, setup.data()) == ASPEM_USB_NAK,
+          "pending SETUP not overwritten");
+    wr(usb + 0x1ac, 1);
+    // Guest stages address and posts the zero-length IN status descriptor.
+    wr(usb + 0x154, (7U << 25) | (1U << 24));
+    wr(qh + 64 + 8, tx);
+    wr(tx, 1);
+    wr(tx + 4, 0x8080);
+    wr(usb + 0x1b0, 1U << 16);
+    size_t actual = 99;
+    check(aspem_machine_usb_in(m, 7, 0, nullptr, 0, &actual) == ASPEM_USB_NAK && actual == 0,
+          "staged address not active before ACK");
+    check(aspem_machine_usb_in(m, 0, 0, nullptr, 0, &actual) == ASPEM_USB_OK && actual == 0,
+          "zero-length status ACK");
+    check(rd(usb + 0x154) == (7U << 25), "address activates after status stage");
+    // EP1 bulk transfers use the original dTD and its DMA buffer, never a
+    // host-injected guest-memory sink. Exercise bounds and stall/NAK.
+    wr(usb + 0x1c4, 0x00880088);
+    wr(qh + 3 * 64 + 8, tx);
+    wr(tx, 1);
+    wr(tx + 4, 0x00048080);
+    wr(tx + 8, buffer);
+    wr(buffer, 0x44332211);
+    wr(usb + 0x1b0, 1U << 17);
+    std::array<uint8_t, 4> data{};
+    check(aspem_machine_usb_in(m, 7, 1, data.data(), 3, &actual) == ASPEM_USB_BUFFER_SIZE,
+          "undersized host buffer does not consume descriptor");
+    check(rd(tx + 4) == 0x00048080, "buffer error leaves descriptor active");
+    check(aspem_machine_usb_in(m, 7, 1, data.data(), data.size(), &actual) == ASPEM_USB_OK &&
+              actual == 4 && data == std::array<uint8_t, 4>{0x11, 0x22, 0x33, 0x44},
+          "IN data returned directly to host");
+    check(rd(tx + 4) == 0x8000 && (rd(usb + 0x1bc) & (1U << 17)), "IN dTD writeback");
+    check(aspem_machine_usb_in(m, 7, 1, data.data(), data.size(), &actual) == ASPEM_USB_NAK,
+          "completed endpoint NAKs until re-primed");
+    wr(qh + 2 * 64 + 8, rx);
+    wr(rx, 1);
+    wr(rx + 4, 0x00048080);
+    wr(rx + 8, buffer);
+    wr(usb + 0x1b0, 2);
+    wr(usb + 0x1c4, 0x00880089);
+    check(aspem_machine_usb_out(m, 7, 1, data.data(), data.size(), &actual) == ASPEM_USB_STALL,
+          "halted RX endpoint returns STALL without consuming descriptor");
+    wr(usb + 0x1c4, 0x00880088);
+    const std::array<uint8_t, 2> short_out{0x99, 0xaa};
+    check(aspem_machine_usb_out(m, 7, 1, short_out.data(), short_out.size(), &actual) ==
+                  ASPEM_USB_OK &&
+              actual == 2,
+          "short OUT transfer");
+    check(rd(buffer) == 0x4433aa99 && rd(rx + 4) == 0x00028000,
+          "short OUT preserves tail and reports remaining bytes");
+    check(aspem_machine_set_usb_connected(m, false), "detach upstream host");
+    check(aspem_machine_usb_in(m, 7, 1, data.data(), data.size(), &actual) ==
+              ASPEM_USB_DISCONNECTED,
+          "no host transfer after detach");
+    check((rd(usb + 0x1a4) & 0x1f00) == 0x1100, "B-session end on detach");
+}
+
 int main() {
     std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> machine(
         aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -189,5 +295,7 @@ int main() {
     check(aspem_machine_load_sram(machine.get(), program.data(), program.size(), 0),
           "explicit boot restarts SRAM machine");
     check(!aspem_machine_powered_off(machine.get()), "explicit boot clears poweroff");
-    std::puts("PASS: native SoC, SRAM mirror, DFLPT, ROM protection, ARM926, timer, LCD and input");
+    test_usb_host(machine.get());
+    std::puts(
+        "PASS: native SoC, SRAM mirror, DFLPT, ROM protection, ARM926, timer, LCD, USB and input");
 }

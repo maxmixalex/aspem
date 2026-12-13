@@ -15,6 +15,7 @@
 
 #ifndef STMP3770_USB_H
 #define STMP3770_USB_H
+#include "aspem/machine.h"
 
 #define TYPE_STMP3770_USB "stmp3770-usb"
 OBJECT_DECLARE_SIMPLE_TYPE(STMP3770USBState, STMP3770_USB)
@@ -69,6 +70,8 @@ struct STMP3770USBState {
     uint32_t otgsc;
     uint32_t usbmode;
     bool usbmode_written;
+    bool host_connected, cable_configured, host_reset_active;
+    const struct STMP3770USBPHYState* phy;
     uint32_t endptsetupstat;
     uint32_t endptprime;
     uint32_t endptflush;
@@ -93,5 +96,14 @@ struct STMP3770USBState {
     uint32_t vh_in_status;
     uint32_t vh_in_addr;
 };
+
+void stmp3770_usb_set_host_connected(STMP3770USBState* s, bool connected);
+AspemUSBResult stmp3770_usb_host_reset(STMP3770USBState* s, bool asserted, bool high_speed);
+AspemUSBResult stmp3770_usb_host_setup(STMP3770USBState* s, unsigned address,
+                                       const uint8_t setup[8]);
+AspemUSBResult stmp3770_usb_host_in(STMP3770USBState* s, unsigned address, unsigned endpoint,
+                                    uint8_t* data, size_t capacity, size_t* actual);
+AspemUSBResult stmp3770_usb_host_out(STMP3770USBState* s, unsigned address, unsigned endpoint,
+                                     const uint8_t* data, size_t length, size_t* actual);
 
 #endif /* STMP3770_USB_H */
