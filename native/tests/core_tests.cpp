@@ -31,6 +31,8 @@ static void test_usb_host(AspemMachine* m) {
     check(aspem_machine_usb_reset(m, true, false) == ASPEM_USB_DISCONNECTED,
           "no host reset on detached cable");
     check(aspem_machine_set_usb_connected(m, false), "select absent upstream cable");
+    wr(0x80044014, 2);
+    wr(0x800440f8, 0xf);
     wr(0x8007c038, 0xc0000000);
     wr(0x8007c034, 0x10);
     wr(0x8007c058, 0x0c);
@@ -38,7 +40,19 @@ static void test_usb_host(AspemMachine* m) {
     check((rd(usb + 0x184) & 0xc00) == 0xc00, "weak pullups with no cable give SE1");
     check(aspem_machine_set_usb_connected(m, true), "attach upstream host");
     check((rd(usb + 0x184) & 0xc00) == 0, "external pulldowns give SE0 during detection");
+    check((rd(usb + 0x1a4) & 0xf00) != 0xf00, "OTG inputs are debounced");
+    check(aspem_machine_advance(m, 2000000), "allow OTG comparator sampling");
     check((rd(usb + 0x1a4) & 0x1f00) == 0xf00, "OTG cable voltage and ID inputs");
+    // POWER software comparator outputs feed OTG, without changing the
+    // external cable. Lock BVALID and force it low; other states survive.
+    wr(0x800440f4, 2);
+    wr(0x800440b8, 4);
+    check(aspem_machine_advance(m, 2000000), "sample forced BVALID");
+    check((rd(usb + 0x1a4) & 0x1f00) == 0x700, "OTG uses PMU BVALID output");
+    check((rd(0x800440b0) & (1U << 16)) != 0, "physical BVALID remains high");
+    wr(0x800440f8, 2);
+    check(aspem_machine_advance(m, 2000000), "sample unlocked BVALID");
+    check((rd(usb + 0x1a4) & 0x1f00) == 0xf00, "unlock restores physical BVALID");
     wr(0x8007c038, 0x10);
     check(aspem_machine_usb_reset(m, true, false) == ASPEM_USB_NAK,
           "device not running must not accept a host reset");
@@ -103,8 +117,49 @@ static void test_usb_host(AspemMachine* m) {
     check(rd(tx + 4) == 0x8000 && (rd(usb + 0x1bc) & (1U << 17)), "IN dTD writeback");
     check(aspem_machine_usb_in(m, 7, 1, data.data(), data.size(), &actual) == ASPEM_USB_NAK,
           "completed endpoint NAKs until re-primed");
+    constexpr uint32_t nak = 1U << 17;
+    check((rd(usb + 0x178) & nak) != 0, "unready IN latches endpoint NAK");
+    check(!(rd(usb + 0x144) & (1U << 16)), "masked endpoint NAK does not raise NAKI");
+    wr(usb + 0x144, 0xffffffff);
+    wr(usb + 0x17c, nak);
+    check((rd(usb + 0x144) & (1U << 16)) != 0, "pending NAK enabled raises NAKI");
+    check(!(rd(0x80000040) & (1U << 11)), "NAKI needs USBINTR.NAKE");
+    wr(usb + 0x148, 1U << 16);
+    check((rd(0x80000040) & (1U << 11)) != 0, "enabled NAKI reaches ICOLL");
+    wr(usb + 0x144, 1U << 16);
+    check((rd(usb + 0x144) & (1U << 16)) != 0, "NAKI is not W1C");
+    wr(usb + 0x178, nak);
+    check(!(rd(usb + 0x144) & (1U << 16)) && !(rd(0x80000040) & (1U << 11)),
+          "clearing ENDPTNAK lowers NAKI and IRQ");
+    check(aspem_machine_usb_in(m, 6, 1, data.data(), data.size(), &actual) == ASPEM_USB_NAK &&
+              !(rd(usb + 0x178) & nak),
+          "wrong-address token does not latch NAK");
+    // Two queued IN descriptors. The first completion fetches the next
+    // active dTD; the host still consumes exactly one descriptor per call.
+    constexpr uint32_t tx_next = 0x12040;
+    wr(qh + 3 * 64 + 8, tx);
+    wr(tx, tx_next);
+    wr(tx + 4, 0x00048080);
+    wr(tx + 8, buffer);
+    wr(tx_next, 1);
+    wr(tx_next + 4, 0x00048080);
+    wr(tx_next + 8, buffer + 4);
+    wr(buffer + 4, 0x88776655);
+    wr(usb + 0x1b0, 1U << 17);
+    check(aspem_machine_usb_in(m, 7, 1, data.data(), data.size(), &actual) == ASPEM_USB_OK &&
+              actual == 4 && data == std::array<uint8_t, 4>{0x11, 0x22, 0x33, 0x44},
+          "first chained IN descriptor");
+    check(rd(tx + 4) == 0x8000 && (rd(usb + 0x1b8) & nak) && rd(qh + 3 * 64 + 4) == tx_next,
+          "completion fetches next active dTD");
+    check(aspem_machine_usb_in(m, 7, 1, data.data(), data.size(), &actual) == ASPEM_USB_OK &&
+              actual == 4 && data == std::array<uint8_t, 4>{0x55, 0x66, 0x77, 0x88},
+          "second chained IN descriptor without reprime");
+    check(rd(tx_next + 4) == 0x8000 && !(rd(usb + 0x1b8) & nak), "end of chain");
     wr(qh + 2 * 64 + 8, rx);
-    wr(rx, 1);
+    wr(rx, tx_next);
+    wr(tx_next, 1);
+    wr(tx_next + 4, 0x00048080);
+    wr(tx_next + 8, buffer + 4);
     wr(rx + 4, 0x00048080);
     wr(rx + 8, buffer);
     wr(usb + 0x1b0, 2);
@@ -119,6 +174,17 @@ static void test_usb_host(AspemMachine* m) {
           "short OUT transfer");
     check(rd(buffer) == 0x4433aa99 && rd(rx + 4) == 0x00028000,
           "short OUT preserves tail and reports remaining bytes");
+    check(!(rd(usb + 0x1b8) & 2) && rd(tx_next + 4) == 0x00048080,
+          "short OUT leaves subsequent descriptor untouched");
+    wr(usb + 0x178, 0xffffffff);
+    wr(usb + 0x17c, 2);
+    check(aspem_machine_usb_out(m, 7, 1, short_out.data(), short_out.size(), &actual) ==
+                  ASPEM_USB_NAK &&
+              (rd(usb + 0x178) & 2),
+          "unready OUT latches RX NAK");
+    wr(usb + 0x17c, 0);
+    check(!(rd(usb + 0x144) & (1U << 16)) && (rd(usb + 0x178) & 2),
+          "masking NAK clears derived status, not latch");
     check(aspem_machine_usb_reset(m, true, true) == ASPEM_USB_OK, "second host bus reset");
     check(aspem_machine_advance(m, 1000000) && rd(usb + 0x14c) == 0, "no SOF during bus reset");
     check(aspem_machine_usb_reset(m, false, true) == ASPEM_USB_OK, "high-speed reset release");
@@ -129,6 +195,7 @@ static void test_usb_host(AspemMachine* m) {
     check(aspem_machine_usb_in(m, 7, 1, data.data(), data.size(), &actual) ==
               ASPEM_USB_DISCONNECTED,
           "no host transfer after detach");
+    check(aspem_machine_advance(m, 1000000), "sample detached cable");
     check((rd(usb + 0x1a4) & 0x1f00) == 0x1100, "B-session end on detach");
 }
 

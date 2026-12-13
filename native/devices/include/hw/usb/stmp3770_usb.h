@@ -73,6 +73,9 @@ struct STMP3770USBState {
     bool usbmode_written;
     bool host_connected, cable_configured, host_reset_active;
     const struct STMP3770USBPHYState* phy;
+    const struct STMP3770PowerState* power;
+    uint32_t otg_candidate;
+    int64_t otg_candidate_since;
     uint32_t endptsetupstat;
     uint32_t endptprime;
     uint32_t endptflush;

@@ -15,6 +15,7 @@
 
 #include "hw/usb/stmp3770_usb.h"
 #include "hw/usb/stmp3770_usbphy.h"
+#include "hw/misc/stmp3770_power.h"
 #include "hw/stmp3770_profile.h"
 
 /* Register offsets */
@@ -91,6 +92,7 @@
 #define USBSTS_SRI (1U << 7)
 #define USBSTS_FRI (1U << 3)
 #define USBSTS_HCH (1U << 12)
+#define USBSTS_NAKI (1U << 16)
 #define USBSTS_RCL (1U << 13)
 #define USBSTS_PS (1U << 14)
 #define USBSTS_AS (1U << 15)
@@ -402,6 +404,12 @@ static bool usb_device_complete(STMP3770USBState* s, unsigned ep, bool is_tx, ui
     if (dtd[1] & DTD_IOC) {
         s->usbsts |= USBSTS_UI;
     }
+    /* A completed full descriptor may have another active descriptor queued.
+     * Fetch it into the overlay now; the next host call services that dTD.
+     * A short OUT terminates the current transfer instead of consuming the
+     * remainder of the chain. No unbounded chain walk occurs here. */
+    if (done == total && !(dtd[0] & DTD_NEXT_TERMINATE))
+        usb_device_prime(s, ep, is_tx);
     usb_update_irq(s);
     return true;
 }
@@ -581,11 +589,19 @@ static AspemUSBResult usb_host_dtd(STMP3770USBState* s, unsigned address, unsign
         return ASPEM_USB_NAK;
     if (s->endptctrl[ep] & (1U << shift))
         return ASPEM_USB_STALL;
-    if (!(s->endptstat & (1U << (ep + shift))))
-        return ASPEM_USB_NAK;
-    if (!usb_dtd_read(usb_dqh_addr(s, ep, tx) + 8, dtd))
-        return ASPEM_USB_ERROR;
-    return (dtd[1] & DTD_STATUS_ACTIVE) ? ASPEM_USB_OK : ASPEM_USB_NAK;
+    uint32_t bit = 1U << (ep + shift);
+    if (s->endptstat & bit) {
+        if (!usb_dtd_read(usb_dqh_addr(s, ep, tx) + 8, dtd))
+            return ASPEM_USB_ERROR;
+        if (dtd[1] & DTD_STATUS_ACTIVE)
+            return ASPEM_USB_OK;
+    }
+    /* A matching IN/OUT token reaching an enabled but unready endpoint
+     * generates a NAK handshake. Wrong-address tokens, disabled endpoints,
+     * STALL and disconnection never latch this status. */
+    s->endptnak |= bit;
+    usb_update_irq(s);
+    return ASPEM_USB_NAK;
 }
 
 AspemUSBResult stmp3770_usb_host_in(STMP3770USBState* s, unsigned address, unsigned ep,
@@ -659,6 +675,12 @@ static void usb_vh_process_action(STMP3770USBState* s, uint32_t action) {
 }
 
 static void usb_update_irq(STMP3770USBState* s) {
+    /* NAKI is a read-only derived level, not a W1C event. Both the
+     * per-endpoint mask and USBINTR.NAKE must enable interrupt delivery. */
+    if (!usb_host_mode(s) && (s->endptnak & s->endptnaken))
+        s->usbsts |= USBSTS_NAKI;
+    else
+        s->usbsts &= ~USBSTS_NAKI;
     uint32_t usb_irq = s->usbsts & s->usbintr & USBINTR_WRITABLE_MASK;
     uint32_t otgsc_status = (s->otgsc & OTGSC_STATUS_MASK) >> 16;
     uint32_t otgsc_en = (s->otgsc & OTGSC_EN_MASK) >> 24;
@@ -667,17 +689,28 @@ static void usb_update_irq(STMP3770USBState* s) {
     qemu_set_irq(s->irq, (usb_irq | otgsc_irq) != 0);
 }
 
-/* An explicitly configured host cable represents a B-device connection.
- * Keep the unconnected controller's reset contract for standalone tests. */
-static void usb_update_cable(STMP3770USBState* s, bool notify) {
+/* The POWER block supplies the four digital VBUS comparator outputs.
+ * Software PIOLOCK overrides are visible here, independently of whether
+ * an upstream host is physically present. The explicit board cable is a
+ * B-side connector (ID high). Sample the status inputs at the existing
+ * 1 ms OTG clock; require at least 1 ms of stable sampled input. */
+static void usb_sample_otg_inputs(STMP3770USBState* s) {
     if (!s->cable_configured)
         return;
     uint32_t old = s->otgsc & OTGSC_CABLE_MASK;
-    uint32_t inputs =
-        OTGSC_ID | (s->host_connected ? OTGSC_AVV | OTGSC_ASV | OTGSC_BSV : OTGSC_BSE);
+    uint32_t power = stmp3770_power_otg_status(s->power);
+    uint32_t inputs = ((s->otgsc & (1U << 5)) ? OTGSC_ID : (old & OTGSC_ID)) |
+                      ((power & 1U) ? OTGSC_BSE : 0) | ((power & 2U) ? OTGSC_AVV : 0) |
+                      ((power & 4U) ? OTGSC_BSV : 0) | ((power & 8U) ? OTGSC_ASV : 0);
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    if (inputs != s->otg_candidate) {
+        s->otg_candidate = inputs;
+        s->otg_candidate_since = now;
+    }
+    if (inputs == old || now - s->otg_candidate_since < INT64_C(1000000))
+        return;
     s->otgsc = (s->otgsc & ~OTGSC_CABLE_MASK) | inputs;
-    if (notify)
-        s->otgsc |= (old ^ inputs) << 8;
+    s->otgsc |= (old ^ inputs) << 8;
     usb_update_irq(s);
 }
 
@@ -692,7 +725,7 @@ void stmp3770_usb_set_host_connected(STMP3770USBState* s, bool connected) {
             s->device_addr = s->device_addr_staged = 0;
         }
     }
-    usb_update_cable(s, true);
+    usb_sample_otg_inputs(s);
     usb_update_frindex_timer(s);
 }
 
@@ -769,6 +802,7 @@ static void usb_otgsc_1ms_tick(void* opaque) {
     STMP3770USBState* s = opaque;
     int64_t t0 = EMU_PROF_TIME_START();
 
+    usb_sample_otg_inputs(s);
     s->otgsc ^= OTGSC_ONEMST;
     s->otgsc |= OTGSC_ONEMSS;
     usb_update_irq(s);
@@ -833,7 +867,9 @@ static void usb_controller_reset(STMP3770USBState* s) {
     s->endptnak = 0;
     s->endptnaken = 0;
     s->portsc1 = 0;
-    s->otgsc = USBCTRL_OTGSC_DEVICE_RESET;
+    s->otgsc = USBCTRL_OTGSC_DEVICE_RESET | (s->otgsc & OTGSC_CABLE_MASK);
+    s->otg_candidate = s->otgsc & OTGSC_CABLE_MASK;
+    s->otg_candidate_since = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->usbmode = 0;
     s->usbmode_written = false;
     s->host_reset_active = false;
@@ -873,7 +909,7 @@ static void usb_controller_reset(STMP3770USBState* s) {
     s->vh_out_len = 0;
     s->vh_in_status = 0;
     s->vh_in_addr = 0;
-    usb_update_cable(s, false);
+    usb_update_irq(s);
 }
 
 static uint64_t usb_read(void* opaque, hwaddr offset, unsigned size) {
@@ -1162,9 +1198,11 @@ static void usb_write(void* opaque, hwaddr offset, uint64_t value, unsigned size
     case REG_ENDPTNAK:
         /* Write-1-to-clear */
         s->endptnak &= ~((uint32_t)value & USBCTRL_ENDPOINT_BITMAP_MASK);
+        usb_update_irq(s);
         break;
     case REG_ENDPTNAKEN:
         s->endptnaken = (uint32_t)value & USBCTRL_ENDPOINT_BITMAP_MASK;
+        usb_update_irq(s);
         break;
     case REG_PORTSC1: {
         uint32_t val = (uint32_t)value;

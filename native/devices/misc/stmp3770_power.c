@@ -115,6 +115,10 @@ void stmp3770_power_battery_update(void* opaque, uint32_t scaled_value) {
     *monitor = (*monitor & ~0x03FF0000U) | ((scaled_value & 0x3FF) << 16);
 }
 
+uint32_t stmp3770_power_otg_status(const STMP3770PowerState* s) {
+    return s->regs[slot_from_offset(REG_STS)] & 0xFU;
+}
+
 static void stmp3770_power_refresh_vbus(STMP3770PowerState* s) {
     uint32_t* sts = &s->regs[slot_from_offset(REG_STS)];
     uint32_t v5 = s->regs[slot_from_offset(REG_5VCTRL)];

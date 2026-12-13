@@ -211,8 +211,8 @@ and OUT transactions against the device controller and its guest DMA
 queue heads/transfer descriptors. It reports NAK, STALL, disconnect,
 buffer size and other errors; SET_ADDRESS takes effect at the EP0 status
 stage. Transfers currently process at most one dTD per call. Packet-level
-timing, descriptor chains and host operating-system passthrough are not
-implemented by this interface.
+timing and host operating-system passthrough are not implemented by this
+interface. See the later endpoint-chain regression below.
 
 Native controller tests cover capability words, attach/detach, PHY line
 states, reset, interrupts, SETUP reception, address advance, IN and short
@@ -273,6 +273,31 @@ This is **early boot enumeration**, not sustained USB connectivity at HOME.
 In the observed cold-attach run, firmware resets the controller around
 five seconds into boot. In a separate HOME hot-plug run, the controller
 remains in host mode over six virtual seconds. Runtime mode switching,
-application-level HID protocol, Connectivity Kit interoperability, dTD
-chains and file transfer remain unqualified. No original firmware or
+application-level HID protocol, Connectivity Kit interoperability and
+file transfer remain unqualified. No original firmware or
 private NAND data is distributed.
+
+
+## USB endpoint chaining and POWER/OTG inputs (2026-12-13)
+
+The endpoint engine now latches addressed, enabled but unready endpoint
+NAKs and derives USBSTS.NAKI from ENDPTNAK and ENDPTNAKEN. USBINTR.NAKE
+independently gates the controller interrupt. A full dTD completion
+fetches the next active descriptor; a short OUT leaves the subsequent
+descriptor untouched. The host API remains transaction-level, servicing
+at most one dTD per call. Native tests cover both directions, masking,
+clearing, wrong-address tokens, chained IN and short OUT.
+
+The OTG cable-status inputs now sample the POWER digital comparator
+outputs rather than directly substituting the physical cable state.
+Software PIOLOCK overrides, comparator enable, at least 1 ms of stable
+sampling, and preservation across USB controller reset are tested.
+Analog supply ramps and full OTG role negotiation remain approximated.
+
+The original Rev 17818 cold-attached enumeration probe still completes
+at 798,449,900 ns. A separate bounded interrupt IN poll on endpoint 0x82
+after SET_CONFIGURATION and GET_CONFIGURATION received 4,432 NAKs
+(1 ms poll interval), no reports, before the firmware stopped its USB
+controller. HOME hot-plug still does not enter running device mode
+within six virtual seconds. No guest patches were made. These negative
+results do not qualify sustained HID traffic or file transfer.

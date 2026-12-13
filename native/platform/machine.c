@@ -290,6 +290,7 @@ static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
     m->lcdif = lcd;
     m->usbphy = phy;
     STMP3770_USB(usb)->phy = STMP3770_USBPHY(phy);
+    STMP3770_USB(usb)->power = STMP3770_POWER(power);
     STMP3770GPMIState* nand = STMP3770_GPMI(gpmi);
     nand->nand_profile = m->nand_profile;
     if (config->chip_id)
