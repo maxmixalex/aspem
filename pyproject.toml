@@ -1,0 +1,38 @@
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "pytest-asyncio>=0.24,<2",
+    "cryptography>=43",
+    "capstone>=5,<6",
+    "ruff==0.15.22",
+    "mypy==2.3.1",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+output-format = "grouped"
+extend-exclude = ["build"]
+
+[tool.ruff.lint]
+extend-select = ["I", "UP", "A", "N", "SIM", "RET", "PTH", "C4", "B", "RUF", "TID252"]
+ignore = ["B008", "E501", "UP045", "UP046", "SIM117", "RET504", "RUF001", "RUF002", "RUF003", "A002"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.mypy]
+python_version = "3.11"
+files = ["build.py"]
+strict = true
+check_untyped_defs = true
+warn_return_any = true
+warn_unused_ignores = true
+show_error_codes = true
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+asyncio_mode = "auto"
+pythonpath = [".", "tests/stmp3770_contract"]
+addopts = "--import-mode=importlib"
+testpaths = ["tests/unit", "tests/stmp3770_contract"]

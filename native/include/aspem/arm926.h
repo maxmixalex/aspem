@@ -1,0 +1,65 @@
+/* SPDX-License-Identifier: MIT
+ * ARM execution core adapted from Orchard d944100c; see licenses/Orchard-MIT.txt.
+ * The host owns memory, time and all peripheral state.
+ */
+#ifndef ASPEM_ARM926_H
+#define ASPEM_ARM926_H
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct AspemArm AspemArm;
+/* C API status retains its native enum ABI across C and C++. */
+typedef enum { // NOLINT(performance-enum-size)
+    ASPEM_ARM_OK = 0,
+    ASPEM_ARM_BAD_ARGUMENT,
+    ASPEM_ARM_BAD_ROM_SIZE,
+    ASPEM_ARM_BAD_ROM_FORMAT,
+    ASPEM_ARM_NO_ROM,
+    ASPEM_ARM_UNSUPPORTED_INSTRUCTION,
+    ASPEM_ARM_UNSUPPORTED_CP15,
+    ASPEM_ARM_UNIMPLEMENTED_MMIO,
+    ASPEM_ARM_UNIMPLEMENTED_FLASH,
+    ASPEM_ARM_UNPREDICTABLE,
+    ASPEM_ARM_IO_FULL,
+    ASPEM_ARM_UNSUPPORTED_ENDIAN,
+    ASPEM_ARM_UNSUPPORTED_LCD,
+    ASPEM_ARM_BUS_ERROR,
+    ASPEM_ARM_UNIMPLEMENTED_RESET, /* Retained legacy checkpoint diagnostic; WDT now propagates. */
+    ASPEM_ARM_GPIO_CONTENTION,
+    ASPEM_ARM_UNRESOLVED_ANALOG,
+    ASPEM_ARM_UNSUPPORTED_USB
+} AspemArmStatus;
+typedef struct {
+    AspemArmStatus status;
+    uint32_t pc;
+    uint32_t instruction;
+    uint32_t address;
+    uint32_t detail;
+} AspemArmStop;
+typedef bool (*AspemArmRead)(void* context, uint32_t address, unsigned width, uint32_t* value);
+typedef bool (*AspemArmWrite)(void* context, uint32_t address, unsigned width, uint32_t value);
+typedef struct {
+    void* context;
+    AspemArmRead read;
+    AspemArmWrite write;
+} AspemArmBus;
+typedef struct {
+    uint32_t registers[16], cpsr, control, ttb, domain, dfsr, ifsr, far, pid;
+    uint64_t instructions, exceptions;
+    bool sleeping;
+    AspemArmStop stop;
+} AspemArmState;
+AspemArm* aspem_arm_create(AspemArmBus bus);
+void aspem_arm_destroy(AspemArm* arm);
+void aspem_arm_reset(AspemArm* arm, uint32_t entry, bool thumb, bool high_vectors);
+void aspem_arm_boot_argument(AspemArm* arm, uint32_t argument);
+void aspem_arm_set_irq(AspemArm* arm, bool irq, bool fiq);
+bool aspem_arm_step(AspemArm* arm);
+void aspem_arm_state(const AspemArm* arm, AspemArmState* state);
+#ifdef __cplusplus
+}
+#endif
+#endif

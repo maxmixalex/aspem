@@ -1,0 +1,46 @@
+# Aspem
+
+An independent HP 39gII graphing-calculator emulator, derived from the
+STMP3770 hardware models of EmuGII and Aspex and the Orchard ARM interpreter.
+This native development candidate does not require QEMU, its headers, or its
+runtime. The old reference model remains available in repository history.
+
+## Build
+
+Install a C17/C++20 compiler (Clang 18 is the local reference), CMake, Ninja,
+OpenSSL development headers and Qt 6 Widgets. Python 3.11+ is used for build
+commands and peripheral regression tests.
+
+    python -m pip install --group dev
+    python build.py build
+    python build.py test
+
+The desktop executable is build/native/aspem-qt. The native CLI is
+build/native/aspem-cli. For a headless build use --headless.
+The desktop opens explicitly selected SRAM, boot-ROM, SB or NAND images and
+displays the modeled LCD and keyboard. The host input files are not modified.
+Export virtual NAND to a new file when needed.
+
+    build/native/aspem-cli --sram program.bin 10000 frame.pgm
+
+No HP firmware, ROM dump or proprietary user data is distributed.
+
+## Native model
+
+- ARM/Thumb interpreter adapted from Orchard's MIT source, with ARMv5TE
+  extensions and functional CP15/MMU/TLB.
+- Native memory bus, deterministic event queue, IRQ/FIQ and 27 STMP3770
+  peripheral instances.
+- NAND data/OOB model, SRAM, DMA, LCD, GPIO, UART, RTC, power, USB device
+  controller and DCP. The model currently uses OpenSSL's cryptographic provider.
+- C17 hardware core and C++20 Qt6/CLI frontends.
+- Original hardware contracts exercise the native C ABI directly.
+
+This is a development candidate, not a claim of full original-OS compatibility.
+The functional SB loader supports bounded simulator RAM loading and is not a
+hardware secure-boot implementation. Exact ARM926 cache/MMU corner cases,
+Jazelle, real boot-ROM/stock-OS boot, physical NAND ECC, USB host-side file
+transfer, sound/serial host transport, snapshots and debugger functionality
+remain unqualified or unimplemented. Model instruction time is functional,
+not cycle-accurate. The Qt UI is an initial calculator interface, not the
+full Emu98 workbench. See docs/DEVELOPMENT.md and LICENSES.md.

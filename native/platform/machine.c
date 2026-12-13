@@ -1,0 +1,570 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "machine_internal.h"
+#include "device_types.h"
+#include "soc_map.h"
+#include "aspem/machine.h"
+#include "hw/arm/stmp3770_uartapp.h"
+#include "hw/arm/stmp3770_uartdbg.h"
+#include "hw/audio/stmp3770_audio.h"
+#include "hw/audio/stmp3770_spdif.h"
+#include "hw/block/stmp3770_gpmi.h"
+#include "hw/display/stmp3770_lcdif.h"
+#include "hw/dma/stmp3770_dma.h"
+#include "hw/gpio/stmp3770_pinctrl.h"
+#include "hw/i2c/stmp3770_i2c.h"
+#include "hw/intc/stmp3770_icoll.h"
+#include "hw/misc/stmp3770_clkctrl.h"
+#include "hw/misc/stmp3770_dcp.h"
+#include "hw/misc/stmp3770_digctl.h"
+#include "hw/misc/stmp3770_dri.h"
+#include "hw/misc/stmp3770_lradc.h"
+#include "hw/misc/stmp3770_ocotp.h"
+#include "hw/misc/stmp3770_power.h"
+#include "hw/rtc/stmp3770_rtc.h"
+#include "hw/ssi/stmp3770_ssp.h"
+#include "hw/timer/stmp3770_pwm.h"
+#include "hw/timer/stmp3770_timer.h"
+#include "hw/usb/stmp3770_usb.h"
+#include "hw/usb/stmp3770_usbphy.h"
+#define PTE_FIXED 0x80000012u
+#define PTE_MASK 0x00000de4u
+static DeviceState* device_at(NativeMachine* m, uint32_t base) {
+    for (unsigned i = 0; i < m->device_count; i++)
+        if (m->devices[i]->base == base)
+            return m->devices[i];
+    return NULL;
+}
+static DeviceState* device_region(NativeMachine* m, uint32_t a, unsigned w) {
+    for (unsigned i = 0; i < m->device_count; i++) {
+        DeviceState* d = m->devices[i];
+        if (d->region && a >= d->base && (uint64_t)a - d->base + w <= d->region->size)
+            return d;
+    }
+    return NULL;
+}
+static bool width_ok(unsigned w) {
+    return w == 1 || w == 2 || w == 4;
+}
+static bool mmio_width(const MemoryRegionOps* ops, unsigned w, uint32_t offset) {
+    unsigned min = ops->valid.min_access_size, max = ops->valid.max_access_size;
+    return (!min || w >= min) && (!max || w <= max) &&
+           (ops->valid.unaligned || !(offset & (w - 1)));
+}
+static bool dflpt_index(NativeMachine* m, uint32_t a, unsigned* index) {
+    for (unsigned i = 0; i < 8; i++)
+        if (stmp3770_digctl_get_mpte_loc(STMP3770_DIGCTL(m->digctl), i) == a / 4) {
+            *index = i;
+            return true;
+        }
+    return false;
+}
+static uint32_t read_bytes(const uint8_t* p, unsigned w) {
+    uint32_t v = 0;
+    for (unsigned i = 0; i < w; i++)
+        v |= (uint32_t)p[i] << (8 * i);
+    return v;
+}
+static void write_bytes(uint8_t* p, unsigned w, uint32_t v) {
+    for (unsigned i = 0; i < w; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+bool native_bus_read(void* opaque, uint32_t a, unsigned w, uint32_t* value) {
+    NativeMachine* m = opaque;
+    if (!width_ok(w) || !value || (uint64_t)a + w > UINT64_C(0x100000000))
+        return false;
+    if (a < STMP3770_SRAM_MIRROR_SIZE && (uint64_t)a + w <= STMP3770_SRAM_MIRROR_SIZE) {
+        *value = 0;
+        for (unsigned i = 0; i < w; i++)
+            *value |= (uint32_t)m->sram[(a + i) & (sizeof(m->sram) - 1)] << (8 * i);
+        return true;
+    }
+    if (a >= STMP3770_ROM_ADDR) {
+        *value = read_bytes(m->rom + (a - STMP3770_ROM_ADDR), w);
+        return true;
+    }
+    if (a >= STMP3770_DRAM_ADDR && (uint64_t)a - STMP3770_DRAM_ADDR + w <= m->dram_size) {
+        *value = read_bytes(m->dram + (a - STMP3770_DRAM_ADDR), w);
+        return true;
+    }
+    if (a >= STMP3770_DFLPT_ADDR && a < STMP3770_DFLPT_ADDR + STMP3770_DFLPT_SIZE) {
+        if (w != 4 || (a & 3))
+            return false;
+        unsigned off = a - STMP3770_DFLPT_ADDR, i;
+        *value =
+            off == 0x2000 ? m->dflpt_pte_2048 : (dflpt_index(m, off, &i) ? m->dflpt_mpte[i] : 0);
+        return true;
+    }
+    DeviceState* d = device_region(m, a, w);
+    if (!d) {
+        ++m->unknown_mmio;
+        return false;
+    }
+    const MemoryRegionOps* ops = d->region->ops;
+    uint32_t off = a - d->base;
+    uint64_t v = 0;
+    if (!mmio_width(ops, w, off))
+        return false;
+    if (ops->read_with_attrs) {
+        if (ops->read_with_attrs(d->region->opaque, off, &v, w, 0) != MEMTX_OK)
+            return false;
+    } else if (ops->read)
+        v = ops->read(d->region->opaque, off, w);
+    else
+        return false;
+    *value = (uint32_t)v;
+    if (w < 4)
+        *value &= (UINT32_C(1) << (8 * w)) - 1;
+    return true;
+}
+bool native_bus_write(void* opaque, uint32_t a, unsigned w, uint32_t value) {
+    NativeMachine* m = opaque;
+    if (!width_ok(w) || (uint64_t)a + w > UINT64_C(0x100000000))
+        return false;
+    if (a < STMP3770_SRAM_MIRROR_SIZE && (uint64_t)a + w <= STMP3770_SRAM_MIRROR_SIZE) {
+        for (unsigned i = 0; i < w; i++)
+            m->sram[(a + i) & (sizeof(m->sram) - 1)] = (uint8_t)(value >> (8 * i));
+        return true;
+    }
+    if (a >= STMP3770_ROM_ADDR)
+        return false;
+    if (a >= STMP3770_DRAM_ADDR && (uint64_t)a - STMP3770_DRAM_ADDR + w <= m->dram_size) {
+        write_bytes(m->dram + (a - STMP3770_DRAM_ADDR), w, value);
+        return true;
+    }
+    if (a >= STMP3770_DFLPT_ADDR && a < STMP3770_DFLPT_ADDR + STMP3770_DFLPT_SIZE) {
+        if (w != 4 || (a & 3))
+            return false;
+        unsigned off = a - STMP3770_DFLPT_ADDR, i;
+        if (off == 0x2000)
+            m->dflpt_pte_2048 = PTE_FIXED | (value & PTE_MASK);
+        else if (dflpt_index(m, off, &i))
+            m->dflpt_mpte[i] = value;
+        else
+            return false;
+        return true;
+    }
+    DeviceState* d = device_region(m, a, w);
+    if (!d) {
+        ++m->unknown_mmio;
+        return false;
+    }
+    const MemoryRegionOps* ops = d->region->ops;
+    uint32_t off = a - d->base;
+    if (!mmio_width(ops, w, off))
+        return false;
+    if (ops->write_with_attrs)
+        return ops->write_with_attrs(d->region->opaque, off, value, w, 0) == MEMTX_OK;
+    if (!ops->write)
+        return false;
+    ops->write(d->region->opaque, off, value, w);
+    return true;
+}
+static void cpu_line(void* opaque, int n, int level) {
+    NativeMachine* m = opaque;
+    if (n == 0)
+        m->irq = !!level;
+    else if (n == 1)
+        m->fiq = !!level;
+    else
+        m->cpu_running = !!level;
+    aspem_arm_set_irq(m->cpu, m->irq, m->fiq);
+}
+static void dma_or(void* opaque, int n, int level) {
+    NativeMachine* m = opaque;
+    m->or_levels[n] = !!level;
+    bool pending = false;
+    for (unsigned i = 0; i < 4; i++)
+        pending |= m->or_levels[i];
+    qemu_set_irq(m->or_output, pending);
+}
+static void reset_dflpt(NativeMachine* m) {
+    memset(m->dflpt_mpte, 0, sizeof(m->dflpt_mpte));
+    m->dflpt_pte_2048 = PTE_FIXED | (3u << 10);
+}
+static void digital_reset(void* opaque) {
+    NativeMachine* m = opaque;
+    for (unsigned i = 0; i < m->device_count; i++) {
+        DeviceState* d = m->devices[i];
+        if (d == m->power || d == m->rtc)
+            continue;
+        if (d == m->digctl)
+            stmp3770_digctl_dig_reset(STMP3770_DIGCTL(d));
+        else
+            native_reset_device(d);
+    }
+    reset_dflpt(m);
+}
+static void reset_machine(NativeMachine* m) {
+    m->irq = m->fiq = false;
+    m->cpu_running = true;
+    m->reset_pending = false;
+    memset(m->or_levels, 0, sizeof(m->or_levels));
+    aspem_arm_reset(m->cpu, m->boot_entry, m->boot_thumb, m->boot_high);
+    for (unsigned i = 0; i < m->device_count; i++)
+        native_reset_device(m->devices[i]);
+    reset_dflpt(m);
+    /* Functional reset side effects used by the existing board model.
+     * An explicitly supplied OCROM instead starts from hardware reset. */
+    if (!m->rom_size) {
+        native_bus_write(m, STMP3770_RTC_ADDR + 8, 4, 0xc0000000);
+        native_bus_write(m, STMP3770_PINCTRL_ADDR + 8, 4, 0xc0000000);
+        native_bus_write(m, STMP3770_POWER_ADDR + 8, 4, 0x40000000);
+        native_bus_write(m, STMP3770_OCOTP_ADDR + 4, 4, 0x1000);
+        native_bus_write(m, STMP3770_OCOTP_ADDR + 8, 4, 0x1000);
+        STMP3770UARTDebugState* uart = STMP3770_UARTDBG(device_at(m, STMP3770_DBGUART_ADDR));
+        uart->ibrd = 13;
+        uart->fbrd = 1;
+        uart->lcr = 0x70;
+        uart->cr = 0x301;
+    }
+}
+static void connect(NativeMachine* m, DeviceState* d, unsigned out, unsigned irq) {
+    native_connect(d, out, native_input(m->icoll, NULL, irq));
+}
+static void gpmi_rate(void* opaque, uint32_t rate) {
+    stmp3770_gpmi_set_gpmi_rate(STMP3770_GPMI(opaque), rate);
+}
+static void ssp_rate(void* opaque, uint32_t rate) {
+    stmp3770_ssp_set_clk_rate(STMP3770_SSP(opaque), rate);
+}
+static void ssp_hclk(void* opaque, uint32_t rate) {
+    NativeMachine* m = opaque;
+    stmp3770_ssp_set_hclk_rate(STMP3770_SSP(device_at(m, STMP3770_SSP1_ADDR)), rate);
+    stmp3770_ssp_set_hclk_rate(STMP3770_SSP(device_at(m, STMP3770_SSP2_ADDR)), rate);
+}
+static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
+#define ADD(var, type, addr)                                                                       \
+    DeviceState* var =                                                                             \
+        native_device_create(m, &native_type_stmp3770_##type, STMP3770_##addr##_ADDR);             \
+    if (!var)                                                                                      \
+    return false
+    ADD(icoll, icoll, ICOLL);
+    ADD(clk, clkctrl, CLKCTRL);
+    ADD(power, power, POWER);
+    ADD(dcp, dcp, DCP);
+    ADD(dig, digctl, DIGCTL);
+    ADD(pin, pinctrl, PINCTRL);
+    ADD(timer, timer, TIMERS);
+    ADD(otp, ocotp, OCOTP);
+    ADD(rtc, rtc, RTC);
+    ADD(apbh, apbh_dma, APBH);
+    ADD(apbx, apbx_dma, APBX);
+    ADD(gpmi, gpmi, GPMI);
+    ADD(bch, bch, BCH);
+    ADD(i2c, i2c, I2C);
+    ADD(lcd, lcdif, LCDIF);
+    ADD(dac, audio_dac, AUDIODAC);
+    ADD(adc, audio_adc, AUDIOADC);
+    ADD(spdif, spdif, SPDIF);
+    ADD(dri, dri, DRI);
+    ADD(pwm, pwm, PWM);
+    ADD(lradc, lradc, LRADC);
+    ADD(phy, usbphy, USBPHY);
+    ADD(usb, usb, USB);
+    ADD(ssp1, ssp, SSP1);
+    ADD(ssp2, ssp, SSP2);
+    ADD(dbg, uartdbg, DBGUART);
+    ADD(app, uartapp, APPUART);
+#undef ADD
+    m->icoll = icoll;
+    m->clkctrl = clk;
+    m->power = power;
+    m->digctl = dig;
+    m->pinctrl = pin;
+    m->gpmi = gpmi;
+    m->rtc = rtc;
+    m->lcdif = lcd;
+    m->usbphy = phy;
+    STMP3770GPMIState* nand = STMP3770_GPMI(gpmi);
+    nand->nand_profile = m->nand_profile;
+    if (config->chip_id)
+        native_digctl_chip_id(STMP3770_DIGCTL(dig), config->chip_id);
+    if (config->nand_size)
+        nand->blk = &m->nand;
+    for (unsigned i = 0; i < m->device_count; i++)
+        if (!native_device_realize(m->devices[i]))
+            return false;
+    for (int i = 0; i < 3; i++)
+        m->cpu_inputs[i] = (struct NativeIrq){cpu_line, m, i, 0};
+    native_connect(icoll, 0, &m->cpu_inputs[0]);
+    native_connect(icoll, 1, &m->cpu_inputs[1]);
+    native_connect(icoll, 2, native_input(clk, NULL, 0));
+    native_connect(clk, 0, &m->cpu_inputs[2]);
+    STMP3770CLKCTRLState* c = STMP3770_CLKCTRL(clk);
+    stmp3770_clkctrl_set_dig_reset_callback(c, digital_reset, m);
+    stmp3770_clkctrl_set_hclk_rate_callback(c, stmp3770_icoll_set_hclk_rate, icoll);
+    stmp3770_clkctrl_set_hclk_rate_callback(c, stmp3770_digctl_set_hclk_rate, dig);
+    stmp3770_clkctrl_set_hclk_rate_callback(c, stmp3770_bch_set_hclk_rate, bch);
+    stmp3770_clkctrl_set_hclk_rate_callback(c, ssp_hclk, m);
+    stmp3770_clkctrl_set_gpmi_rate_callback(c, gpmi_rate, gpmi);
+    stmp3770_clkctrl_set_ssp_rate_callback(c, ssp_rate, ssp1);
+    stmp3770_clkctrl_set_ssp_rate_callback(c, ssp_rate, ssp2);
+    connect(m, power, 0, 3);
+    connect(m, dcp, 0, 53);
+    connect(m, dcp, 1, 54);
+    connect(m, dig, 0, 47);
+    for (unsigned i = 0; i < 3; i++)
+        connect(m, pin, i, 16 + i);
+    for (unsigned i = 0; i < 4; i++)
+        connect(m, timer, i, 28 + i);
+    connect(m, rtc, 0, 22);
+    connect(m, rtc, 1, 48);
+    connect(m, apbh, 0, 45);
+    connect(m, apbh, 1, 14);
+    connect(m, apbh, 2, 20);
+    m->or_output = native_input(icoll, NULL, 13);
+    for (int i = 0; i < 4; i++) {
+        m->or_inputs[i] = (struct NativeIrq){dma_or, m, i, 0};
+        native_connect(apbh, 4 + i, &m->or_inputs[i]);
+    }
+    const unsigned apbx_irq[] = {7, 5, 9, 26, 19, 49, 25, 23};
+    for (unsigned i = 0; i < ARRAY_SIZE(apbx_irq); i++)
+        connect(m, apbx, i, apbx_irq[i]);
+    connect(m, gpmi, 0, 51);
+    connect(m, bch, 0, 21);
+    connect(m, i2c, 0, 27);
+    connect(m, lcd, 0, 46);
+    connect(m, dac, 0, 6);
+    connect(m, adc, 0, 8);
+    connect(m, spdif, 0, 10);
+    connect(m, dri, 0, 50);
+    connect(m, lradc, 0, 36);
+    for (unsigned i = 0; i < 8; i++)
+        connect(m, lradc, i + 1, 37 + i);
+    connect(m, phy, 0, 12);
+    connect(m, usb, 0, 11);
+    connect(m, ssp1, 0, 14);
+    connect(m, ssp1, 1, 15);
+    connect(m, ssp2, 0, 20);
+    connect(m, ssp2, 1, 2);
+    connect(m, dbg, 0, 0);
+    connect(m, app, 0, 24);
+    STMP3770DMAState* ahb = STMP3770_DMA(apbh);
+    STMP3770DMAState* apb = STMP3770_DMA(apbx);
+    stmp3770_dcp_set_ocotp(STMP3770_DCP(dcp), STMP3770_OCOTP(otp));
+    stmp3770_gpmi_set_dma(nand, ahb, 4);
+    stmp3770_gpmi_set_bch(nand, STMP3770_BCH(bch));
+    stmp3770_i2c_set_dma(STMP3770_I2C(i2c), apb, 3);
+    stmp3770_lcdif_set_dma(STMP3770_LCDIF(lcd), ahb, 0);
+    stmp3770_lcdif_set_pinctrl(STMP3770_LCDIF(lcd), STMP3770_PINCTRL(pin));
+    stmp3770_audio_dac_set_dma(STMP3770_AUDIO_DAC(dac), apb, 1);
+    stmp3770_audio_adc_set_dma(STMP3770_AUDIO_ADC(adc), apb, 0);
+    stmp3770_spdif_set_dma(STMP3770_SPDIF(spdif), apb, 2);
+    stmp3770_dri_set_dma(STMP3770_DRI(dri), apb, 5);
+    stmp3770_pwm_set_pinctrl(STMP3770_PWM(pwm), STMP3770_PINCTRL(pin));
+    stmp3770_pwm_set_timer(STMP3770_PWM(pwm), STMP3770_TIMER(timer));
+    stmp3770_lradc_set_pwm(STMP3770_LRADC(lradc), STMP3770_PWM(pwm));
+    stmp3770_lradc_set_battery_sink(STMP3770_LRADC(lradc), stmp3770_power_battery_update, power);
+    stmp3770_ssp_set_dma(STMP3770_SSP(ssp1), ahb, 1);
+    stmp3770_ssp_set_dma(STMP3770_SSP(ssp2), ahb, 2);
+    stmp3770_uartapp_set_dma(STMP3770_UARTAPP(app), apb, 7, 6);
+    reset_machine(m);
+    return true;
+}
+AspemMachine* aspem_machine_create(const AspemMachineConfig* config) {
+    const AspemMachineConfig def = {0};
+    if (!config)
+        config = &def;
+    if (config->dram_bytes > 128 * MiB || config->nand_size > 256 * MiB ||
+        (config->nand_size && !config->nand_image))
+        return NULL;
+    const char* profile = config->nand_profile;
+    if (profile && strcmp(profile, "legacy") && strcmp(profile, "k9f1g08u0d-cs0") &&
+        strcmp(profile, "h27u1g8f2b-cs0"))
+        return NULL;
+    NativeMachine* m = calloc(1, sizeof(*m));
+    if (!m)
+        return NULL;
+    m->next_deadline = UINT64_MAX;
+    m->boot_entry = STMP3770_ROM_ADDR;
+    m->boot_high = true;
+    memset(m->rom, 0, sizeof(m->rom));
+    if (profile) {
+        m->nand_profile = native_alloc(strlen(profile) + 1);
+        memcpy(m->nand_profile, profile, strlen(profile) + 1);
+    }
+    m->dram_size = config->dram_bytes;
+    if (m->dram_size)
+        m->dram = native_calloc_bytes(m->dram_size);
+    if (config->nand_size) {
+        m->nand.data = native_alloc(config->nand_size);
+        memcpy(m->nand.data, config->nand_image, config->nand_size);
+        m->nand.length = m->nand.capacity = config->nand_size;
+    }
+    m->cpu = aspem_arm_create((AspemArmBus){m, native_bus_read, native_bus_write});
+    if (!m->cpu) {
+        aspem_machine_destroy(m);
+        return NULL;
+    }
+    native_enter(m);
+    bool ok = wire_machine(m, config);
+    native_leave(m);
+    if (!ok) {
+        aspem_machine_destroy(m);
+        return NULL;
+    }
+    return m;
+}
+void aspem_machine_destroy(AspemMachine* m) {
+    if (!m)
+        return;
+    native_enter(m);
+    DeviceState* i2c = device_at(m, STMP3770_I2C_ADDR);
+    if (i2c) {
+        free(STMP3770_I2C(i2c)->bus);
+        STMP3770_I2C(i2c)->bus = NULL;
+    }
+    while (m->device_count)
+        native_device_destroy(m->devices[--m->device_count]);
+    while (m->ptimers)
+        ptimer_free(m->ptimers);
+    while (m->timers)
+        timer_free(m->timers);
+    native_leave(m);
+    aspem_arm_destroy(m->cpu);
+    free(m->dram);
+    free(m->nand.data);
+    free(m->nand_profile);
+    free(m);
+}
+bool aspem_machine_load_sram(AspemMachine* m, const uint8_t* data, size_t length, uint32_t entry) {
+    if (!m || !data || !length || length > sizeof(m->sram) || (entry & ~1u) >= length)
+        return false;
+    memset(m->sram, 0, sizeof(m->sram));
+    memcpy(m->sram, data, length);
+    m->boot_entry = entry & ~1u;
+    m->boot_thumb = entry & 1u;
+    m->boot_high = false;
+    m->boot_loaded = true;
+    native_enter(m);
+    reset_machine(m);
+    native_leave(m);
+    return true;
+}
+bool aspem_machine_load_rom(AspemMachine* m, const uint8_t* data, size_t length) {
+    if (!m || !data || length != sizeof(m->rom))
+        return false;
+    memcpy(m->rom, data, length);
+    m->rom_size = length;
+    m->boot_entry = STMP3770_ROM_ADDR;
+    m->boot_high = true;
+    m->boot_thumb = false;
+    m->boot_loaded = true;
+    native_enter(m);
+    reset_machine(m);
+    native_leave(m);
+    return true;
+}
+static bool complete(NativeMachine* m, bool ok) {
+    if (m->reset_pending)
+        reset_machine(m);
+    bool success = ok && !m->timer_fault;
+    native_leave(m);
+    return success;
+}
+bool aspem_machine_read(AspemMachine* m, uint32_t a, unsigned w, uint32_t* v) {
+    if (!m)
+        return false;
+    native_enter(m);
+    return complete(m, native_bus_read(m, a, w, v));
+}
+bool aspem_machine_write(AspemMachine* m, uint32_t a, unsigned w, uint32_t v) {
+    if (!m)
+        return false;
+    native_enter(m);
+    return complete(m, native_bus_write(m, a, w, v));
+}
+bool aspem_machine_advance(AspemMachine* m, uint64_t ns) {
+    if (!m || ns > INT64_MAX - m->now)
+        return false;
+    native_enter(m);
+    native_advance(m, m->now + ns);
+    return complete(m, true);
+}
+bool aspem_machine_next_event(AspemMachine* m) {
+    if (!m || m->next_deadline == UINT64_MAX)
+        return false;
+    native_enter(m);
+    native_advance(m, MAX(m->now, m->next_deadline));
+    return complete(m, true);
+}
+bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
+    if (!m || !m->boot_loaded || steps > 100000000)
+        return false;
+    native_enter(m);
+    bool ok = true;
+    while (steps-- && !m->timer_fault) {
+        if (m->cpu_running && !aspem_arm_step(m->cpu)) {
+            ok = false;
+            break;
+        }
+        if (m->now > INT64_MAX - 20) {
+            ok = false;
+            break;
+        }
+        native_advance(m, m->now + 20);
+        ++m->ticks;
+        if (m->reset_pending)
+            reset_machine(m);
+    }
+    return complete(m, ok);
+}
+uint64_t aspem_machine_time(const AspemMachine* m) {
+    return m ? m->now : 0;
+}
+void aspem_machine_state(const AspemMachine* m, AspemArmState* state) {
+    if (m && state)
+        aspem_arm_state(m->cpu, state);
+}
+bool aspem_machine_input(AspemMachine* m, uint32_t base, const char* bank, unsigned index,
+                         bool level) {
+    if (!m)
+        return false;
+    qemu_irq irq = native_input(device_at(m, base), bank, index);
+    if (!irq)
+        return false;
+    native_enter(m);
+    qemu_set_irq(irq, level);
+    return complete(m, true);
+}
+bool aspem_machine_key(AspemMachine* m, unsigned key, bool pressed) {
+    if (!m || key >= 128)
+        return false;
+    native_enter(m);
+    stmp3770_pinctrl_set_key(STMP3770_PINCTRL(m->pinctrl), key, pressed);
+    return complete(m, true);
+}
+bool aspem_machine_frame(const AspemMachine* m, uint8_t* pixels, size_t length) {
+    if (!m || !pixels || length != ASPEM_LCD_WIDTH * ASPEM_LCD_HEIGHT)
+        return false;
+    const STMP3770LCDIFState* s = (const STMP3770LCDIFState*)m->lcdif;
+    if (!s->display_on) {
+        memset(pixels, 255, length);
+        return true;
+    }
+    for (unsigned y = 0; y < ASPEM_LCD_HEIGHT; y++)
+        memcpy(pixels + y * ASPEM_LCD_WIDTH,
+               s->panel_vram + (y + STMP3770_LCDIF_VIEW_Y) * STMP3770_LCDIF_PANEL_WIDTH,
+               ASPEM_LCD_WIDTH);
+    return true;
+}
+size_t aspem_machine_nand_size(const AspemMachine* m) {
+    return m ? (size_t)((const STMP3770GPMIState*)m->gpmi)->storage_size : 0;
+}
+bool aspem_machine_copy_nand(const AspemMachine* m, uint8_t* image, size_t length) {
+    if (!m || !image || length != aspem_machine_nand_size(m))
+        return false;
+    memcpy(image, ((const STMP3770GPMIState*)m->gpmi)->storage, length);
+    return true;
+}
+unsigned aspem_machine_devices(const AspemMachine* m) {
+    return m ? m->device_count : 0;
+}
+
+bool aspem_machine_read_nand(const AspemMachine* m, size_t offset, uint8_t* data, size_t size) {
+    if (!m || !data || offset > aspem_machine_nand_size(m) ||
+        size > aspem_machine_nand_size(m) - offset)
+        return false;
+    memcpy(data, ((const STMP3770GPMIState*)m->gpmi)->storage + offset, size);
+    return true;
+}

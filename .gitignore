@@ -1,0 +1,41 @@
+# Generated output and native binaries
+/build/
+*.o
+*.a
+*.so
+*.dll
+*.exe
+*.pdb
+*.dylib
+*.elf
+*.bin
+*.img
+*.qcow2
+*.sb
+*.nand
+*.rom
+*.log
+/firmware/
+/roms/
+/private/
+/References/
+/DevDocs/
+
+# Build and Python caches
+config.log
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Local development
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
