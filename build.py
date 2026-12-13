@@ -190,15 +190,9 @@ def configure(args: argparse.Namespace) -> None:
     marker.write_text(desired)
 
 
-def compile_entries(
-    database: Path, allowed: set[Path]
-) -> list[dict[str, str]]:
+def compile_entries(database: Path, allowed: set[Path]) -> list[dict[str, str]]:
     entries: list[dict[str, str]] = json.loads(database.read_text())
-    return [
-        row
-        for row in entries
-        if (Path(row["directory"]) / row["file"]).resolve() in allowed
-    ]
+    return [row for row in entries if (Path(row["directory"]) / row["file"]).resolve() in allowed]
 
 
 def maintained_entries() -> list[dict[str, str]]:
