@@ -41,5 +41,40 @@ int main() {
     check(aspem_machine_frame(machine.get(), frame.data(), frame.size()), "frame access");
     check(aspem_machine_key(machine.get(), 0, true), "key press");
     check(aspem_machine_key(machine.get(), 0, false), "key release");
+    // INT_WAIT alone cannot stop the processor. WFI gates it, and a
+    // pending enabled ICOLL source wakes it even with ARM IRQ masked.
+    const std::array<std::uint8_t, 16> wait_program{0,  0,    0xa0, 0xe3, 0x90, 0x0f, 0x07, 0xee,
+                                                    42, 0x10, 0xa0, 0xe3, 0xfe, 0xff, 0xff, 0xea};
+    check(aspem_machine_load_sram(machine.get(), wait_program.data(), wait_program.size(), 0),
+          "load WFI program");
+    check(aspem_machine_write(machine.get(), 0x80000028, 4, 0xc0010000), "enable ICOLL");
+    check(aspem_machine_write(machine.get(), 0x80040024, 4, 0x1000), "permit CPU clock gating");
+    check(aspem_machine_run(machine.get(), 1), "execute before WFI");
+    aspem_machine_state(machine.get(), &state);
+    check(state.registers[15] == 4 && !state.sleeping, "WAIT bit alone must not gate CPU");
+    check(aspem_machine_run(machine.get(), 1), "execute WFI");
+    aspem_machine_state(machine.get(), &state);
+    check(state.registers[15] == 8 && state.sleeping, "WFI sleeps at next instruction");
+    AspemActivity activity{};
+    aspem_machine_activity(machine.get(), &activity);
+    const auto gated_before = activity.gated_slots;
+    check(!activity.clock_running, "clock gated after WFI");
+    check(aspem_machine_run(machine.get(), 20), "advance gated CPU");
+    aspem_machine_activity(machine.get(), &activity);
+    check(activity.gated_slots == gated_before + 20, "gated slots counted");
+    check(aspem_machine_write(machine.get(), 0x80000060, 4, 0xc), "assert enabled soft IRQ");
+    check(aspem_machine_write(machine.get(), 0x80000068, 4, 8), "clear soft IRQ");
+    check(aspem_machine_run(machine.get(), 1), "execute after wake and IRQ clear");
+    aspem_machine_state(machine.get(), &state);
+    check(state.registers[1] == 42 && !state.sleeping, "wake remains effective after IRQ clear");
+    std::uint64_t dropped = 0;
+    std::uint8_t byte = 0;
+    check(aspem_machine_write(machine.get(), 0x80070000, 4, 'A'), "debug UART TX");
+    check(aspem_machine_serial(machine.get(), 0, &byte, 1, &dropped) == 0,
+          "capture observes TX completion, not enqueue");
+    check(aspem_machine_advance(machine.get(), 1000000), "complete UART TX");
+    check(aspem_machine_serial(machine.get(), 0, &byte, 1, &dropped) == 1 && byte == 'A' &&
+              dropped == 0,
+          "debug UART capture");
     std::puts("PASS: native SoC, SRAM mirror, DFLPT, ROM protection, ARM926, timer, LCD and input");
 }

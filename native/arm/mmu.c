@@ -306,7 +306,7 @@ bool o_cp15(AspemArm* m, uint32_t op) {
     else if (crn == 10 && crm == 0 && op2 == 0) {
         m->tlb.lockdown = value & O_TLB_LOCKDOWN_MASK;
     } else if (crn == 7 && crm == 0 && op2 == 4)
-        c->sleeping = true;
+        c->sleeping = !(m->irq || m->fiq);
     else if (crn == 7 &&
              ((crm == 5 && op2 <= 2) || (crm == 6 && op2 <= 2) || (crm == 7 && op2 == 0) ||
               (crm == 10 && (op2 == 1 || op2 == 2 || op2 == 4)) ||

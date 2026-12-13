@@ -165,8 +165,16 @@ static void cpu_line(void* opaque, int n, int level) {
         m->irq = !!level;
     else if (n == 1)
         m->fiq = !!level;
-    else
-        m->cpu_running = !!level;
+    else if (n == 2) {
+        m->clock_permitted = !!level;
+        return;
+    } else {
+        m->icoll_busy = !!level;
+        qemu_set_irq(native_input(m->clkctrl, NULL, 0), level);
+        if (level)
+            aspem_arm_wake(m->cpu);
+        return;
+    }
     aspem_arm_set_irq(m->cpu, m->irq, m->fiq);
 }
 static void dma_or(void* opaque, int n, int level) {
@@ -196,7 +204,8 @@ static void digital_reset(void* opaque) {
 }
 static void reset_machine(NativeMachine* m) {
     m->irq = m->fiq = false;
-    m->cpu_running = true;
+    m->clock_permitted = true;
+    m->icoll_busy = false;
     m->reset_pending = false;
     memset(m->or_levels, 0, sizeof(m->or_levels));
     aspem_arm_reset(m->cpu, m->boot_entry, m->boot_thumb, m->boot_high);
@@ -271,6 +280,8 @@ static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
     m->power = power;
     m->digctl = dig;
     m->pinctrl = pin;
+    STMP3770_UARTDBG(dbg)->chr.capture = &m->serial[0];
+    STMP3770_UARTAPP(app)->chr.capture = &m->serial[1];
     m->gpmi = gpmi;
     m->rtc = rtc;
     m->lcdif = lcd;
@@ -284,11 +295,11 @@ static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
     for (unsigned i = 0; i < m->device_count; i++)
         if (!native_device_realize(m->devices[i]))
             return false;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++)
         m->cpu_inputs[i] = (struct NativeIrq){cpu_line, m, i, 0};
     native_connect(icoll, 0, &m->cpu_inputs[0]);
     native_connect(icoll, 1, &m->cpu_inputs[1]);
-    native_connect(icoll, 2, native_input(clk, NULL, 0));
+    native_connect(icoll, 2, &m->cpu_inputs[3]);
     native_connect(clk, 0, &m->cpu_inputs[2]);
     STMP3770CLKCTRLState* c = STMP3770_CLKCTRL(clk);
     stmp3770_clkctrl_set_dig_reset_callback(c, digital_reset, m);
@@ -494,7 +505,15 @@ bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
     native_enter(m);
     bool ok = true;
     while (steps-- && !m->timer_fault) {
-        if (m->cpu_running && !aspem_arm_step(m->cpu)) {
+        /* STMP3770 RM 1.04, 5.2.4: INTERRUPT_WAIT permits gating only
+         * after the ARM executes its CP15 wait-for-interrupt instruction.
+         * An enabled ICOLL request wakes the core; losing that request
+         * during its ISR must not stop the already-running processor. */
+        if (m->icoll_busy && aspem_arm_waiting(m->cpu))
+            aspem_arm_wake(m->cpu);
+        if (!m->clock_permitted && aspem_arm_waiting(m->cpu)) {
+            ++m->gated_slots;
+        } else if (!aspem_arm_step(m->cpu)) {
             ok = false;
             break;
         }
@@ -508,6 +527,26 @@ bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
             reset_machine(m);
     }
     return complete(m, ok);
+}
+void aspem_machine_activity(const AspemMachine* m, AspemActivity* activity) {
+    if (!m || !activity)
+        return;
+    const STMP3770LCDIFState* lcd = (const STMP3770LCDIFState*)m->lcdif;
+    *activity = (AspemActivity){m->gated_slots, m->clock_permitted || !aspem_arm_waiting(m->cpu),
+                                m->irq, m->fiq, lcd->display_on};
+}
+size_t aspem_machine_serial(const AspemMachine* m, unsigned channel, uint8_t* data, size_t capacity,
+                            uint64_t* dropped) {
+    if (dropped)
+        *dropped = 0;
+    if (!m || channel >= ARRAY_SIZE(m->serial))
+        return 0;
+    const NativeSerial* serial = &m->serial[channel];
+    if (dropped)
+        *dropped = serial->dropped;
+    if (data && capacity)
+        memcpy(data, serial->bytes, MIN(capacity, serial->length));
+    return serial->length;
 }
 uint64_t aspem_machine_slots(const AspemMachine* m) {
     return m ? m->ticks : 0;

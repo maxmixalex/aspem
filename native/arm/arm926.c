@@ -56,6 +56,14 @@ void aspem_arm_set_irq(AspemArm* m, bool irq, bool fiq) {
         m->cpu.sleeping = false;
 }
 
+bool aspem_arm_waiting(const AspemArm* m) {
+    return m->cpu.sleeping;
+}
+
+void aspem_arm_wake(AspemArm* m) {
+    m->cpu.sleeping = false;
+}
+
 bool aspem_arm_step(AspemArm* m) {
     o_cpu* c = &m->cpu;
     if (m->stop.status != ASPEM_ARM_OK)

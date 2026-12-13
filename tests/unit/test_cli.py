@@ -57,3 +57,33 @@ def test_cli_reports_load_failure_as_json(cli: Path, tmp_path: Path) -> None:
     assert not state["loaded"]
     assert not state["completed"]
     assert state["error"]
+
+
+def test_cli_key_schedule(cli: Path, tmp_path: Path) -> None:
+    image = tmp_path / "loop.bin"
+    image.write_bytes(bytes.fromhex("feffffea"))
+    result = invoke(
+        cli, "--sram", image, "100", "--key", "10:home:20", "--key", "40:2:10", "--json"
+    )
+    assert result.returncode == 0, result.stderr
+    state = json.loads(result.stdout)
+    assert state["keys_completed"] == 2
+    assert state["completed_slots"] == 100
+    assert state["activity"]["clock_running"]
+    assert state["serial"]["debug_bytes"] == 0
+    for invalid in ("10:no-such-key:5", "10:home:0", "90:enter:20"):
+        assert invoke(cli, "--sram", image, "100", "--key", invalid).returncode == 2
+    assert (
+        invoke(cli, "--sram", image, "100", "--key", "10:home:20", "--key", "20:2:5").returncode
+        == 2
+    )
+
+
+def test_cli_rejects_incomplete_raw_nand(cli: Path, tmp_path: Path) -> None:
+    image = tmp_path / "raw.bin"
+    image.write_bytes(bytes(2112))
+    result = invoke(cli, "--nand", image, "0", "--nand-format", "stmp3770-ecc4", "--json")
+    assert result.returncode == 1
+    state = json.loads(result.stdout)
+    assert not state["loaded"]
+    assert "65536 pages" in state["error"]

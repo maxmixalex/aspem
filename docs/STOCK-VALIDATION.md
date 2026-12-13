@@ -50,3 +50,49 @@ Run headless tests without installing or building Qt:
     build/native/aspem-cli --help
 
 A successful headless run does not imply Qt or desktop validation.
+
+## Rev 17818 complete-system validation (2026-12-13)
+
+The native model now distinguishes CLKCTRL clock permission from the ARM926
+WFI state. An ICOLL wake request releases WFI; clearing that request during
+interrupt service does not gate an already running processor. Native tests
+cover this transition and completed debug UART capture.
+
+The CLI accepts an explicitly selected `stmp3770-ecc4` raw NAND layout. It
+reorders a full 65536-page, 2112-byte-per-page backup into the model's decoded
+main/OOB representation, preserving the auxiliary and parity bytes. This is a
+functional conversion, **not** an ECC decoder or proof of physical ECC health.
+The functional NAND loader scans the early reserved blocks for NCB/LDLB and
+checks both declared SB copies. A copy that fails integrity validation is
+not executed; no guest execution failure is retried as another copy. The
+legacy synthetic boot fixture continues to work.
+
+A private, original Rev 17818 backup was tested with the Hynix profile and
+chip identity 0x37b00002. The first SB copy failed the existing image digest
+check; the second passed. All 18 boot commands completed, including the actual
+returning CALL. The model then reached the original Chinese Apps screen and
+HOME. A scripted HOME, 2, +, 3, ENTER sequence produced `2+3 = 5` on the guest
+LCD, with no unsupported-operation stop. The source backup's SHA-256 was
+unchanged after the run. No proprietary image or personal history is included.
+
+Reproduce against a private compatible raw dump (outputs must not exist):
+
+```sh
+build/native/aspem-cli --nand Rev17818.bin 970000000 \
+  --nand-format stmp3770-ecc4 --nand-profile h27u1g8f2b-cs0 \
+  --chip-id 0x37b00002 --json --frame result.pgm \
+  --key 700000000:home:5000000 --key 800000000:2:10000000 \
+  --key 830000000:+:10000000 --key 860000000:3:10000000 \
+  --key 890000000:enter:10000000
+```
+
+Slots are relative to the post-boot execution budget; one modeled slot is
+20 ns, not a measured physical CPU cycle. Key taps must be ordered and
+non-overlapping. `keys_completed` counts dispatched press/release events,
+not guest acknowledgements. A shorter initial sequence lost some key events;
+the above slower sequence was verified visually. Exported NAND is a **virtual
+working image** in normalized layout, not a raw physical flash image.
+
+Limitations: the functional loader does not execute the original mask ROM;
+physical ECC correction, Rev 19148 full-NAND boot, arbitrary applications,
+long-term NAND persistence and Qt are not qualified by this result.

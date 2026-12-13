@@ -43,6 +43,16 @@ bool aspem_machine_advance(AspemMachine* machine, uint64_t ns);
 bool aspem_machine_next_event(AspemMachine* machine);
 uint64_t aspem_machine_time(const AspemMachine* machine);
 uint64_t aspem_machine_slots(const AspemMachine* machine);
+typedef struct {
+    uint64_t gated_slots;
+    bool clock_running, irq, fiq;
+    bool display_on;
+} AspemActivity;
+void aspem_machine_activity(const AspemMachine* machine, AspemActivity* activity);
+/* Channel 0: debug UART; channel 1: application UART. Captures completed TX bytes.
+ * Return retained length, optionally copy at most capacity bytes. */
+size_t aspem_machine_serial(const AspemMachine* machine, unsigned channel, uint8_t* data,
+                            size_t capacity, uint64_t* dropped);
 void aspem_machine_state(const AspemMachine* machine, AspemArmState* state);
 bool aspem_machine_input(AspemMachine* machine, uint32_t base, const char* bank, unsigned index,
                          bool level);

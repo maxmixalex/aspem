@@ -800,7 +800,7 @@ static void stmp3770_clkctrl_init(Object* obj) {
     /* ICOLL_BUSY input from the interrupt collector for CPU clock gating */
     qdev_init_gpio_in(DEVICE(obj), stmp3770_clkctrl_icoll_busy, 1);
 
-    /* CPUCLK output: gates CLK_P when INTERRUPT_WAIT is set and no interrupt is pending */
+    /* CPUCLK permission: the native CPU also needs architectural WFI before gating. */
     sysbus_init_irq(sbd, &s->cpuclk);
 }
 

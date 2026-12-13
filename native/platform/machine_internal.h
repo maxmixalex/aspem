@@ -40,11 +40,12 @@ struct NativeMachine {
     unsigned device_count;
     struct NativeTimer* timers;
     struct NativePTimer* ptimers;
-    uint64_t now, next_deadline, ticks;
+    uint64_t now, next_deadline, ticks, gated_slots;
+    NativeSerial serial[2];
     bool irq, fiq, reset_pending, timer_fault;
     unsigned unknown_mmio;
-    struct NativeIrq cpu_inputs[3], or_inputs[4];
-    bool cpu_running, or_levels[4];
+    struct NativeIrq cpu_inputs[4], or_inputs[4];
+    bool clock_permitted, icoll_busy, or_levels[4];
     qemu_irq or_output;
     DeviceState *icoll, *clkctrl, *digctl, *gpmi, *lcdif, *pinctrl, *rtc, *power, *usbphy;
 };

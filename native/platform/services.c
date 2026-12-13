@@ -426,12 +426,18 @@ int blk_truncate(BlockBackend* b, int64_t n, bool exact, int mode, int flags, Er
     return 0;
 }
 bool qemu_chr_fe_backend_connected(CharBackend* c) {
-    (void)c;
-    return false;
+    return c && c->capture;
 }
 int qemu_chr_fe_write_all(CharBackend* c, const uint8_t* p, int n) {
-    (void)c;
-    (void)p;
+    if (n < 0)
+        return -1;
+    if (c && c->capture && n) {
+        NativeSerial* capture = c->capture;
+        size_t count = MIN((size_t)n, sizeof(capture->bytes) - capture->length);
+        memcpy(capture->bytes + capture->length, p, count);
+        capture->length += count;
+        capture->dropped += (uint64_t)n - count;
+    }
     return n;
 }
 void qemu_chr_fe_accept_input(CharBackend* c) {

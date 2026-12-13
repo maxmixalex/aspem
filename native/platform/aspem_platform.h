@@ -225,10 +225,17 @@ int blk_pwrite(BlockBackend*, int64_t, size_t, const void*, int);
 int blk_flush(BlockBackend*);
 int blk_truncate(BlockBackend*, int64_t, bool, int, int, Error**);
 typedef enum { CHR_EVENT_BREAK = 1 } QEMUChrEvent;
+#define NATIVE_SERIAL_CAPACITY (64u * 1024u)
+typedef struct {
+    uint8_t bytes[NATIVE_SERIAL_CAPACITY];
+    size_t length;
+    uint64_t dropped;
+} NativeSerial;
 typedef struct {
     void* opaque;
     int (*can_receive)(void*);
     void (*receive)(void*, const uint8_t*, int);
+    NativeSerial* capture;
 } CharBackend;
 bool qemu_chr_fe_backend_connected(CharBackend*);
 int qemu_chr_fe_write_all(CharBackend*, const uint8_t*, int);

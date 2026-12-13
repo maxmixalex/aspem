@@ -378,40 +378,78 @@ static bool nand_page(const STMP3770GPMIState* nand, uint32_t page, uint8_t* buf
     memcpy(buf, nand->storage + offset, 2048);
     return true;
 }
+/* This is a functional lookup over the reserved boot metadata region, not
+ * a cycle-accurate execution of the STMP3770 mask ROM. The physical backup
+ * is never repaired or written by the loader. */
 bool aspem_machine_boot_nand(AspemMachine* m, AspemBootInfo* info) {
     if (!m || !m->gpmi)
         return false;
     const STMP3770GPMIState* nand = (const STMP3770GPMIState*)m->gpmi;
     uint8_t ncb[2048], ldlb[2048];
-    int block;
-    for (block = 0; block < 4; block++) {
+    unsigned ncb_block = 16, ldlb_block = 16;
+    /* Accept both contiguous legacy metadata and spaced stock metadata. */
+    for (unsigned block = 0; block < 16; block++) {
         if (nand_page(nand, block * nand->pages_per_block, ncb) && ldl_le_p(ncb) == 0x504d5453 &&
-            ldl_le_p(ncb + 44) == 0x2042434e && ldl_le_p(ncb + 128) == 0x4e494252)
-            break;
-    }
-    if (block == 4 || !nand_page(nand, (block + 1) * nand->pages_per_block, ldlb) ||
-        ldl_le_p(ldlb) != 0x504d5453 || ldl_le_p(ldlb + 44) != 0x424c444c ||
-        ldl_le_p(ldlb + 128) != 0x4c494252)
-        return false;
-    uint32_t start = ldl_le_p(ldlb + 52), pages = ldl_le_p(ldlb + 60);
-    if (!pages || pages > 8192 ||
-        (uint64_t)start + pages > (uint64_t)nand->pages_per_block * nand->num_blocks)
-        return false;
-    uint8_t* image = native_alloc((size_t)pages * 2048);
-    bool ok = true;
-    for (uint32_t i = 0; i < pages; i++)
-        if (!nand_page(nand, start + i, image + i * 2048)) {
-            ok = false;
+            ldl_le_p(ncb + 44) == 0x2042434e && ldl_le_p(ncb + 128) == 0x4e494252 &&
+            ldl_le_p(ncb + 8) == nand->page_size &&
+            ldl_le_p(ncb + 12) == nand->page_size + nand->oob_size &&
+            ldl_le_p(ncb + 16) == nand->pages_per_block) {
+            ncb_block = block;
             break;
         }
-    AspemBootInfo result;
-    if (ok)
-        ok = aspem_machine_load_sb(m, image, (size_t)pages * 2048, &result);
-    free(image);
-    if (ok && info) {
-        result.ncb_block = block;
-        result.ldlb_block = block + 1;
-        *info = result;
     }
-    return ok;
+    if (ncb_block == 16)
+        return boot_failure(m, "No supported NAND control block");
+    for (unsigned block = ncb_block + 1; block < 16; block++) {
+        if (nand_page(nand, block * nand->pages_per_block, ldlb) && ldl_le_p(ldlb) == 0x504d5453 &&
+            ldl_le_p(ldlb + 44) == 0x424c444c && ldl_le_p(ldlb + 128) == 0x4c494252) {
+            ldlb_block = block;
+            break;
+        }
+    }
+    if (ldlb_block == 16)
+        return boot_failure(m, "No supported NAND layout block");
+    /* Check both declared firmware copies. The stock digest and complete
+     * command validation must pass before any guest code is executed. */
+    for (unsigned slot = 0; slot < 2; slot++) {
+        uint32_t start = ldl_le_p(ldlb + 52 + 16 * slot);
+        uint32_t pages = ldl_le_p(ldlb + 60 + 16 * slot);
+        if (!pages || pages > 8192 ||
+            (uint64_t)start + pages > (uint64_t)nand->pages_per_block * nand->num_blocks)
+            continue;
+        size_t capacity = (size_t)pages * 2048;
+        uint8_t* image = native_alloc(capacity);
+        bool ok = true;
+        for (uint32_t i = 0; i < pages; i++) {
+            if (!nand_page(nand, start + i, image + i * 2048)) {
+                ok = false;
+                break;
+            }
+        }
+        size_t size = capacity;
+        /* A declared stock container occupies part of its reserved slot. */
+        if (ok && !memcmp(image + 20, "STMP", 4)) {
+            size_t blocks = ldl_le_p(image + 28);
+            if (blocks < 8 || blocks > capacity / 16)
+                ok = false;
+            else
+                size = blocks * 16;
+        }
+        AspemBootInfo result;
+        if (ok)
+            ok = aspem_machine_load_sb(m, image, size, &result);
+        free(image);
+        if (ok) {
+            if (info) {
+                result.ncb_block = (int)ncb_block;
+                result.ldlb_block = (int)ldlb_block;
+                *info = result;
+            }
+            return true;
+        }
+        /* Never retry after a guest routine has been started. */
+        if (m->boot_progress.commands_executed || m->boot_progress.call_steps)
+            return false;
+    }
+    return boot_failure(m, "No valid SB firmware in NAND layout");
 }

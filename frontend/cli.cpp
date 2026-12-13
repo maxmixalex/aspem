@@ -6,6 +6,7 @@
 #include <charconv>
 #include <cstdint>
 #include <iostream>
+#include <vector>
 #include <string>
 #include <string_view>
 
@@ -20,6 +21,8 @@ void usage(std::ostream& out) {
            "  --json                   Emit structured boot and CPU results\n"
            "  --nand-image FILE        Attach an independent NAND working copy\n"
            "  --nand-profile NAME      legacy, k9f1g08u0d-cs0, h27u1g8f2b-cs0\n"
+           "  --nand-format NAME       normalized (default), stmp3770-ecc4 (raw 132 MiB)\n"
+           "  --key SLOT:NAME:HOLD     Schedule a key tap (slot offsets after boot)\n"
            "  --chip-id NUMBER         Override the modeled DIGCTL chip identity\n"
            "  --entry NUMBER           SRAM entry address (bit 0 selects Thumb)\n"
            "  --frame FILE             Export LCD PGM (also on a diagnostic stop)\n"
@@ -42,10 +45,37 @@ uint64_t number(std::string_view text, uint64_t limit) {
     return value;
 }
 
+struct KeyTap {
+    uint64_t slot{}, hold{};
+    unsigned code{};
+};
+unsigned key_code(std::string_view name) {
+    constexpr std::array<std::pair<std::string_view, unsigned>, 25> keys{{
+        {"home", 16}, {"apps", 25},  {"enter", 76}, {"up", 4}, {"down", 28},
+        {"left", 20}, {"right", 12}, {"0", 72},     {"1", 73}, {"2", 66},
+        {"3", 67},    {"4", 65},     {"5", 58},     {"6", 59}, {"7", 57},
+        {"8", 50},    {"9", 51},     {"+", 68},     {"-", 60}, {"*", 52},
+        {"/", 44},    {".", 74},     {"del", 27},   {"f1", 0}, {"f6", 11},
+    }};
+    for (const auto& [label, code] : keys)
+        if (name == label)
+            return code;
+    throw std::invalid_argument("Unknown key name");
+}
+KeyTap parse_key(std::string_view value) {
+    const auto first = value.find(':');
+    const auto second = first == value.npos ? value.npos : value.find(':', first + 1);
+    if (second == value.npos)
+        throw std::invalid_argument("Key tap requires SLOT:NAME:HOLD");
+    return {number(value.substr(0, first), max_steps), number(value.substr(second + 1), max_steps),
+            key_code(value.substr(first + 1, second - first - 1))};
+}
+
 struct Options {
     aspem::ImageKind kind{};
     std::filesystem::path image, nand, frame, export_nand;
-    std::string profile = "legacy";
+    std::string profile = "legacy", nand_format = "normalized";
+    std::vector<KeyTap> keys;
     uint64_t steps{};
     uint32_t chip_id{}, entry{};
     bool entry_given{}, json{};
@@ -81,6 +111,10 @@ Options parse(int argc, char** argv) {
             options.nand = argument();
         else if (flag == "--nand-profile")
             options.profile = argument();
+        else if (flag == "--nand-format")
+            options.nand_format = argument();
+        else if (flag == "--key")
+            options.keys.push_back(parse_key(argument()));
         else if (flag == "--chip-id")
             options.chip_id = static_cast<uint32_t>(number(argument(), UINT32_MAX));
         else if (flag == "--entry") {
@@ -104,6 +138,19 @@ Options parse(int argc, char** argv) {
     if (options.profile != "legacy" && options.profile != "k9f1g08u0d-cs0" &&
         options.profile != "h27u1g8f2b-cs0")
         throw std::invalid_argument("Unknown NAND profile");
+    if (options.nand_format != "normalized" && options.nand_format != "stmp3770-ecc4")
+        throw std::invalid_argument("Unknown NAND image format");
+    if (options.nand_format != "normalized" && options.kind != aspem::ImageKind::Nand &&
+        options.nand.empty())
+        throw std::invalid_argument("NAND format requires a NAND image");
+    uint64_t last_end = 0;
+    for (const auto& tap : options.keys) {
+        if (!tap.hold || tap.slot < last_end || tap.slot > options.steps ||
+            tap.hold > options.steps - tap.slot)
+            throw std::invalid_argument(
+                "Key taps must be ordered, non-overlapping and within budget");
+        last_end = tap.slot + tap.hold;
+    }
     return options;
 }
 
@@ -127,7 +174,10 @@ struct Result {
     AspemBootInfo boot{};
     AspemBootProgress progress{};
     AspemArmState state{};
-    unsigned frame_levels{};
+    AspemActivity activity{};
+    std::array<size_t, 2> serial_bytes{};
+    std::array<uint64_t, 2> serial_dropped{};
+    unsigned frame_levels{}, keys_completed{};
     std::string error;
 };
 
@@ -149,6 +199,8 @@ void report(const Options& options, const Result& result) {
               << ",\"completed_slots\":" << result.slots_completed
               << ",\"virtual_time_ns\":" << result.time_ns
               << ",\"boot\":{\"entry\":" << result.boot.entry
+              << ",\"ncb_block\":" << result.boot.ncb_block
+              << ",\"ldlb_block\":" << result.boot.ldlb_block
               << ",\"commands\":" << result.progress.commands_executed
               << ",\"calls_returned\":" << result.progress.calls_returned
               << ",\"call_steps\":" << result.progress.call_steps << ",\"message\":";
@@ -166,7 +218,15 @@ void report(const Options& options, const Result& result) {
     std::cout << "],\"stop\":{\"status\":" << s.stop.status << ",\"pc\":" << s.stop.pc
               << ",\"instruction\":" << s.stop.instruction << ",\"address\":" << s.stop.address
               << ",\"detail\":" << s.stop.detail << "}},\"frame_levels\":" << result.frame_levels
-              << ",\"error\":";
+              << ",\"activity\":{\"gated_slots\":" << result.activity.gated_slots
+              << ",\"clock_running\":" << result.activity.clock_running
+              << ",\"irq\":" << result.activity.irq << ",\"fiq\":" << result.activity.fiq
+              << ",\"display_on\":" << result.activity.display_on << "}"
+              << ",\"serial\":{\"debug_bytes\":" << result.serial_bytes[0]
+              << ",\"debug_dropped\":" << result.serial_dropped[0]
+              << ",\"app_bytes\":" << result.serial_bytes[1]
+              << ",\"app_dropped\":" << result.serial_dropped[1] << "}"
+              << ",\"keys_completed\":" << result.keys_completed << ",\"error\":";
     json_string(std::cout, result.error);
     std::cout << "}\n";
 }
@@ -182,15 +242,36 @@ void write_frame(const std::filesystem::path& path, const Frame& pixels) {
         throw std::runtime_error("Cannot export LCD");
 }
 
+/* Reorder only the bytes of each raw 2048+64 page. The four 9-byte
+ * parity fields and the final 28-byte auxiliary area are preserved.
+ * This is not an ECC checker or encoder. */
+void normalize_raw_nand(std::vector<uint8_t>& image) {
+    constexpr size_t page_size = 2112;
+    if (image.size() != 65536 * page_size)
+        throw std::invalid_argument("Raw STMP3770 NAND must contain exactly 65536 pages");
+    std::array<uint8_t, page_size> page{};
+    for (size_t offset = 0; offset < image.size(); offset += page_size) {
+        auto dst = image.begin() + static_cast<std::ptrdiff_t>(offset);
+        std::copy_n(dst, page_size, page.begin());
+        for (size_t sector = 0; sector < 4; sector++) {
+            std::copy_n(page.begin() + sector * 521, 512, dst + sector * 512);
+            std::copy_n(page.begin() + sector * 521 + 512, 9, dst + 2076 + sector * 9);
+        }
+        std::copy_n(page.begin() + 2084, 28, dst + 2048);
+    }
+}
+
 Result execute(const Options& options) {
     Result result;
     result.slots_requested = options.steps;
     aspem::Machine machine(nullptr, &aspem_machine_destroy);
     try {
-        const auto bytes = aspem::read_image(
+        auto bytes = aspem::read_image(
             options.image, options.kind == aspem::ImageKind::Nand ? max_nand : 16ULL * 1024 * 1024);
         auto nand = options.nand.empty() ? std::vector<uint8_t>{}
                                          : aspem::read_image(options.nand, max_nand);
+        if (options.nand_format == "stmp3770-ecc4")
+            normalize_raw_nand(options.kind == aspem::ImageKind::Nand ? bytes : nand);
         AspemMachineConfig config{};
         config.nand_profile = options.profile.c_str();
         config.chip_id = options.chip_id;
@@ -225,16 +306,36 @@ Result execute(const Options& options) {
             result.error =
                 result.progress.message[0] ? result.progress.message : "Image load failed";
         else {
-            while (result.slots_completed < options.steps) {
-                uint64_t batch = std::min(max_batch, options.steps - result.slots_completed);
-                const auto before = aspem_machine_slots(machine.get());
-                if (!aspem_machine_run(machine.get(), batch)) {
+            auto run_until = [&](uint64_t target) {
+                while (result.slots_completed < target) {
+                    const auto batch = std::min(max_batch, target - result.slots_completed);
+                    const auto before = aspem_machine_slots(machine.get());
+                    const bool ok = aspem_machine_run(machine.get(), batch);
                     result.slots_completed += aspem_machine_slots(machine.get()) - before;
-                    result.error = "Execution stopped before budget completed";
+                    if (!ok) {
+                        result.error = "Execution stopped before budget completed";
+                        return false;
+                    }
+                }
+                return true;
+            };
+            for (const auto& tap : options.keys) {
+                if (!run_until(tap.slot))
+                    break;
+                if (!aspem_machine_key(machine.get(), tap.code, true)) {
+                    result.error = "Key press failed";
                     break;
                 }
-                result.slots_completed += batch;
+                const bool ran = run_until(tap.slot + tap.hold);
+                const bool released = aspem_machine_key(machine.get(), tap.code, false);
+                if (!released)
+                    result.error = "Key release failed";
+                if (!ran || !released)
+                    break;
+                result.keys_completed++;
             }
+            if (result.error.empty())
+                run_until(options.steps);
             result.completed = result.slots_completed == options.steps && result.error.empty();
         }
         Frame frame{};
@@ -258,6 +359,10 @@ Result execute(const Options& options) {
         aspem_machine_state(machine.get(), &result.state);
         aspem_machine_boot_progress(machine.get(), &result.progress);
         result.time_ns = aspem_machine_time(machine.get());
+        aspem_machine_activity(machine.get(), &result.activity);
+        for (unsigned i = 0; i < result.serial_bytes.size(); i++)
+            result.serial_bytes[i] =
+                aspem_machine_serial(machine.get(), i, nullptr, 0, &result.serial_dropped[i]);
     }
     return result;
 }
