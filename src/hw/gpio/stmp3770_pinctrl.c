@@ -261,34 +261,6 @@ void stmp3770_pinctrl_set_pwm_output(STMP3770PINCTRLState* s, unsigned int chann
     stmp3770_pinctrl_sample_din(s);
 }
 
-static inline int bank_from_offset(unsigned offset) {
-    if (offset >= REG_DOUT0 && offset < REG_DOUT0 + 0x100) {
-        return (offset - REG_DOUT0) >> 4;
-    }
-    if (offset >= REG_DIN0 && offset < REG_DIN0 + 0x100) {
-        return (offset - REG_DIN0) >> 4;
-    }
-    if (offset >= REG_DOE0 && offset < REG_DOE0 + 0x100) {
-        return (offset - REG_DOE0) >> 4;
-    }
-    if (offset >= REG_PIN2IRQ0 && offset < REG_PIN2IRQ0 + 0x100) {
-        return (offset - REG_PIN2IRQ0) >> 4;
-    }
-    if (offset >= REG_IRQEN0 && offset < REG_IRQEN0 + 0x100) {
-        return (offset - REG_IRQEN0) >> 4;
-    }
-    if (offset >= REG_IRQLEVEL0 && offset < REG_IRQLEVEL0 + 0x100) {
-        return (offset - REG_IRQLEVEL0) >> 4;
-    }
-    if (offset >= REG_IRQPOL0 && offset < REG_IRQPOL0 + 0x100) {
-        return (offset - REG_IRQPOL0) >> 4;
-    }
-    if (offset >= REG_IRQSTAT0 && offset < REG_IRQSTAT0 + 0x100) {
-        return (offset - REG_IRQSTAT0) >> 4;
-    }
-    return -1;
-}
-
 static void stmp3770_pinctrl_update_irq(STMP3770PINCTRLState* s) {
     uint32_t irqout = 0;
     int i;
