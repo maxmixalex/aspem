@@ -11,7 +11,7 @@
 #include <string_view>
 
 namespace {
-constexpr uint64_t max_steps = 1000000000;
+constexpr uint64_t max_steps = UINT64_C(10000000000);
 constexpr uint64_t max_batch = 100000000;
 constexpr size_t max_nand = 256ULL * 1024 * 1024;
 
@@ -22,7 +22,9 @@ void usage(std::ostream& out) {
            "  --nand-image FILE        Attach an independent NAND working copy\n"
            "  --nand-profile NAME      legacy, k9f1g08u0d-cs0, h27u1g8f2b-cs0\n"
            "  --nand-format NAME       normalized (default), stmp3770-ecc4 (raw 132 MiB)\n"
-           "  --key SLOT:NAME:HOLD     Schedule a key tap (slot offsets after boot)\n"
+           "  --key SLOT:NAME:HOLD     Schedule a key tap; different keys may overlap\n"
+           "  --usb SLOT:on|off        Connect/disconnect the virtual USB host cable\n"
+           "  --battery-adc SLOT:CODE  Set raw battery ADC input (0..4095)\n"
            "  --chip-id NUMBER         Override the modeled DIGCTL chip identity\n"
            "  --entry NUMBER           SRAM entry address (bit 0 selects Thumb)\n"
            "  --frame FILE             Export LCD PGM (also on a diagnostic stop)\n"
@@ -50,12 +52,18 @@ struct KeyTap {
     unsigned code{};
 };
 unsigned key_code(std::string_view name) {
-    constexpr std::array<std::pair<std::string_view, unsigned>, 25> keys{{
-        {"home", 16}, {"apps", 25},  {"enter", 76}, {"up", 4}, {"down", 28},
-        {"left", 20}, {"right", 12}, {"0", 72},     {"1", 73}, {"2", 66},
-        {"3", 67},    {"4", 65},     {"5", 58},     {"6", 59}, {"7", 57},
-        {"8", 50},    {"9", 51},     {"+", 68},     {"-", 60}, {"*", 52},
-        {"/", 44},    {".", 74},     {"del", 27},   {"f1", 0}, {"f6", 11},
+    constexpr std::array<std::pair<std::string_view, unsigned>, 51> keys{{
+        {"f1", 0},     {"f2", 9},      {"f3", 1},     {"f4", 2},        {"f5", 3},
+        {"f6", 11},    {"symb", 8},    {"plot", 17},  {"num", 10},      {"up", 4},
+        {"right", 12}, {"home", 16},   {"apps", 25},  {"views", 18},    {"left", 20},
+        {"down", 28},  {"vars", 24},   {"math", 33},  {"fraction", 26}, {"variable", 19},
+        {"del", 27},   {"sin", 32},    {"cos", 41},   {"tan", 34},      {"ln", 35},
+        {"log", 36},   {"square", 40}, {"power", 49}, {"(", 42},        {")", 43},
+        {"/", 44},     {",", 48},      {"7", 57},     {"8", 50},        {"9", 51},
+        {"*", 52},     {"alpha", 56},  {"4", 65},     {"5", 58},        {"6", 59},
+        {"-", 60},     {"shift", 64},  {"1", 73},     {"2", 66},        {"3", 67},
+        {"+", 68},     {"on", 80},     {"0", 72},     {".", 74},        {"neg", 75},
+        {"enter", 76},
     }};
     for (const auto& [label, code] : keys)
         if (name == label)
@@ -71,11 +79,32 @@ KeyTap parse_key(std::string_view value) {
             key_code(value.substr(first + 1, second - first - 1))};
 }
 
+enum class InputKind : std::uint8_t { KeyRelease, KeyPress, Usb, BatteryAdc };
+struct InputEvent {
+    uint64_t slot{};
+    InputKind kind{};
+    unsigned value{};
+};
+InputEvent parse_input(std::string_view value, InputKind kind) {
+    const auto sep = value.find(':');
+    if (sep == value.npos)
+        throw std::invalid_argument("Input event requires SLOT:VALUE");
+    const auto slot = number(value.substr(0, sep), max_steps);
+    const auto setting = value.substr(sep + 1);
+    if (kind == InputKind::Usb) {
+        if (setting != "on" && setting != "off")
+            throw std::invalid_argument("USB event requires on or off");
+        return {slot, kind, setting == "on" ? 1u : 0u};
+    }
+    return {slot, kind, static_cast<unsigned>(number(setting, 0xfff))};
+}
+
 struct Options {
     aspem::ImageKind kind{};
     std::filesystem::path image, nand, frame, export_nand;
     std::string profile = "legacy", nand_format = "normalized";
     std::vector<KeyTap> keys;
+    std::vector<InputEvent> events;
     uint64_t steps{};
     uint32_t chip_id{}, entry{};
     bool entry_given{}, json{};
@@ -115,6 +144,10 @@ Options parse(int argc, char** argv) {
             options.nand_format = argument();
         else if (flag == "--key")
             options.keys.push_back(parse_key(argument()));
+        else if (flag == "--usb")
+            options.events.push_back(parse_input(argument(), InputKind::Usb));
+        else if (flag == "--battery-adc")
+            options.events.push_back(parse_input(argument(), InputKind::BatteryAdc));
         else if (flag == "--chip-id")
             options.chip_id = static_cast<uint32_t>(number(argument(), UINT32_MAX));
         else if (flag == "--entry") {
@@ -143,14 +176,28 @@ Options parse(int argc, char** argv) {
     if (options.nand_format != "normalized" && options.kind != aspem::ImageKind::Nand &&
         options.nand.empty())
         throw std::invalid_argument("NAND format requires a NAND image");
-    uint64_t last_end = 0;
+    std::stable_sort(options.keys.begin(), options.keys.end(),
+                     [](const KeyTap& a, const KeyTap& b) { return a.slot < b.slot; });
+    std::array<uint64_t, 81> last_end{};
     for (const auto& tap : options.keys) {
-        if (!tap.hold || tap.slot < last_end || tap.slot > options.steps ||
+        if (!tap.hold || tap.slot < last_end[tap.code] || tap.slot > options.steps ||
             tap.hold > options.steps - tap.slot)
             throw std::invalid_argument(
-                "Key taps must be ordered, non-overlapping and within budget");
-        last_end = tap.slot + tap.hold;
+                "Key taps must fit the budget and cannot overlap the same key");
+        last_end[tap.code] = tap.slot + tap.hold;
+        options.events.push_back({tap.slot, InputKind::KeyPress, tap.code});
+        options.events.push_back({last_end[tap.code], InputKind::KeyRelease, tap.code});
     }
+    for (const auto& event : options.events)
+        if (event.slot > options.steps)
+            throw std::invalid_argument("Input event exceeds execution budget");
+    // At a shared boundary release old taps before pressing new ones.
+    std::stable_sort(options.events.begin(), options.events.end(),
+                     [](const InputEvent& a, const InputEvent& b) {
+                         if (a.slot != b.slot)
+                             return a.slot < b.slot;
+                         return a.kind == InputKind::KeyRelease && b.kind != InputKind::KeyRelease;
+                     });
     return options;
 }
 
@@ -177,7 +224,7 @@ struct Result {
     AspemActivity activity{};
     std::array<size_t, 2> serial_bytes{};
     std::array<uint64_t, 2> serial_dropped{};
-    unsigned frame_levels{}, keys_completed{};
+    unsigned frame_levels{}, keys_completed{}, input_events_completed{};
     std::string error;
 };
 
@@ -226,7 +273,8 @@ void report(const Options& options, const Result& result) {
               << ",\"debug_dropped\":" << result.serial_dropped[0]
               << ",\"app_bytes\":" << result.serial_bytes[1]
               << ",\"app_dropped\":" << result.serial_dropped[1] << "}"
-              << ",\"keys_completed\":" << result.keys_completed << ",\"error\":";
+              << ",\"keys_completed\":" << result.keys_completed
+              << ",\"input_events_completed\":" << result.input_events_completed << ",\"error\":";
     json_string(std::cout, result.error);
     std::cout << "}\n";
 }
@@ -319,21 +367,41 @@ Result execute(const Options& options) {
                 }
                 return true;
             };
-            for (const auto& tap : options.keys) {
-                if (!run_until(tap.slot))
+            std::array<bool, 81> pressed{};
+            for (const auto& event : options.events) {
+                if (!run_until(event.slot))
                     break;
-                if (!aspem_machine_key(machine.get(), tap.code, true)) {
-                    result.error = "Key press failed";
+                bool ok = false;
+                switch (event.kind) {
+                case InputKind::KeyPress:
+                case InputKind::KeyRelease: {
+                    const bool down = event.kind == InputKind::KeyPress;
+                    ok = aspem_machine_key(machine.get(), event.value, down);
+                    if (ok) {
+                        pressed[event.value] = down;
+                        if (!down)
+                            result.keys_completed++;
+                    }
                     break;
                 }
-                const bool ran = run_until(tap.slot + tap.hold);
-                const bool released = aspem_machine_key(machine.get(), tap.code, false);
-                if (!released)
-                    result.error = "Key release failed";
-                if (!ran || !released)
+                case InputKind::Usb:
+                    ok = aspem_machine_set_usb_connected(machine.get(), event.value != 0);
                     break;
-                result.keys_completed++;
+                case InputKind::BatteryAdc:
+                    ok = aspem_machine_set_battery_adc(machine.get(), event.value);
+                    break;
+                }
+                if (!ok) {
+                    result.error = "External input event failed";
+                    break;
+                }
+                result.input_events_completed++;
             }
+            // A diagnostic stop may interrupt a chord. Release every held key
+            // without counting it as a successfully completed scheduled tap.
+            for (unsigned code = 0; code < pressed.size(); code++)
+                if (pressed[code])
+                    aspem_machine_key(machine.get(), code, false);
             if (result.error.empty())
                 run_until(options.steps);
             result.completed = result.slots_completed == options.steps && result.error.empty();

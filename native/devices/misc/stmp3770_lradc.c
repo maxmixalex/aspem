@@ -697,6 +697,10 @@ void stmp3770_lradc_set_battery_sink(STMP3770LRADCState* s, STMP3770BatteryFn ca
     s->battery_opaque = opaque;
 }
 
+void stmp3770_lradc_set_battery_adc(STMP3770LRADCState* s, uint32_t code) {
+    s->battery_adc_code = code;
+}
+
 static void native_type_stmp3770_lradc_defaults(DeviceState* dev) {
     ((STMP3770LRADCState*)dev)->battery_adc_code = 0xABC;
 }

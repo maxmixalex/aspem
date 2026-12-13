@@ -74,9 +74,45 @@ def test_cli_key_schedule(cli: Path, tmp_path: Path) -> None:
     for invalid in ("10:no-such-key:5", "10:home:0", "90:enter:20"):
         assert invoke(cli, "--sram", image, "100", "--key", invalid).returncode == 2
     assert (
-        invoke(cli, "--sram", image, "100", "--key", "10:home:20", "--key", "20:2:5").returncode
+        invoke(cli, "--sram", image, "100", "--key", "10:home:20", "--key", "20:home:5").returncode
         == 2
     )
+
+
+def test_cli_external_inputs_and_chord(cli: Path, tmp_path: Path) -> None:
+    image = tmp_path / "loop.bin"
+    image.write_bytes(bytes.fromhex("feffffea"))
+    result = invoke(
+        cli,
+        "--sram",
+        image,
+        "100",
+        "--key",
+        "10:shift:50",
+        "--key",
+        "20:on:20",
+        "--key",
+        "60:f2:10",
+        "--usb",
+        "0:on",
+        "--usb",
+        "80:off",
+        "--battery-adc",
+        "0:2048",
+        "--json",
+    )
+    assert result.returncode == 0, result.stderr
+    state = json.loads(result.stdout)
+    assert state["keys_completed"] == 3
+    assert state["input_events_completed"] == 9
+    assert state["completed_slots"] == 100
+    for flag, value in (
+        ("--usb", "0:unknown"),
+        ("--usb", "101:on"),
+        ("--battery-adc", "0:4096"),
+        ("--battery-adc", "101:2048"),
+    ):
+        assert invoke(cli, "--sram", image, "100", flag, value).returncode == 2
 
 
 def test_cli_rejects_incomplete_raw_nand(cli: Path, tmp_path: Path) -> None:

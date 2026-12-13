@@ -570,10 +570,32 @@ bool aspem_machine_input(AspemMachine* m, uint32_t base, const char* bank, unsig
     return complete(m, true);
 }
 bool aspem_machine_key(AspemMachine* m, unsigned key, bool pressed) {
-    if (!m || key >= 128)
+    if (!m || (key != 80 && (key / 8 >= 10 || key % 8 >= 5)))
         return false;
     native_enter(m);
     stmp3770_pinctrl_set_key(STMP3770_PINCTRL(m->pinctrl), key, pressed);
+    return complete(m, true);
+}
+bool aspem_machine_set_usb_connected(AspemMachine* m, bool connected) {
+    if (!m)
+        return false;
+    qemu_irq power = native_input(m->power, "vbus-present", 0);
+    qemu_irq phy = native_input(m->usbphy, "host-connected", 0);
+    if (!power || !phy)
+        return false;
+    native_enter(m);
+    qemu_set_irq(power, connected);
+    qemu_set_irq(phy, connected);
+    return complete(m, true);
+}
+bool aspem_machine_set_battery_adc(AspemMachine* m, unsigned code) {
+    if (!m || code > 0xfff)
+        return false;
+    DeviceState* lradc = device_at(m, STMP3770_LRADC_ADDR);
+    if (!lradc)
+        return false;
+    native_enter(m);
+    stmp3770_lradc_set_battery_adc(STMP3770_LRADC(lradc), code);
     return complete(m, true);
 }
 bool aspem_machine_frame(const AspemMachine* m, uint8_t* pixels, size_t length) {

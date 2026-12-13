@@ -37,5 +37,6 @@ void stmp3770_lradc_set_battery_sink(STMP3770LRADCState* s, STMP3770BatteryFn ca
 
 void stmp3770_lradc_set_pwm(STMP3770LRADCState* s, STMP3770PWMState* pwm);
 void stmp3770_lradc_set_touch_detect(STMP3770LRADCState* s, bool detect);
+void stmp3770_lradc_set_battery_adc(STMP3770LRADCState* s, uint32_t code);
 
 #endif /* HW_MISC_STMP3770_LRADC_H */

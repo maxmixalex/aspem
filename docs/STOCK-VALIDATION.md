@@ -96,3 +96,50 @@ working image** in normalized layout, not a raw physical flash image.
 Limitations: the functional loader does not execute the original mask ROM;
 physical ECC correction, Rev 19148 full-NAND boot, arbitrary applications,
 long-term NAND persistence and Qt are not qualified by this result.
+
+## Board-level input and persistence validation (2026-12-13)
+
+The machine API now treats a connected host cable as a single external
+board event feeding both POWER VBUS and USB PHY detection. These remain
+independent peripheral interrupt sources; a connection is not USB
+enumeration or file transfer. Battery input is a raw 12-bit physical LRADC
+code, not an OS-specific battery percentage. A guest conversion updates
+LRADC and POWER.BATT_VAL; the host does not manufacture conversion results.
+The physical keyboard matrix and ON/C contact remain held through a GPIO
+reset. Only the 50 matrix positions and separate ON/C contact are accepted.
+
+The CLI uses the full 51-key board mapping (including F1-F6, SHIFT, ALPHA,
+ON/C and the app/mathematics keys). Different keys may overlap; a release
+precedes a new press at the same slot. Repeated taps of the same key cannot
+overlap. `--usb SLOT:on|off` and `--battery-adc SLOT:CODE` schedule external
+inputs with the same virtual-time budget as key taps. `input_events_completed`
+counts dispatched events, not OS acknowledgements. The maximum post-boot
+budget is now 10 billion functional slots, dispatched in bounded batches.
+
+Hardware settings are independent of firmware revisions. Do not infer a NAND
+chip or CPU ID from the OS revision number, and do not add firmware-version
+branches to the device models. Different stock builds are test inputs for
+one set of hardware contracts.
+
+Private Rev 17818 observations using the unmodified physical backup:
+
+- The previous HOME and `2+3 = 5` sequence reproduces a byte-identical LCD
+  frame. Exported normalized NAND differs in 163 pages from the normalized
+  source (including guest boot-time writes); the raw source hash is unchanged.
+- A new machine can boot from the exported virtual NAND and reach HOME.
+  The new calculation is **not** present after a cold restart without a
+  verified normal guest shutdown. This is not a user-data persistence pass.
+- A longer Shift tap followed by HOME opens the original Home Modes screen.
+  Sequential Shift/OFF and overlapping Shift/ON/C experiments have not yet
+  produced a verified display-off/save transition. Do not treat clearing the
+  display or an idle CPU as a successful power-off.
+- Cable insertion/removal changes the original firmware's POWER status from
+  0x8003801e to 0x80004001. The original firmware did not enumerate a USB
+  device in these runs. After changing the raw ADC input from the default
+  2748 to 2048, the guest's subsequent battery conversion changes BATT_VAL
+  from 622 to 464. The register tests separately verify the PHY interrupt
+  and the combined board event.
+
+All experiments used virtual copies. No stock firmware or private NAND
+contents are distributed. Physical ECC correction, full USB host protocol,
+normal OFF/wake and saved HOME history are still unqualified.

@@ -41,6 +41,61 @@ int main() {
     check(aspem_machine_frame(machine.get(), frame.data(), frame.size()), "frame access");
     check(aspem_machine_key(machine.get(), 0, true), "key press");
     check(aspem_machine_key(machine.get(), 0, false), "key release");
+    // Physical contacts are external to GPIO reset. A simultaneous key chord
+    // affects the independent ON/C pin and the selected matrix column.
+    check(!aspem_machine_key(machine.get(), 5, true), "reject unused matrix column");
+    check(!aspem_machine_key(machine.get(), 81, true), "reject nonexistent ON/C neighbor");
+    check(aspem_machine_key(machine.get(), 64, true), "hold shift");
+    check(aspem_machine_key(machine.get(), 80, true), "hold ON/C");
+    check(aspem_machine_read(machine.get(), 0x80018500, 4, &value) && (value & (1u << 14)),
+          "ON/C is independent of matrix scan");
+    check(aspem_machine_write(machine.get(), 0x80018604, 4, 1u << 20), "drive shift row low");
+    check(aspem_machine_read(machine.get(), 0x80018510, 4, &value) && !(value & (1u << 23)),
+          "shift column low during scan");
+    check(aspem_machine_write(machine.get(), 0x80018004, 4, 0x80000000), "PINCTRL soft reset");
+    check(aspem_machine_read(machine.get(), 0x80018500, 4, &value) && (value & (1u << 14)),
+          "external ON/C survives reset");
+    check(aspem_machine_write(machine.get(), 0x80018008, 4, 0xc0000000), "ungate PINCTRL");
+    check(aspem_machine_write(machine.get(), 0x80018604, 4, 1u << 20), "rescan held shift");
+    check(aspem_machine_read(machine.get(), 0x80018510, 4, &value) && !(value & (1u << 23)),
+          "held shift survives reset");
+    check(aspem_machine_key(machine.get(), 80, false), "release ON/C");
+    check(aspem_machine_key(machine.get(), 64, false), "release shift");
+    check(aspem_machine_read(machine.get(), 0x80018500, 4, &value) && !(value & (1u << 14)),
+          "ON/C released");
+    check(aspem_machine_read(machine.get(), 0x80018510, 4, &value) && (value & (1u << 23)),
+          "shift released");
+    // One physical cable transition feeds both external detection circuits.
+    check(aspem_machine_write(machine.get(), 0x80044014, 4, 2), "enable power comparator");
+    check(aspem_machine_write(machine.get(), 0x80044004, 4, 8), "enable VBUS IRQ");
+    check(aspem_machine_write(machine.get(), 0x8007c038, 4, 0xc0000000), "enable USB PHY");
+    check(aspem_machine_write(machine.get(), 0x8007c034, 4, 0x810), "enable PHY detect and IRQ");
+    check(aspem_machine_set_usb_connected(machine.get(), true), "connect host cable");
+    check(aspem_machine_read(machine.get(), 0x800440b0, 4, &value) && (value & 0x12) == 0x12,
+          "VBUS voltage visible to POWER");
+    check(aspem_machine_read(machine.get(), 0x8007c040, 4, &value) && (value & 0x40),
+          "host presence visible to PHY");
+    check(aspem_machine_read(machine.get(), 0x80000040, 4, &value) && (value & 0x1008) == 0x1008,
+          "both peripheral IRQs reach ICOLL");
+    check(aspem_machine_set_usb_connected(machine.get(), false), "disconnect host cable");
+    check(aspem_machine_read(machine.get(), 0x800440b0, 4, &value) && !(value & 0x12),
+          "POWER sees cable removed");
+    check(aspem_machine_read(machine.get(), 0x8007c040, 4, &value) && !(value & 0x40),
+          "PHY sees cable removed");
+    // Battery is an external analog input. The guest's conversion, not the
+    // host setting operation, updates LRADC and the POWER monitor.
+    check(!aspem_machine_set_battery_adc(machine.get(), 4096), "reject invalid ADC code");
+    check(aspem_machine_set_battery_adc(machine.get(), 2304), "set raw battery input");
+    check(aspem_machine_read(machine.get(), 0x800500c0, 4, &value) && (value & 0x3ffff) == 2748,
+          "no fabricated ADC conversion");
+    check(aspem_machine_write(machine.get(), 0x80050000, 4, 0), "enable LRADC");
+    check(aspem_machine_write(machine.get(), 0x80050130, 4, 1u << 20), "enable automatic monitor");
+    check(aspem_machine_write(machine.get(), 0x80050000, 4, 1u << 7), "sample battery");
+    check(aspem_machine_read(machine.get(), 0x800500c0, 4, &value) && (value & 0x3ffff) == 2304,
+          "guest conversion observes external battery ADC");
+    check(aspem_machine_read(machine.get(), 0x800440d0, 4, &value) &&
+              ((value >> 16) & 0x3ff) == 130,
+          "automatic conversion updates POWER monitor");
     // INT_WAIT alone cannot stop the processor. WFI gates it, and a
     // pending enabled ICOLL source wakes it even with ARM IRQ masked.
     const std::array<std::uint8_t, 16> wait_program{0,  0,    0xa0, 0xe3, 0x90, 0x0f, 0x07, 0xee,

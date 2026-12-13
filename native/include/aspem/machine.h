@@ -56,7 +56,13 @@ size_t aspem_machine_serial(const AspemMachine* machine, unsigned channel, uint8
 void aspem_machine_state(const AspemMachine* machine, AspemArmState* state);
 bool aspem_machine_input(AspemMachine* machine, uint32_t base, const char* bank, unsigned index,
                          bool level);
+/* Matrix key: row*8+column, 10 rows by 5 columns; ON/C is code 80. */
 bool aspem_machine_key(AspemMachine* machine, unsigned key, bool pressed);
+/* One external USB host cable drives both POWER VBUS and USB PHY detection.
+ * This does not establish a host protocol session or imply enumeration. */
+bool aspem_machine_set_usb_connected(AspemMachine* machine, bool connected);
+/* Raw 12-bit physical battery ADC input; sampled only by guest conversions. */
+bool aspem_machine_set_battery_adc(AspemMachine* machine, unsigned code);
 bool aspem_machine_frame(const AspemMachine* machine, uint8_t* pixels, size_t length);
 size_t aspem_machine_nand_size(const AspemMachine* machine);
 bool aspem_machine_copy_nand(const AspemMachine* machine, uint8_t* image, size_t length);

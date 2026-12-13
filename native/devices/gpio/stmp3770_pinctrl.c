@@ -375,7 +375,9 @@ static void stmp3770_pinctrl_reset(DeviceState* dev) {
         s->irqpol[i] = 0;
         s->irqstat[i] = 0;
     }
-    memset(s->key_state, 0, sizeof(s->key_state));
+    /* The matrix is external to this peripheral: a held physical key must
+     * remain held through a PINCTRL soft reset. Initial state is zeroed by
+     * the device allocator. */
     memset(s->pwm_output, STMP3770_PINCTRL_PWM_HI_Z, sizeof(s->pwm_output));
 
     stmp3770_pinctrl_update_irq(s);
