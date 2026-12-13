@@ -1,14 +1,23 @@
 # Licensing and provenance
 
-Aspem is independently maintained from the EmuGII project by ExistOS-Team.
-Its original Git history is retained; upstream baseline:
+Aspem's source is GPL-2.0-or-later except where a file specifies other terms.
+The original EmuGII notices in migrated hardware sources are retained.
+Upstream baseline:
 https://github.com/ExistOS-Team/EmuGII/commit/c1d2400d5bf5b6b5868792f61bdf2fe25be5dc99
 
-- **Aspem original contributions and EmuGII board-model code**: GPL-2.0-or-later, unless an existing file specifies different applicable terms. Preserve every copyright and license notice.
-- **QEMU**: the pinned submodule at `ThirdParty/qemu` retains its own COPYING, LICENSE and file-level licenses. The QEMU project describes QEMU as GPL version 2 software with some files under other licenses. No blanket relicensing is implied.
-- **Other inherited material**: original file-level notices and applicable licenses remain authoritative. Removing duplicated or guest-specific files does not change the provenance of retained code.
-- **Guest firmware and NAND images**: not provided in the current source tree or distribution package. Users supply their own authorized images. Historical upstream commits are preserved without modification; their historical artifacts are not a new Aspem firmware distribution.
+The migrated hardware models include the Aspex changes documented in
+docs/ASPEX-MIGRATION.md. The last QEMU-based reference is Aspem commit
+bcc2ffe0e19bbc7c121cc041abec081fc9e7b6d9. It is not a native build dependency.
 
-Before distributing a binary release, provide its complete corresponding source, including the exact QEMU revision, modifications, build scripts, applicable license texts and notices. A package alone is not evidence of completed release-license review.
+The ARM interpreter in native/arm and its public interface are adapted from
+the MIT-licensed Orchard project at commit
+d944100c3883c9a53e8df59ac65856df1c63876a:
+https://github.com/maxmixalex/orchard-emu
+The original MIT notice is in licenses/Orchard-MIT.txt.
 
-The full GNU GPL version 2 text in LICENSE is copied unchanged from the pinned QEMU COPYING file.
+Qt and OpenSSL remain separately licensed dependencies. Review their applicable
+terms and the complete corresponding source and notices before distributing
+binary packages. In particular, OpenSSL 3 uses Apache-2.0; a combined
+distribution must use compatible terms (the GPLv3 option of GPL-2.0-or-later
+source is compatible with Apache-2.0). No proprietary guest images are shipped.
+The project retains its original GPLv2 license text and source grants.

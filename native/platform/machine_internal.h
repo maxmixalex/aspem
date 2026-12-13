@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef ASPEM_MACHINE_INTERNAL_H
+#define ASPEM_MACHINE_INTERNAL_H
+#include "aspem_platform.h"
+struct NativeTimer {
+    NativeMachine* owner;
+    void (*callback)(void*);
+    void* opaque;
+    uint64_t deadline;
+    bool armed;
+    struct NativeTimer* next;
+};
+struct NativePTimer {
+    QEMUTimer* timer;
+    void (*callback)(void*);
+    void* opaque;
+    uint64_t count, limit, started_ns;
+    uint32_t freq;
+    unsigned policy;
+    bool running, oneshot, transaction;
+    struct NativePTimer* next;
+};
+struct NativeBlock {
+    uint8_t* data;
+    size_t length, capacity;
+};
+struct NativeMachine {
+    AspemArm* cpu;
+    struct NativeBlock nand;
+    char* nand_profile;
+    uint32_t boot_entry;
+    bool boot_thumb, boot_high, boot_loaded;
+    uint8_t sram[0x80000], rom[0x10000];
+    uint8_t* dram;
+    size_t dram_size, rom_size;
+    uint32_t dflpt_mpte[8], dflpt_pte_2048;
+    DeviceState* devices[40];
+    unsigned device_count;
+    struct NativeTimer* timers;
+    struct NativePTimer* ptimers;
+    uint64_t now, next_deadline, ticks;
+    bool irq, fiq, reset_pending, timer_fault;
+    unsigned unknown_mmio;
+    struct NativeIrq cpu_inputs[3], or_inputs[4];
+    bool cpu_running, or_levels[4];
+    qemu_irq or_output;
+    DeviceState *icoll, *clkctrl, *digctl, *gpmi, *lcdif, *pinctrl, *rtc, *power, *usbphy;
+};
+#endif

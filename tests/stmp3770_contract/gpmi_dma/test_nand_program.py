@@ -130,33 +130,35 @@ async def test_nand_requires_erase_and_persists_data_and_oob(tmp_path: Path) -> 
         assert await identify(machine) == bytes.fromhex("adf1001dadf1001dffff")
         await program(machine, 0, first)
         assert await status(machine) == b"\xc0"
-        assert backing(nand, 0) == first
+        assert machine.nand_read((0) * PAGE_BYTES, PAGE_BYTES) == first
         await program(machine, BLOCK_PAGES, neighbor)
         assert await status(machine) == b"\xc0"
         await program(machine, 0, erased)
         assert await status(machine) == b"\xc0"
         assert await page_byte(machine, 0) == first[:1]
-        assert backing(nand, 0) == first
+        assert machine.nand_read((0) * PAGE_BYTES, PAGE_BYTES) == first
         await program(machine, 0, mask)
         assert await status(machine) == b"\xc0"
-        assert backing(nand, 0) == combined
+        assert machine.nand_read((0) * PAGE_BYTES, PAGE_BYTES) == combined
     async with with_machine(args) as machine:
         await machine.writel(GPMI, BYTE)
         assert await page_byte(machine, 0) == combined[:1]
         await program(machine, 0, erased)
-        assert backing(nand, 0) == combined
+        assert machine.nand_read((0) * PAGE_BYTES, PAGE_BYTES) == combined
         await send(machine, b"\x60\0\0", 1)
         await send(machine, b"\xd0", 1)
         assert await status(machine) == b"\xc0"
-        assert backing(nand, 0, BLOCK_PAGES) == erased * BLOCK_PAGES
-        assert backing(nand, BLOCK_PAGES) == neighbor
+        assert (
+            machine.nand_read((0) * PAGE_BYTES, (BLOCK_PAGES) * PAGE_BYTES) == erased * BLOCK_PAGES
+        )
+        assert machine.nand_read((BLOCK_PAGES) * PAGE_BYTES, PAGE_BYTES) == neighbor
         await program(machine, 0, fresh)
         assert await status(machine) == b"\xc0"
-        assert backing(nand, 0) == fresh
+        assert machine.nand_read((0) * PAGE_BYTES, PAGE_BYTES) == fresh
     async with with_machine(args) as machine:
         await machine.writel(GPMI, BYTE)
         assert await page_byte(machine, 0) == fresh[:1]
         await program(machine, 0, erased)
         assert await status(machine) == b"\xc0"
-        assert backing(nand, 0) == fresh
-        assert backing(nand, BLOCK_PAGES) == neighbor
+        assert machine.nand_read((0) * PAGE_BYTES, PAGE_BYTES) == fresh
+        assert machine.nand_read((BLOCK_PAGES) * PAGE_BYTES, PAGE_BYTES) == neighbor

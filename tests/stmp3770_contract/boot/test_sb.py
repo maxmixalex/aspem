@@ -1,4 +1,3 @@
-import re
 import struct
 
 import pytest
@@ -22,16 +21,8 @@ async def test_sb_image_load_and_jump(tmp_path):
         async with with_machine(["-M", f"stmp3770,sb-image={sb_path}"]) as machine:
             loaded = await machine.readl(0x00001000)
             assert loaded == 0xDEADBEEF, f"SB LOAD did not write payload: got 0x{loaded:x}"
-            assert re.search(
-                r"STMP3770 SB: JUMP to 0x00002000",
-                machine.stderr,
-                re.IGNORECASE,
-            ), f"SB JUMP not logged in stderr: {machine.stderr}"
-            assert re.search(
-                r"r0=0xcafebabe",
-                machine.stderr,
-                re.IGNORECASE,
-            ), f"SB JUMP r0 arg not logged: {machine.stderr}"
+            assert machine.boot_info.entry == 0x2000
+            assert machine.boot_info.argument == 0xCAFEBABE
     finally:
         sb_path.unlink(missing_ok=True)
 
@@ -75,15 +66,7 @@ async def test_sb_image_plaintext_header_format(tmp_path):
             assert loaded == 0xDEADBEEF, (
                 f"Plaintext-header SB LOAD did not write payload: got 0x{loaded:x}"
             )
-            assert re.search(
-                r"STMP3770 SB: JUMP to 0x00002000",
-                machine.stderr,
-                re.IGNORECASE,
-            ), f"Plaintext-header SB JUMP not logged: {machine.stderr}"
-            assert re.search(
-                r"r0=0xcafebabe",
-                machine.stderr,
-                re.IGNORECASE,
-            ), f"Plaintext-header SB JUMP r0 arg not logged: {machine.stderr}"
+            assert machine.boot_info.entry == 0x2000
+            assert machine.boot_info.argument == 0xCAFEBABE
     finally:
         sb_path.unlink(missing_ok=True)

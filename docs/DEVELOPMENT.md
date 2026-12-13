@@ -1,43 +1,28 @@
 # Development
 
-One Python CLI owns the build, native and Python checks, tests, staging and clean
-operations. QEMU remains the pinned upstream submodule; generated QEMU files are
-never a source editing location. The inherited QEMU integration patches use GNU
-patch semantics on the exact pinned tree; rejects are fatal and the two
-modified QEMU runtime/CPU files are checked against the Aspex source lock.
+The active implementation is native/ and frontend/. The former QEMU runtime,
+integration patch set and submodule have been removed from this source tree.
+The exact previous reference is commit bcc2ffe0e19bbc7c121cc041abec081fc9e7b6d9;
+keep any differential reference build in a separate checkout.
 
-| Command | Purpose |
-| --- | --- |
-| `python build.py prepare` | Materialize pinned QEMU, apply integration patches, synchronize maintained overlay |
-| `python build.py build` | Incremental native build with compiler warnings as errors |
-| `python build.py host-test` | Host tests and hardware-test collection |
-| `python build.py test` | Build and execute hardware contracts |
-| `python build.py format` | Format C/C++ and Python |
-| `python build.py format-check` | Check formatting without changes |
-| `python build.py lint` | Ruff and strict mypy |
-| `python build.py tidy --cc clang-18 --cxx clang++-18` | Analyze actual maintained QEMU translation units |
-| `python build.py package` | Stage local binary and notices (no firmware) |
-| `python build.py clean` | Remove only generated build output |
+Build and test locally before publishing changes:
 
-Native formatting and clang-tidy rules follow Emu98: LLVM, four spaces, 100
-columns, analyzer, selected bugprone and performance checks, warnings as errors.
-The Clang 18 Annex K API-replacement checker
-(`security.insecureAPI.DeprecatedOrUnsafeBufferHandling`) is excluded because it
-flags ordinary C library calls such as bounded `memcpy` and `memset`, even on
-libcs without Annex K. The remaining analyzer security, buffer, null-pointer,
-allocation and other correctness checks stay enabled; diagnostics remain errors.
-The pinned QEMU source, generated sources and patch files are excluded from
-blanket formatting. The actual maintained overlay is analyzed using QEMU's
-compile database. Native builds compile maintained overlay objects first, collecting
-all independent errors before linking the full emulator. The Windows launcher and bare-metal files are formatted and
-their own compilers enforce warnings as errors.
+    python -m pip install --group dev
+    python build.py build
+    python build.py test
+    python build.py format-check
+    python build.py lint
+    python build.py tidy
 
-Python follows Emu98's Ruff rules. Strict mypy currently gates the developer
-entry point and its helper module; inherited research/test modules still need
-annotation cleanup before they join the strict scope. A failed quality gate is
-not a passing release.
+Use --headless for a non-Qt build, --debug for Debug, and --cc/--cxx to select
+the compiler. The desktop is the default. The build script uses ordinary CMake
+and Ninja; no nested emulator checkout, generated source overlay or shell
+translation is required. Package stages a local install, not a published release.
 
-Use a configured Linux or MSYS2 environment; install the dependencies in
-the `dev` dependency group in `pyproject.toml` and clang-format/clang-tidy 18. Build with `--debug` and
-`--sanitizers` for QEMU's ASan/UBSan build. GUI and cross-platform packaging
-are separate compatibility work. Do not add private NAND or HP firmware to CI.
+The 177 historical peripheral contracts now call the native library through
+ctypes, without qtest sockets or subprocesses. Historical QTestMachine naming
+and options are test-harness compatibility only. Boot contracts read actual
+loader metadata and NAND tests inspect the simulator-owned bytes and reopen
+exported synthetic fixtures. Source input images in the application remain
+read-only. The C++ core test verifies an executed synthetic ARM program and
+basic machine services; it does not qualify arbitrary ARMv5 firmware.

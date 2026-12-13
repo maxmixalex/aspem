@@ -1,4 +1,3 @@
-import re
 import struct
 
 import pytest
@@ -30,20 +29,8 @@ async def test_nand_boot_contract(tmp_path):
         ) as machine:
             loaded = await machine.readl(0x00001000)
             assert loaded == 0xDEADBEEF, f"NAND boot did not load SB payload: got 0x{loaded:x}"
-            assert re.search(
-                r"NCB found in block 0",
-                machine.stderr,
-                re.IGNORECASE,
-            ), f"NCB search not logged: {machine.stderr}"
-            assert re.search(
-                r"LDLB found in block 1",
-                machine.stderr,
-                re.IGNORECASE,
-            ), f"LDLB search not logged: {machine.stderr}"
-            assert re.search(
-                r"STMP3770 SB: JUMP to 0x00002000",
-                machine.stderr,
-                re.IGNORECASE,
-            ), f"SB JUMP not logged: {machine.stderr}"
+            assert machine.boot_info.ncb_block == 0
+            assert machine.boot_info.ldlb_block == 1
+            assert machine.boot_info.entry == 0x2000
     finally:
         nand_path.unlink(missing_ok=True)

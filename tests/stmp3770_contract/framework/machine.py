@@ -1,182 +1,186 @@
-import asyncio
+"""Run the original register contracts directly on the independent core."""
+
+import ctypes as ct
 import os
-import re
-import socket
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
+from pathlib import Path
 
-import build_helpers
-from framework.constants import QEMU_BINARY, QEMU_CWD
+from framework.constants import REPO_ROOT
 
-
-def _qemu_env():
-    """Return an env dict with MSYS2/MINGW runtime directories on PATH."""
-    env = os.environ.copy()
-    try:
-        bash = build_helpers.resolve_bash(env)
-        entries = build_helpers.runtime_path_entries_for_bash(bash)
-        if entries:
-            env["PATH"] = build_helpers.prepend_path_entries(env.get("PATH", ""), entries)
-            env.setdefault("MSYSTEM", "MINGW64")
-            env.setdefault("CHERE_INVOKING", "1")
-    except FileNotFoundError:
-        pass
-    return env
+P = ct.c_void_p
+U32 = ct.c_uint32
+SIZE = ct.c_size_t
+U8 = ct.c_uint8
 
 
-def reserve_port():
-    """Reserve an ephemeral TCP port and release it for QEMU to bind."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    return port
+class Config(ct.Structure):
+    _fields_ = [
+        ("dram_bytes", SIZE),
+        ("nand_profile", ct.c_char_p),
+        ("nand_image", P),
+        ("nand_size", SIZE),
+        ("chip_id", U32),
+    ]
+
+
+class BootInfo(ct.Structure):
+    _fields_ = [
+        ("entry", U32),
+        ("argument", U32),
+        ("ncb_block", ct.c_int),
+        ("ldlb_block", ct.c_int),
+    ]
+
+
+def library():
+    name = "aspem-core.dll" if os.name == "nt" else "libaspem-core.so"
+    path = os.environ.get("ASPEM_NATIVE_LIBRARY", str(REPO_ROOT / "build/native" / name))
+    lib = ct.CDLL(path)
+    signatures = {
+        "create": (P, ct.POINTER(Config)),
+        "destroy": (None, P),
+        "read": (ct.c_bool, P, U32, ct.c_uint, ct.POINTER(U32)),
+        "write": (ct.c_bool, P, U32, ct.c_uint, U32),
+        "advance": (ct.c_bool, P, ct.c_uint64),
+        "next_event": (ct.c_bool, P),
+        "input": (ct.c_bool, P, U32, ct.c_char_p, ct.c_uint, ct.c_bool),
+        "load_sb": (ct.c_bool, P, P, SIZE, ct.POINTER(BootInfo)),
+        "boot_nand": (ct.c_bool, P, ct.POINTER(BootInfo)),
+        "nand_size": (SIZE, P),
+        "read_nand": (ct.c_bool, P, SIZE, P, SIZE),
+    }
+    for name, (result, *args) in signatures.items():
+        fn = getattr(lib, "aspem_machine_" + name)
+        fn.restype = result
+        fn.argtypes = args
+    return lib
 
 
 class QTestMachine:
-    """Async QEMU qtest protocol driver for STMP3770."""
+    """Compatibility name; no subprocess, socket or QEMU dependency."""
 
     def __init__(self, extra_args=None):
-        self.port = reserve_port()
-        self.extra_args = list(extra_args or [])
-        self._proc = None
-        self._reader = None
-        self._writer = None
-        self._stderr_buf = ""
-        self._stderr_task = None
-        self._env = _qemu_env()
+        self.args = list(extra_args or [])
+        self.lib = library()
+        self.handle = None
+        self.boot_info = BootInfo()
+        self.nand_path = None
+        self.stderr = ""
 
     async def start(self):
-        """Spawn QEMU and connect to the qtest socket."""
-        self._proc = await asyncio.create_subprocess_exec(
-            QEMU_BINARY,
-            "-M",
-            "stmp3770",
-            "-display",
-            "none",
-            "-monitor",
-            "none",
-            "-serial",
-            "none",
-            "-chardev",
-            f"socket,id=qtest,host=127.0.0.1,port={self.port},server=on,wait=off",
-            "-accel",
-            "qtest",
-            "-qtest",
-            "chardev:qtest",
-            *self.extra_args,
-            cwd=QEMU_CWD,
-            stdout=asyncio.subprocess.DEVNULL,
-            stdin=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-            env=self._env,
+        profile = b"legacy"
+        chip_id = 0
+        sb = None
+        boot_nand = False
+        args = iter(self.args)
+        for flag in args:
+            value = next(args)
+            if flag == "-global":
+                key, val = value.split("=", 1)
+                if key == "stmp3770-gpmi.nand-profile":
+                    profile = val.encode()
+                elif key == "stmp3770-digctl.chip-id":
+                    chip_id = int(val, 0)
+                else:
+                    raise ValueError(f"Unknown native test property: {key}")
+            elif flag == "-drive":
+                prefix = "if=none,format=raw,file="
+                if not value.startswith(prefix):
+                    raise ValueError(value)
+                self.nand_path = Path(value[len(prefix) :])
+            elif flag == "-M":
+                for option in value.split(",")[1:]:
+                    if option.startswith("sb-image="):
+                        sb = Path(option.removeprefix("sb-image="))
+                    elif option == "boot-lcd-data=0xC":
+                        boot_nand = True
+                    elif option != "boot-lcd-rs=1":
+                        raise ValueError(option)
+            else:
+                raise ValueError(f"Unsupported native test option {flag}")
+        image = self.nand_path.read_bytes() if self.nand_path else b""
+        buf = ct.create_string_buffer(image) if image else None
+        config = Config(
+            0, profile, ct.cast(buf, P) if buf is not None else None, len(image), chip_id
         )
-        self._stderr_task = asyncio.create_task(self._drain_stderr())
-        await self.connect()
+        self.handle = self.lib.aspem_machine_create(ct.byref(config))
+        assert self.handle, "native machine creation failed"
+        if sb is not None:
+            image = sb.read_bytes()
+            buf = ct.create_string_buffer(image)
+            assert self.lib.aspem_machine_load_sb(
+                self.handle, buf, len(image), ct.byref(self.boot_info)
+            ), "native SB loader rejected image"
+        elif boot_nand:
+            assert self.lib.aspem_machine_boot_nand(self.handle, ct.byref(self.boot_info)), (
+                "native NAND loader rejected image"
+            )
 
-    async def connect(self, timeout_ms=5000):
-        deadline = asyncio.get_event_loop().time() + timeout_ms / 1000.0
-        while True:
-            try:
-                self._reader, self._writer = await asyncio.wait_for(
-                    asyncio.open_connection("127.0.0.1", self.port),
-                    timeout=1.0,
-                )
-                return
-            except (TimeoutError, OSError, ConnectionRefusedError):
-                if asyncio.get_event_loop().time() >= deadline:
-                    break
-                await asyncio.sleep(0.05)
-        raise RuntimeError(f"Timed out connecting qtest socket. stderr={self._stderr_buf}")
+    def _read(self, addr, width):
+        result = U32()
+        assert self.lib.aspem_machine_read(self.handle, addr, width, ct.byref(result)), (
+            f"Native read failed: 0x{addr:08x}/{width}"
+        )
+        return result.value
 
-    async def _drain_stderr(self):
-        while True:
-            try:
-                data = await self._proc.stderr.read(4096)
-            except Exception:
-                break
-            if not data:
-                break
-            self._stderr_buf += data.decode("utf-8", errors="replace")
-
-    @property
-    def stderr(self) -> str:
-        return self._stderr_buf
-
-    async def _readline(self, timeout_ms=5000):
-        line = await asyncio.wait_for(self._reader.readuntil(b"\n"), timeout=timeout_ms / 1000.0)
-        text = line.decode("utf-8", errors="replace").rstrip("\r\n")
-        return text
-
-    async def cmd(self, command):
-        self._writer.write(f"{command}\n".encode())
-        await self._writer.drain()
-        while True:
-            line = await self._readline()
-            if not line:
-                continue
-            if line.startswith("IRQ "):
-                continue
-            return line
+    def _write(self, addr, width, value):
+        result = self.lib.aspem_machine_write(self.handle, addr, width, value)
+        # qtest ignored writes to ROM; still assert the actual memory remains unchanged.
+        assert result or addr >= 0xFFFF0000, f"Native write failed: 0x{addr:08x}/{width}"
 
     async def readl(self, addr):
-        resp = await self.cmd(f"readl 0x{addr:x}")
-        if not re.fullmatch(r"OK 0x[0-9a-fA-F]+", resp):
-            raise AssertionError(f"Unexpected readl response: {resp}")
-        return int(resp.split()[1], 16)
+        return self._read(addr, 4)
 
     async def readw(self, addr):
-        resp = await self.cmd(f"readw 0x{addr:x}")
-        if not re.fullmatch(r"OK 0x[0-9a-fA-F]+", resp):
-            raise AssertionError(f"Unexpected readw response: {resp}")
-        return int(resp.split()[1], 16)
+        return self._read(addr, 2)
 
     async def readb(self, addr):
-        resp = await self.cmd(f"readb 0x{addr:x}")
-        if not re.fullmatch(r"OK 0x[0-9a-fA-F]+", resp):
-            raise AssertionError(f"Unexpected readb response: {resp}")
-        return int(resp.split()[1], 16)
+        return self._read(addr, 1)
 
     async def writel(self, addr, value):
-        resp = await self.cmd(f"writel 0x{addr:x} 0x{value:x}")
-        if resp != "OK":
-            raise AssertionError(f"Unexpected writel response: {resp}")
+        self._write(addr, 4, value)
 
     async def writew(self, addr, value):
-        resp = await self.cmd(f"writew 0x{addr:x} 0x{value:x}")
-        if resp != "OK":
-            raise AssertionError(f"Unexpected writew response: {resp}")
+        self._write(addr, 2, value)
 
     async def writeb(self, addr, value):
-        resp = await self.cmd(f"writeb 0x{addr:x} 0x{value:x}")
-        if resp != "OK":
-            raise AssertionError(f"Unexpected writeb response: {resp}")
+        self._write(addr, 1, value)
 
     async def clock_step(self, ns=None):
         if ns is None:
-            resp = await self.cmd("clock_step")
+            assert self.lib.aspem_machine_next_event(self.handle)
         else:
-            resp = await self.cmd(f"clock_step {ns}")
-        if not resp.startswith("OK "):
-            raise AssertionError(f"Unexpected clock_step response: {resp}")
+            assert self.lib.aspem_machine_advance(self.handle, ns)
 
-    async def set_irq_in(self, qom_path, name, num, level):
-        gpio_name = name or "unnamed-gpio-in"
-        resp = await self.cmd(f"set_irq_in {qom_path} {gpio_name} {num} {level}")
-        if resp != "OK":
-            raise AssertionError(f"Unexpected set_irq_in response: {resp}")
+    async def set_irq_in(self, path, name, num, level):
+        base = {
+            "lradc": 0x80050000,
+            "power": 0x80044000,
+            "pinctrl": 0x80018000,
+            "gpmi": 0x8000C000,
+        }[path.rsplit("/", 1)[-1]]
+        assert self.lib.aspem_machine_input(
+            self.handle, base, name.encode() if name else None, num, bool(level)
+        )
+
+    def nand_read(self, offset, size):
+        buf = (U8 * size)()
+        assert self.lib.aspem_machine_read_nand(self.handle, offset, buf, size)
+        return bytes(buf)
 
     async def close(self):
-        if self._writer:
-            self._writer.close()
-            with suppress(Exception):
-                await self._writer.wait_closed()
-        if self._proc and self._proc.returncode is None:
-            self._proc.kill()
-            await self._proc.wait()
-        if self._stderr_task and not self._stderr_task.done():
+        if self.handle:
             try:
-                await asyncio.wait_for(self._stderr_task, timeout=1.0)
-            except Exception:
-                self._stderr_task.cancel()
+                if self.nand_path is not None:
+                    # Only test-owned synthetic fixtures are written; public machine
+                    # API itself never mutates the caller's input file.
+                    size = self.lib.aspem_machine_nand_size(self.handle)
+                    with self.nand_path.open("wb") as stream:
+                        for offset in range(0, size, 1 << 20):
+                            stream.write(self.nand_read(offset, min(size - offset, 1 << 20)))
+            finally:
+                self.lib.aspem_machine_destroy(self.handle)
+                self.handle = None
 
     async def __aenter__(self):
         await self.start()

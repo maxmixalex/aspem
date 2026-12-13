@@ -1,9 +1,0 @@
-diff --git a/hw/gpio/meson.build b/hw/gpio/meson.build
-index 7484061..39d1fae 100644
---- a/hw/gpio/meson.build
-+++ b/hw/gpio/meson.build
-@@ -18,3 +18,4 @@ system_ss.add(when: 'CONFIG_STM32L4X5_SOC', if_true: files('stm32l4x5_gpio.c'))
- system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_gpio.c'))
- system_ss.add(when: 'CONFIG_SIFIVE_GPIO', if_true: files('sifive_gpio.c'))
- system_ss.add(when: 'CONFIG_PCF8574', if_true: files('pcf8574.c'))
-+system_ss.add(when: 'CONFIG_STMP3770_PINCTRL', if_true: files('stmp3770_pinctrl.c'))

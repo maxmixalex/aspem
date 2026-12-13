@@ -5,43 +5,19 @@ on:
 permissions:
   contents: read
 jobs:
-  host:
-    runs-on: ubuntu-latest
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
-          lfs: false
           submodules: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --group dev
-      - run: python build.py host-test
-  quality:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          lfs: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y clang-format-18
-      - run: python -m pip install --group dev
-      - run: python build.py format-check
-      - run: python build.py lint
-  native:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          lfs: false
-          submodules: true
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y clang-18 clang-tidy-18 ninja-build pkg-config libglib2.0-dev libpixman-1-dev libfdt-dev
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 clang-format-18 clang-tidy-18 cmake ninja-build libssl-dev qt6-base-dev
       - run: python -m pip install --group dev
       - run: python build.py test --jobs 4 --cc clang-18 --cxx clang++-18
+      - run: python build.py format-check
+      - run: python build.py lint
       - run: python build.py tidy --cc clang-18 --cxx clang++-18

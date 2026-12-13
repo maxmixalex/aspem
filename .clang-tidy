@@ -10,5 +10,5 @@ Checks: >-
   performance-*,
   portability-simd-intrinsics
 WarningsAsErrors: '*'
-HeaderFilterRegex: '(^|/)(src/.*|tests/baremetal/.*|build/qemu/(hw|include/hw)/.*(stmp3770|hp39gii).*)'
+HeaderFilterRegex: '(^|/)(native|frontend)/.*'
 FormatStyle: file

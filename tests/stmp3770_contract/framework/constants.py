@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 # Register base addresses
@@ -44,12 +43,5 @@ DCP_PKT_HASH_TERM = 0x00002000
 DCP_PKT_CHECK_HASH = 0x00004000
 DCP_PKT_ALL_SWAPS = 0x00FC0000
 
-# Environment-aware defaults
+# Native library root
 REPO_ROOT = Path(__file__).resolve().parents[3]
-QEMU_CWD = Path(os.environ.get("ASPEM_QEMU_CWD", str(REPO_ROOT / "build/qemu/build")))
-QEMU_BINARY = Path(
-    os.environ.get(
-        "ASPEM_QEMU_BINARY",
-        str(QEMU_CWD / ("qemu-system-arm.exe" if os.name == "nt" else "qemu-system-arm")),
-    )
-)
