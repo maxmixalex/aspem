@@ -93,3 +93,17 @@ void aspem_arm_state(const AspemArm* m, AspemArmState* s) {
 void aspem_arm_boot_argument(AspemArm* m, uint32_t argument) {
     m->cpu.r[0] = argument;
 }
+
+void aspem_arm_boot_enter(AspemArm* m, uint32_t entry, uint32_t argument, bool call, uint32_t stack,
+                          uint32_t return_address) {
+    o_cpu* c = &m->cpu;
+    o_set_cpsr(c, (c->cpsr & ~O_T) | ((entry & 1u) ? O_T : 0));
+    c->r[0] = argument;
+    if (call) {
+        c->r[13] = stack;
+        c->r[14] = return_address;
+    }
+    c->r[15] = entry & (entry & 1u ? ~1u : ~3u);
+    c->next_pc = c->r[15];
+    c->sleeping = false;
+}

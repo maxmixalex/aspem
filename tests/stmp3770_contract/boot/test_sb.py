@@ -3,7 +3,15 @@ import struct
 
 import pytest
 from framework.machine import with_machine
-from helpers.images import build_plaintext_header_sb_image, build_sb_fill_image, build_sb_image
+from helpers.images import (
+    build_plaintext_header_sb_image,
+    build_sb_fill_image,
+    build_sb_image,
+    build_verified_sb_program,
+    verified_call,
+    verified_jump,
+    verified_load,
+)
 
 
 @pytest.mark.asyncio
@@ -71,3 +79,34 @@ async def test_sb_image_plaintext_header_format(tmp_path):
             assert machine.boot_info.argument == 0xCAFEBABE
     finally:
         sb_path.unlink(missing_ok=True)
+
+
+@pytest.mark.asyncio
+async def test_verified_sb_executes_real_thumb_call_and_alias_jump(tmp_path):
+    """The original routine must return, and its memory writes must survive."""
+    # Synthetic Thumb: MOVS r1,#7; STR r1,[r0]; BX LR.
+    routine = bytes.fromhex("072101607047")
+    image = build_verified_sb_program(
+        verified_load(0x1000, routine)
+        + verified_call(0x1001, 0x3000)
+        + verified_load(0x82000, bytes.fromhex("feffffea"))
+        + verified_jump(0x82000)
+    )
+    path = tmp_path / "verified-call.sb"
+    path.write_bytes(image)
+    async with with_machine(["-M", f"stmp3770,sb-image={path}"]) as machine:
+        assert await machine.readl(0x3000) == 7
+        assert await machine.readl(0x2000) == 0xEAFFFFFE
+        assert machine.boot_info.entry == 0x82000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("offset", [24, 96, 144, 160, -1])
+async def test_verified_sb_rejects_corrupted_image(tmp_path, offset):
+    image = bytearray(build_plaintext_header_sb_image(b"test", 0x1000, 0x2000))
+    image[offset] ^= 1
+    path = tmp_path / "corrupted.sb"
+    path.write_bytes(image)
+    with pytest.raises(AssertionError, match="native SB loader rejected image"):
+        async with with_machine(["-M", f"stmp3770,sb-image={path}"]):
+            pytest.fail("Corrupted image was accepted")

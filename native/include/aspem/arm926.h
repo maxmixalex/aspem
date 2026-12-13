@@ -56,6 +56,9 @@ AspemArm* aspem_arm_create(AspemArmBus bus);
 void aspem_arm_destroy(AspemArm* arm);
 void aspem_arm_reset(AspemArm* arm, uint32_t entry, bool thumb, bool high_vectors);
 void aspem_arm_boot_argument(AspemArm* arm, uint32_t argument);
+/* Functional ROM entry into ordinary guest code. No guest result is fabricated. */
+void aspem_arm_boot_enter(AspemArm* arm, uint32_t entry, uint32_t argument, bool call,
+                          uint32_t stack, uint32_t return_address);
 void aspem_arm_set_irq(AspemArm* arm, bool irq, bool fiq);
 bool aspem_arm_step(AspemArm* arm);
 void aspem_arm_state(const AspemArm* arm, AspemArmState* state);

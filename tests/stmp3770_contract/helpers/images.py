@@ -227,91 +227,79 @@ def _sb_command_checksum(cmd: bytearray):
     cmd[0] = cksum
 
 
+def _sb_crc(data: bytes | bytearray) -> int:
+    value = 0xFFFFFFFF
+    for byte in data:
+        value ^= byte << 24
+        for _ in range(8):
+            value = ((value << 1) ^ (0x04C11DB7 if value & 0x80000000 else 0)) & 0xFFFFFFFF
+    return value
+
+
+def build_verified_sb_program(commands: bytes):
+    """Construct a synthetic, integrity-checked SB1.1 boot program."""
+    assert len(commands) % SB_BLOCK_SIZE == 0
+    tag_block = 9
+    section_size = len(commands) // SB_BLOCK_SIZE
+    total_blocks = tag_block + 1 + section_size + 2
+    header = _build_plain_header(
+        first_boot_tag_block=tag_block,
+        image_blocks=total_blocks,
+        key_count=1,
+        key_dictionary_block=7,
+    )
+    header[:20] = sha1(bytes(header[20:]))
+    sect = bytearray(16)
+    _write_u32le(sect, 4, tag_block + 1)
+    _write_u32le(sect, 8, section_size)
+    _write_u32le(sect, 12, 1)
+    real_key = random_bytes(16)
+    zero_key = bytes(16)
+    iv = bytes(header[:16])
+    mac = aes_cbc_encrypt(zero_key, bytes(16), bytes(header) + bytes(sect))[-16:]
+    dictionary = mac + aes_cbc_encrypt(zero_key, iv, real_key)
+    tag = _verified_command(1, 0, section_size, 1, flags=1)
+    body = (
+        bytes(header)
+        + bytes(sect)
+        + dictionary
+        + aes_cbc_encrypt(real_key, iv, tag)
+        + aes_cbc_encrypt(real_key, iv, commands)
+    )
+    return body + aes_cbc_encrypt(real_key, iv, sha1(body) + random_bytes(12))
+
+
+def _verified_command(kind: int, address: int, count: int, argument: int, flags: int = 0):
+    command = bytearray(16)
+    command[1] = kind
+    _write_u16le(command, 2, flags)
+    _write_u32le(command, 4, address)
+    _write_u32le(command, 8, count)
+    _write_u32le(command, 12, argument)
+    _sb_command_checksum(command)
+    return bytes(command)
+
+
+def verified_load(address: int, payload: bytes):
+    padded = _pad_to_block(payload)
+    return _verified_command(2, address, len(payload), _sb_crc(padded)) + bytes(padded)
+
+
+def verified_call(address: int, argument: int):
+    return _verified_command(5, address, 0, argument)
+
+
+def verified_jump(address: int, argument: int = 0):
+    return _verified_command(4, address, 0, argument)
+
+
 def build_plaintext_header_sb_image(
     payload: bytes,
     load_addr: int,
     jump_addr: int,
     jump_arg: int = 0xCAFEBABE,
 ):
-    """Build a plaintext-header SB image (plaintext header + real_key section)."""
-    payload_blocks = math.ceil(len(payload) / SB_BLOCK_SIZE)
-    load_padded = _pad_to_block(payload)
-
-    header_blocks = 6
-    sect_hdr_blocks = 1
-    key_dict_blocks = 2
-    tag_block = header_blocks + sect_hdr_blocks + key_dict_blocks
-    section_size = 1 + payload_blocks + 1
-    digest_blocks = 2
-    total_blocks = tag_block + 1 + section_size + digest_blocks
-
-    header_pt = bytearray(96)
-    _write_bytes(header_pt, 20, b"STMP")
-    header_pt[24] = 1
-    header_pt[25] = 1
-    _write_u16le(header_pt, 26, 0)
-    _write_u32le(header_pt, 28, total_blocks)
-    _write_u32le(header_pt, 32, tag_block)
-    _write_u32le(header_pt, 36, 0)
-    _write_u16le(header_pt, 40, 1)
-    _write_u16le(header_pt, 42, header_blocks + sect_hdr_blocks)
-    _write_u16le(header_pt, 44, header_blocks)
-    _write_u16le(header_pt, 46, 1)
-    _write_u16le(header_pt, 48, 1)
-    _write_bytes(header_pt, 52, b"sgtl")
-    _write_u16le(header_pt, 64, 1)
-    _write_u16le(header_pt, 76, 1)
-    _write_u16le(header_pt, 88, 0x50)
-
-    header_tail = header_pt[20:]
-    header_pt[:20] = sha1(bytes(header_tail))
-
-    sect_hdr = bytearray(16)
-    _write_u32le(sect_hdr, 0, 0)
-    _write_u32le(sect_hdr, 4, tag_block + 1)
-    _write_u32le(sect_hdr, 8, section_size)
-    _write_u32le(sect_hdr, 12, 1)
-
-    real_key = random_bytes(16)
-    zero_key = bytes(16)
-    saved_iv = bytes(header_pt[:16])
-
-    cbc_mac_data = bytes(header_pt) + bytes(sect_hdr)
-    cbc_mac_result = aes_cbc_encrypt(zero_key, bytes(16), cbc_mac_data)
-    cbc_mac = cbc_mac_result[-16:]
-
-    enc_real_key = aes_cbc_encrypt(zero_key, saved_iv, real_key)
-    key_dict = cbc_mac + enc_real_key
-
-    tag_cmd = bytearray(16)
-    tag_cmd[1] = 0x01
-    _write_u16le(tag_cmd, 2, 0x0001)
-    _write_u32le(tag_cmd, 4, 0)
-    _write_u32le(tag_cmd, 8, section_size)
-    _write_u32le(tag_cmd, 12, 1)
-    _sb_command_checksum(tag_cmd)
-
-    load_cmd = bytearray(16)
-    load_cmd[1] = 0x02
-    _write_u32le(load_cmd, 4, load_addr)
-    _write_u32le(load_cmd, 8, len(payload))
-    _write_u32le(load_cmd, 12, crc32(payload))
-    _sb_command_checksum(load_cmd)
-
-    jump_cmd = bytearray(16)
-    jump_cmd[1] = 0x04
-    _write_u32le(jump_cmd, 4, jump_addr)
-    _write_u32le(jump_cmd, 8, 0)
-    _write_u32le(jump_cmd, 12, jump_arg)
-    _sb_command_checksum(jump_cmd)
-
-    enc_tag = aes_cbc_encrypt(real_key, saved_iv, bytes(tag_cmd))
-    sect_data = bytes(load_cmd) + bytes(load_padded) + bytes(jump_cmd)
-    enc_sect_data = aes_cbc_encrypt(real_key, saved_iv, sect_data)
-
-    file_so_far = bytes(header_pt) + bytes(sect_hdr) + key_dict + enc_tag + enc_sect_data
-    file_sha1 = sha1(file_so_far)
-    digest_plain = file_sha1 + random_bytes(12)
-    enc_digest = aes_cbc_encrypt(real_key, saved_iv, digest_plain)
-
-    return bytes(header_pt) + bytes(sect_hdr) + key_dict + enc_tag + enc_sect_data + enc_digest
+    """Construct a synthetic LOAD/JUMP image using the checked SB1.1 format."""
+    return build_verified_sb_program(
+        verified_load(load_addr, payload) + verified_jump(jump_addr, jump_arg)
+    )

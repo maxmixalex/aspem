@@ -2,6 +2,7 @@
 #ifndef ASPEM_MACHINE_INTERNAL_H
 #define ASPEM_MACHINE_INTERNAL_H
 #include "aspem_platform.h"
+#include "aspem/machine.h"
 struct NativeTimer {
     NativeMachine* owner;
     void (*callback)(void*);
@@ -26,6 +27,7 @@ struct NativeBlock {
 };
 struct NativeMachine {
     AspemArm* cpu;
+    AspemBootProgress boot_progress;
     struct NativeBlock nand;
     char* nand_profile;
     uint32_t boot_entry;

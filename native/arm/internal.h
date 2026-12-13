@@ -33,11 +33,14 @@ typedef struct {
     uint8_t ap, domain;
     bool valid, preserved;
 } o_tlb_entry;
-#define O_TLB_ENTRIES 64u
-#define O_TLB_LOCKDOWN_MASK UINT32_C(0xfff00001)
+#define O_TLB_LOCKED 8u
+#define O_TLB_NORMAL 64u
+#define O_TLB_ENTRIES (O_TLB_LOCKED + O_TLB_NORMAL)
+#define O_TLB_LOCKDOWN_MASK UINT32_C(0x1c000001)
 typedef struct {
     o_tlb_entry entry[O_TLB_ENTRIES];
-    uint32_t lockdown; /* Base[31:26], victim[25:20], preserve[0]. */
+    uint32_t lockdown; /* ARM926: victim[28:26], preserve[0]. */
+    unsigned next_victim;
 } o_tlb;
 /* Host lookup hints only. Exact MVA tags and invalidation on guest-bank
  * mutation preserve the reference scan's priority for overlapping entries. */
@@ -50,7 +53,7 @@ typedef struct {
 struct AspemArm {
     o_cpu cpu;
     o_tlb_hint translations[2][O_TRANSLATIONS];
-    o_tlb tlb[2];
+    o_tlb tlb;
     AspemArmBus bus;
     AspemArmStop stop;
     bool irq, fiq;

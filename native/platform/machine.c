@@ -509,6 +509,9 @@ bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
     }
     return complete(m, ok);
 }
+uint64_t aspem_machine_slots(const AspemMachine* m) {
+    return m ? m->ticks : 0;
+}
 uint64_t aspem_machine_time(const AspemMachine* m) {
     return m ? m->now : 0;
 }
@@ -567,4 +570,9 @@ bool aspem_machine_read_nand(const AspemMachine* m, size_t offset, uint8_t* data
         return false;
     memcpy(data, ((const STMP3770GPMIState*)m->gpmi)->storage + offset, size);
     return true;
+}
+
+void aspem_machine_boot_progress(const AspemMachine* m, AspemBootProgress* progress) {
+    if (m && progress)
+        *progress = m->boot_progress;
 }

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * ARM920T page-table walks and separate 64-entry instruction/data TLBs.
+ * ARM926 page-table walks and unified TLB with eight lockdown entries.
  * Functional translation/lockdown state; cache contents and timing are not modeled. */
 #include "internal.h"
 
@@ -111,15 +111,22 @@ translate_walk(AspemArm* m, uint32_t va, bool write, bool fetch, bool user, uint
         }
     }
     entry.virtual_base = va & ~entry.mask;
-    o_tlb* tlb = &m->tlb[fetch ? 1 : 0];
-    unsigned victim = (tlb->lockdown >> 20) & 63u;
+    o_tlb* tlb = &m->tlb;
+    unsigned victim;
     entry.preserved = (tlb->lockdown & 1u) != 0;
+    if (entry.preserved) {
+        victim = (tlb->lockdown >> 26) & 7u;
+        tlb->lockdown = ((victim + 1u) & 7u) << 26 | 1u;
+    } else {
+        /* Ordinary replacement policy is not architecturally visible.
+         * Keep normal entries disjoint from the eight locked slots. */
+        victim = O_TLB_LOCKED + tlb->next_victim;
+        tlb->next_victim = (tlb->next_victim + 1u) % O_TLB_NORMAL;
+    }
     tlb->entry[victim] = entry;
-    o_zero(m->translations[fetch ? 1 : 0], sizeof m->translations[0]);
+    o_zero(m->translations, sizeof(m->translations));
     if (filled)
         *filled = victim;
-    unsigned next = victim == 63u ? tlb->lockdown >> 26 : victim + 1u;
-    tlb->lockdown = (tlb->lockdown & ~0x03f00000u) | (next << 20);
     /* A valid translation may still fail protection; retain it so a later
      * access checks the cached AP/domain, not a silently changed table. */
     return translated_access(m, &entry, va, write, fetch, user, physical);
@@ -135,7 +142,7 @@ static bool translate(AspemArm* m, uint32_t address, bool write, bool fetch, boo
     if (va < 0x02000000u)
         va |= c->pid & 0xfe000000u;
     unsigned bank = fetch ? 1 : 0;
-    o_tlb* tlb = &m->tlb[bank];
+    o_tlb* tlb = &m->tlb;
     unsigned slot = ((va >> 10) ^ (va >> 20)) & (O_TRANSLATIONS - 1u);
     o_tlb_hint* memo = &m->translations[bank][slot];
     if (hint) {
@@ -173,9 +180,9 @@ bool o_translate(AspemArm *m, uint32_t address, bool write, bool fetch,
     return translate(m, address, write, fetch, user, physical, true);
 #endif
 }
-static void invalidate(AspemArm* m, unsigned bank, bool single, uint32_t mva) {
-    o_tlb* tlb = &m->tlb[bank];
-    o_zero(m->translations[bank], sizeof m->translations[bank]);
+static void invalidate(AspemArm* m, bool single, uint32_t mva) {
+    o_tlb* tlb = &m->tlb;
+    o_zero(m->translations, sizeof(m->translations));
     for (unsigned i = 0; i < O_TLB_ENTRIES; ++i) {
         o_tlb_entry* entry = &tlb->entry[i];
         if (single ? matches(entry, mva) : !entry->preserved)
@@ -263,8 +270,8 @@ bool o_cp15(AspemArm* m, uint32_t op) {
             value = c->far;
         else if (crn == 13 && crm == 0 && op2 == 0)
             value = c->pid;
-        else if (crn == 10 && crm == 0 && op2 <= 1)
-            value = 0;
+        else if (crn == 10 && crm == 0 && op2 == 0)
+            value = m->tlb.lockdown;
         else if (crn == 7 && (crm == 10 || crm == 14) && op2 == 3)
             value = O_Z; /* Test-and-clean: the functional model has no dirty cache. */
         else
@@ -296,9 +303,8 @@ bool o_cp15(AspemArm* m, uint32_t op) {
         c->far = value;
     else if (crn == 13 && crm == 0 && op2 == 0)
         c->pid = value & 0xfe000000u;
-    else if (crn == 10 && crm == 0 && op2 <= 1) {
-        if (value)
-            return false; /* ARM926 lockdown not yet qualified. */
+    else if (crn == 10 && crm == 0 && op2 == 0) {
+        m->tlb.lockdown = value & O_TLB_LOCKDOWN_MASK;
     } else if (crn == 7 && crm == 0 && op2 == 4)
         c->sleeping = true;
     else if (crn == 7 &&
@@ -306,13 +312,11 @@ bool o_cp15(AspemArm* m, uint32_t op) {
               (crm == 10 && (op2 == 1 || op2 == 2 || op2 == 4)) ||
               (crm == 14 && (op2 == 1 || op2 == 2)))) {
         /* Coherent functional memory: maintenance has no dirty data to flush. */
-    } else if (crn == 8 && (((crm == 5 || crm == 6) && op2 <= 1) || (crm == 7 && op2 == 0))) {
-        /* Rd is already an MVA; FCSE is not applied a second time. Neither
-         * invalidation nor TTBR/DACR/PID/MMU writes reset replacement state. */
-        if (crm == 6 || crm == 7)
-            invalidate(m, 0, op2 != 0, value);
-        if (crm == 5 || crm == 7)
-            invalidate(m, 1, op2 != 0, value);
+    } else if (crn == 8 && (crm == 5 || crm == 6 || crm == 7) && op2 <= 1) {
+        /* ARM926EJ-S DDI0198E Table 2-19: all six architectural forms
+         * act on the unified TLB, irrespective of which access populated
+         * an entry. Rd is already the modified virtual address. */
+        invalidate(m, op2 != 0, value);
     } else
         return false;
     return true;

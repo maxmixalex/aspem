@@ -3,7 +3,7 @@
 An independent HP 39gII graphing-calculator emulator, derived from the
 STMP3770 hardware models of EmuGII and Aspex and the Orchard ARM interpreter.
 This native development candidate does not require QEMU, its headers, or its
-runtime. The old reference model remains available in repository history.
+runtime. The old reference model remains available on the archived pre-native branch.
 
 ## Build
 
@@ -22,6 +22,14 @@ displays the modeled LCD and keyboard. The host input files are not modified.
 Export virtual NAND to a new file when needed.
 
     build/native/aspem-cli --sram program.bin 10000 frame.pgm
+    build/native/aspem-cli --help
+    build/native/aspem-cli --sb original.sb 100000000 --json --frame boot.pgm
+
+The CLI accepts an explicitly selected NAND image and NAND/chip profile, reports
+boot progress and CPU stop state, and never overwrites an input image. The JSON
+report distinguishes executed guest instructions from requested functional
+execution slots. A completed budget does not establish that the OS is ready.
+See docs/STOCK-VALIDATION.md for the current original-firmware evidence.
 
 No HP firmware, ROM dump or proprietary user data is distributed.
 
@@ -37,8 +45,9 @@ No HP firmware, ROM dump or proprietary user data is distributed.
 - Original hardware contracts exercise the native C ABI directly.
 
 This is a development candidate, not a claim of full original-OS compatibility.
-The functional SB loader supports bounded simulator RAM loading and is not a
-hardware secure-boot implementation. Exact ARM926 cache/MMU corner cases,
+The functional SB loader validates original SB1.1 image integrity under the
+modeled reset configuration and executes bounded guest CALL/JUMP operations.
+It is not a hardware secure-boot implementation. Exact ARM926 cache/MMU corner cases,
 Jazelle, real boot-ROM/stock-OS boot, physical NAND ECC, USB host-side file
 transfer, sound/serial host transport, snapshots and debugger functionality
 remain unqualified or unimplemented. Model instruction time is functional,

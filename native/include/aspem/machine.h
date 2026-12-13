@@ -17,6 +17,13 @@ typedef struct {
     uint32_t entry, argument;
     int ncb_block, ldlb_block;
 } AspemBootInfo;
+typedef struct {
+    uint32_t commands_executed, calls_returned;
+    uint64_t call_steps;
+    char message[160];
+} AspemBootProgress;
+void aspem_machine_boot_progress(const AspemMachine* machine, AspemBootProgress* progress);
+
 bool aspem_machine_load_sb(AspemMachine* machine, const uint8_t* data, size_t size,
                            AspemBootInfo* info);
 bool aspem_machine_boot_nand(AspemMachine* machine, AspemBootInfo* info);
@@ -35,6 +42,7 @@ bool aspem_machine_run(AspemMachine* machine, uint64_t steps);
 bool aspem_machine_advance(AspemMachine* machine, uint64_t ns);
 bool aspem_machine_next_event(AspemMachine* machine);
 uint64_t aspem_machine_time(const AspemMachine* machine);
+uint64_t aspem_machine_slots(const AspemMachine* machine);
 void aspem_machine_state(const AspemMachine* machine, AspemArmState* state);
 bool aspem_machine_input(AspemMachine* machine, uint32_t base, const char* bank, unsigned index,
                          bool level);
