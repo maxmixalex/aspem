@@ -1,7 +1,7 @@
 # Aspem integration roadmap
 
-Current integration baseline: Aspem `1c89ce1` plus independent NAND
-array timing and chip/controller lifetime separation (2026-12-14). Historical Emu98 comparison:
+Current integration baseline: Aspem `c91aad2` plus request-paced LCDIF
+and audio DMA and SPDIF drain/underflow semantics (2026-12-14). Historical Emu98 comparison:
 `fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
@@ -229,6 +229,19 @@ especially audio/LCDIF DMA and USB endpoint and power semantics.
 Prioritize representative original firmware validation when matching
 private inputs are available. Machine-level portable snapshot work
 remains open; all peripheral instances have codecs.
+
+## LCDIF and audio request checkpoint
+
+AUDIOIN, AUDIOOUT, SPDIF and LCDIF use request-paced DMA.
+Audio preserves FIFO occupancy and sample-event progress; DAC
+priming, ADC collection, SPDIF drain and both word lengths are
+tested. LCDIF respects direction, local gate and COUNT, including
+exact panel readback and unmatched descriptor residue. Audio
+conversion and drain latches are in the portable device components.
+Analog output, upstream clocks, DMA throttle and video FIFO/stream
+timing remain open. Continue USB endpoint and other peripheral
+lifetime details, representative stock validation, and the
+full-machine snapshot container. Desktop scope stays single-model.
 
 ## First desktop checkpoint
 

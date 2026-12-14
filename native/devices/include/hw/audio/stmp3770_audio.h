@@ -30,6 +30,8 @@ struct STMP3770AudioDACState {
     SWVoiceOut* voice;
     qemu_irq irq;
     QEMUTimer* frame_timer;
+    STMP3770DMAState* dma;
+    int dma_channel;
 
     uint32_t ctrl0;
     uint32_t srr;
@@ -45,7 +47,7 @@ struct STMP3770AudioDACState {
     uint32_t lineout;
     uint32_t fifo[STMP3770_AUDIO_FIFO_WORDS];
     uint32_t fifo_count;
-    bool dma_preq;
+    bool dma_preq, converting;
 };
 
 struct STMP3770AudioADCState {
@@ -56,6 +58,8 @@ struct STMP3770AudioADCState {
     SWVoiceIn* voice;
     qemu_irq irq;
     QEMUTimer* frame_timer;
+    STMP3770DMAState* dma;
+    int dma_channel;
 
     uint32_t ctrl0;
     uint32_t srr;
@@ -66,7 +70,7 @@ struct STMP3770AudioADCState {
     uint32_t anaclk;
     uint32_t fifo[STMP3770_AUDIO_FIFO_WORDS];
     uint32_t fifo_count;
-    bool dma_preq;
+    bool dma_preq, dma_draining;
 };
 
 void stmp3770_audio_dac_set_dma(STMP3770AudioDACState* s, STMP3770DMAState* dma, int channel);

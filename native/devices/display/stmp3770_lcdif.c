@@ -118,8 +118,10 @@ static inline bool lcdif_enabled(STMP3770LCDIFState* s) {
 static uint32_t lcdif_status(STMP3770LCDIFState* s) {
     uint32_t status = STAT_RESET_VALUE;
 
-    if (lcdif_enabled(s) && !(s->ctrl0 & CTRL0_READ_WRITEB)) {
-        status |= STAT_DMA_REQ | STAT_TXFIFO_EMPTY;
+    if (lcdif_enabled(s) && ((s->ctrl0 & CTRL0_COUNT_MASK) || (s->ctrl0 & CTRL0_BYPASS_COUNT))) {
+        status |= STAT_DMA_REQ;
+        if (!(s->ctrl0 & CTRL0_READ_WRITEB))
+            status |= STAT_TXFIFO_EMPTY;
     }
     return status;
 }
@@ -536,7 +538,7 @@ static void lcdif_data_shift(STMP3770LCDIFState* s, uint8_t data[4]) {
  * old unbounded functional path, not cycle-accurate streaming.
  */
 static unsigned int lcdif_transfer_words_remaining(STMP3770LCDIFState* s) {
-    if (!(s->ctrl0 & CTRL0_RUN)) {
+    if (!lcdif_enabled(s)) {
         return 0;
     }
     if (s->ctrl0 & CTRL0_BYPASS_COUNT) {
@@ -575,28 +577,6 @@ static unsigned int lcdif_panel_write_packed(STMP3770LCDIFState* s, uint8_t data
     }
 
     lcdif_panel_write(s, packed, packed_len, data_select);
-    return words;
-}
-
-static unsigned int lcdif_panel_write_buffer(STMP3770LCDIFState* s, const uint8_t* buf, size_t len,
-                                             bool data_select) {
-    unsigned int words = 0;
-    unsigned int remaining = lcdif_transfer_words_remaining(s);
-
-    while (len && remaining) {
-        uint8_t data[4] = {0};
-        size_t chunk = MIN(len, sizeof(data));
-        uint8_t valid_bytes = (1U << chunk) - 1;
-
-        memcpy(data, buf, chunk);
-        unsigned int emitted =
-            lcdif_panel_write_packed(s, data, valid_bytes, data_select, remaining);
-        words += emitted;
-        remaining -= emitted;
-        buf += chunk;
-        len -= chunk;
-    }
-
     return words;
 }
 
@@ -663,12 +643,16 @@ static uint64_t lcdif_read(void* opaque, hwaddr offset, unsigned size) {
     case REG_DVICTRL3:
         return s->dvctrl[3];
     case REG_DATA: {
-        uint8_t data[4];
+        uint8_t data[4] = {0};
         uint32_t value = 0;
         unsigned int i;
-
-        lcdif_panel_read_for_fifo(s, data, size);
-        lcdif_consume_data_words(s, (s->ctrl0 & CTRL0_WORD_LENGTH) ? size : DIV_ROUND_UP(size, 2));
+        unsigned int width = (s->ctrl0 & CTRL0_WORD_LENGTH) ? 1 : 2;
+        unsigned int remaining = lcdif_transfer_words_remaining(s);
+        unsigned int actual = MIN(size, (uint64_t)remaining * width);
+        if ((s->ctrl0 & CTRL0_READ_WRITEB) && actual) {
+            lcdif_panel_read_for_fifo(s, data, actual);
+            lcdif_consume_data_words(s, DIV_ROUND_UP(actual, width));
+        }
         for (i = 0; i < size; i++) {
             value |= (uint32_t)data[i] << (i * 8);
         }
@@ -724,9 +708,10 @@ static void lcdif_write(void* opaque, hwaddr offset, uint64_t value, unsigned si
          * Hardware ties CLKGATE to SFTRST: asserting reset automatically
          * gates the clock, so firmware polls CLKGATE after setting SFTRST.
          */
-        if (s->ctrl0 & CTRL0_SFTRST) {
+        if (s->ctrl0 & CTRL0_SFTRST)
             lcdif_soft_reset(s);
-        }
+        else
+            stmp3770_dma_request_channel(s->dma, s->dma_channel);
         return;
     }
 
@@ -749,6 +734,7 @@ static void lcdif_write(void* opaque, hwaddr offset, uint64_t value, unsigned si
         s->ctrl1 = (s->ctrl1 & ~CTRL1_IRQ_MASK) | lcdif_irq_to_ctrl1(s->irq);
         s->irq_en = lcdif_ctrl1_to_irq_en(s->ctrl1);
         lcdif_update_irq(s);
+        stmp3770_dma_request_channel(s->dma, s->dma_channel);
         return;
     }
 
@@ -796,8 +782,10 @@ static void lcdif_write(void* opaque, hwaddr offset, uint64_t value, unsigned si
         for (i = 0; i < size; i++) {
             data[i] = value >> (i * 8);
         }
-        lcdif_consume_data_words(s, lcdif_panel_write_packed(s, data, (1U << size) - 1, data_select,
-                                                             lcdif_transfer_words_remaining(s)));
+        if (!(s->ctrl0 & CTRL0_READ_WRITEB))
+            lcdif_consume_data_words(
+                s, lcdif_panel_write_packed(s, data, (1U << size) - 1, data_select,
+                                            lcdif_transfer_words_remaining(s)));
         break;
     }
     case REG_STAT:
@@ -812,35 +800,59 @@ static void lcdif_write(void* opaque, hwaddr offset, uint64_t value, unsigned si
     }
 }
 
+/* Requests are functional system-bus transactions, not a timed
+ * LCDIF preload FIFO. The four-byte packing/swizzle unit must stay
+ * intact for sparse byte lanes or non-linear swizzle. */
+static size_t lcdif_dma_request(void* opaque, bool to_memory) {
+    STMP3770LCDIFState* s = STMP3770_LCDIF(opaque);
+    unsigned int remaining = lcdif_transfer_words_remaining(s);
+    unsigned int width = (s->ctrl0 & CTRL0_WORD_LENGTH) ? 1 : 2;
+    if (!remaining || to_memory != ((s->ctrl0 & CTRL0_READ_WRITEB) != 0))
+        return 0;
+    if (to_memory ||
+        ((s->ctrl1 & (0xfu << 16)) == (0xfu << 16) && !(s->ctrl0 & CTRL0_DATA_SWIZZLE_MASK)))
+        return MIN((uint64_t)remaining * width, 64u);
+    return 4;
+}
+
 static int stmp3770_lcdif_dma_handler(STMP3770DMAState* dma, int channel, STMP3770DMAEvent event,
                                       void* buf, size_t len, void* opaque) {
     STMP3770LCDIFState* s = STMP3770_LCDIF(opaque);
     STMP3770DMAChannel* ch = &dma->ch[channel];
-    bool data_select;
-
     if (event == STMP3770_DMA_EVENT_PIO) {
         if (ch->num_pio_words > 0) {
             s->dma_pio_ctrl = ch->pio_words[0];
-            s->ctrl0 = (s->ctrl0 & (CTRL0_SFTRST | CTRL0_CLKGATE)) |
-                       (s->dma_pio_ctrl & ~(CTRL0_SFTRST | CTRL0_CLKGATE));
+            uint32_t gates = CTRL0_SFTRST | CTRL0_CLKGATE;
+            lcdif_write(s, REG_CTRL0, (s->ctrl0 & gates) | (s->dma_pio_ctrl & ~gates), 4);
         }
         return ch->num_pio_words * sizeof(uint32_t);
     }
-
-    data_select = (s->dma_pio_ctrl & CTRL0_DATA_SELECT) != 0;
-
-    if (event == STMP3770_DMA_EVENT_DATA_WRITE) {
-        lcdif_consume_data_words(s, lcdif_panel_write_buffer(s, buf, len, data_select));
-        return len;
-    }
-
-    if (event == STMP3770_DMA_EVENT_DATA_READ) {
+    bool to_memory = event == STMP3770_DMA_EVENT_DATA_READ;
+    if (!to_memory && event != STMP3770_DMA_EVENT_DATA_WRITE)
+        return 0;
+    len = MIN(len, lcdif_dma_request(s, to_memory));
+    unsigned int width = (s->ctrl0 & CTRL0_WORD_LENGTH) ? 1 : 2;
+    len -= len % width;
+    if (!len)
+        return 0;
+    if (to_memory) {
         lcdif_panel_read_for_fifo(s, buf, len);
-        lcdif_consume_data_words(s, (s->ctrl0 & CTRL0_WORD_LENGTH) ? len : DIV_ROUND_UP(len, 2));
-        return len;
+        lcdif_consume_data_words(s, len / width);
+        return (int)len;
     }
-
-    return 0;
+    const uint8_t* bytes = buf;
+    size_t done = 0;
+    while (done < len && lcdif_transfer_words_remaining(s)) {
+        uint8_t data[4] = {0};
+        size_t chunk = MIN(len - done, sizeof(data));
+        memcpy(data, bytes + done, chunk);
+        unsigned int words = lcdif_panel_write_packed(s, data, (1u << chunk) - 1,
+                                                      (s->ctrl0 & CTRL0_DATA_SELECT) != 0,
+                                                      lcdif_transfer_words_remaining(s));
+        lcdif_consume_data_words(s, words);
+        done += chunk;
+    }
+    return (int)done;
 }
 
 void stmp3770_lcdif_set_dma(STMP3770LCDIFState* s, STMP3770DMAState* dma, int channel) {
@@ -852,6 +864,7 @@ void stmp3770_lcdif_set_dma(STMP3770LCDIFState* s, STMP3770DMAState* dma, int ch
     }
 
     stmp3770_dma_set_channel_handler(dma, channel, stmp3770_lcdif_dma_handler, s);
+    stmp3770_dma_set_channel_request(dma, channel, lcdif_dma_request);
 }
 
 void stmp3770_lcdif_set_pinctrl(STMP3770LCDIFState* s, STMP3770PINCTRLState* pinctrl) {

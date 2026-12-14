@@ -1,7 +1,8 @@
 import pytest
-from framework.constants import APBX_BASE, ICOLL_BASE
+from framework.constants import APBX_BASE, AUDIOADC_BASE, ICOLL_BASE, SPDIF_BASE
 from helpers.dma import (
     DMA_CHAIN,
+    DMA_CMD_DMA_READ,
     DMA_CMD_DMA_SENSE,
     DMA_CMD_DMA_WRITE,
     DMA_IRQONCMPLT,
@@ -12,47 +13,44 @@ from helpers.dma import (
 
 @pytest.mark.asyncio
 async def test_apbx_dma_64k_and_ahb_error_contract(machine):
-    """APBX DMA 64 KiB and AHB error contract"""
-    apbx_ch2_nxtcmdar = APBX_BASE + 0x130
-    apbx_ch2_cmd = APBX_BASE + 0x140
-    apbx_ch2_bar = APBX_BASE + 0x150
-    apbx_ch2_sema = APBX_BASE + 0x160
+    """Capture real timed ADC words; exercise the SPDIF bus-error route."""
+    nxt, cmd_reg, bar_reg, sema = (APBX_BASE + off for off in (0x50, 0x60, 0x70, 0x80))
+    await machine.writel(APBX_BASE + 8, 0xC0000000)
+    await machine.writel(AUDIOADC_BASE + 8, 0xC0000000)
+    await machine.writel(AUDIOADC_BASE + 0x20, 0x10180000)
+    ok_descriptor, test_bar = 0x500, 0x10000
+    await write_descriptor(machine, ok_descriptor, 0, DMA_SEMAPHORE | DMA_CMD_DMA_WRITE, test_bar)
+    for offset in (-4, 0, 0x8000, 0xFFFC):
+        await machine.writel(test_bar + offset, 0xDEADBEEF)
+    await machine.writel(nxt, ok_descriptor)
+    await machine.writel(sema, 1)
+    assert await machine.readl(test_bar) == 0xDEADBEEF
+    await machine.writel(AUDIOADC_BASE, 1)
+    # 16384 words, two words per 32-us frame; batches of eight words.
+    await machine.clock_step(8192 * 32000 - 1)
+    assert await machine.readl(sema) == 1 << 16
+    assert await machine.readl(APBX_BASE + 0xA0) == 0x00200020
+    assert await machine.readl(test_bar + 0xFFFC) == 0xDEADBEEF
+    await machine.clock_step(1)
+    assert await machine.readl(sema) == 0
+    for offset in (0, 0x8000, 0xFFFC):
+        assert await machine.readl(test_bar + offset) == 0
+    assert await machine.readl(test_bar - 4) == 0xDEADBEEF
+    assert await machine.readl(bar_reg) == test_bar
+    assert await machine.readl(cmd_reg) & 0xFFFF == 0x41
 
-    await machine.writel(APBX_BASE + 0x008, 0xC0000000)
-
-    ok_descriptor = 0x00000500
-    await write_descriptor(machine, ok_descriptor, 0, DMA_SEMAPHORE | DMA_CMD_DMA_WRITE, 0x00010000)
-
-    await machine.writel(0x00010000, 0xDEADBEEF)
-    await machine.writel(apbx_ch2_nxtcmdar, ok_descriptor)
-    await machine.writel(apbx_ch2_sema, 1)
-    value = await machine.readl(0x00010000)
-    assert value == 0, (
-        f"APBX XFER_COUNT=0 must transfer 64 KiB bytes to the byte address in BAR: got 0x{value:x}"
-    )
-    bar = await machine.readl(apbx_ch2_bar)
-    assert bar == 0x00010000, (
-        f"APBX CH2 BAR must reflect the loaded descriptor buffer address: got 0x{bar:x}"
-    )
-    cmd = await machine.readl(apbx_ch2_cmd)
-    assert (cmd & 0x0000FFFF) == 0x41, (
-        f"APBX CH2 CMD must preserve the loaded descriptor command word: got 0x{cmd:x}"
-    )
-
-    err_descriptor = 0x00000510
-    await write_descriptor(
-        machine, err_descriptor, 0, DMA_SEMAPHORE | DMA_CMD_DMA_WRITE, 0xDEAD0000
-    )
-    await machine.writel(apbx_ch2_nxtcmdar, err_descriptor)
-    await machine.writel(apbx_ch2_sema, 1)
+    # SPDIF is a transmitter. A memory-to-peripheral read of an invalid
+    # address must still raise channel 2's actual AHB error and IRQ.
+    await machine.writel(SPDIF_BASE + 8, 0xC0000000)
+    await machine.writel(SPDIF_BASE, 1)
+    err_descriptor = 0x510
+    await write_descriptor(machine, err_descriptor, 0, DMA_SEMAPHORE | DMA_CMD_DMA_READ, 0xDEAD0000)
+    await machine.writel(APBX_BASE + 0x130, err_descriptor)
+    await machine.writel(APBX_BASE + 0x160, 1)
     ctrl1 = await machine.readl(APBX_BASE + 0x010)
-    assert (ctrl1 & (1 << 18)) == (1 << 18), (
-        f"APBX CH2 AHB_ERROR_IRQ status must be set on a bus error: ctrl1=0x{ctrl1:x}"
-    )
+    assert ctrl1 & (1 << 18), "APBX CH2 must report the AHB bus error"
     raw = await machine.readl(ICOLL_BASE + 0x040)
-    assert (raw & (1 << 9)) != 0, (
-        f"APBX CH2 AHB error must assert the SPDIF_DMA ICOLL source (raw bit 9): raw=0x{raw:x}"
-    )
+    assert raw & (1 << 9), "SPDIF_DMA ICOLL source must assert"
 
 
 @pytest.mark.asyncio

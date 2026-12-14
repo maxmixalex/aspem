@@ -35,7 +35,7 @@ async def test_audioout_register_contract(machine):
     )
 
     masks = [
-        [0x000, 0x3FFFFFFF, 0x001F7733, "CTRL"],
+        [0x000, 0x3FFFFFFF, 0x001F7373, "CTRL"],
         [0x020, 0xFFFFFFFF, 0xF71F1FFF, "DACSRR"],
         [0x030, 0xFFFFFFFF, 0x03FF01FF, "DACVOLUME"],
         [0x040, 0xFFFFFFFF, 0x80000F01, "DACDEBUG"],
@@ -281,3 +281,90 @@ async def test_audioin_fifo_and_dma_contract(machine):
     assert ((await machine.readl(AUDIOADC_BASE + 0x000)) & 8) != 0, (
         "AUDIOIN must raise FIFO_UNDERFLOW_IRQ when the FIFO is read empty"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("word_length", "frames"), [(0, 2), (1 << 6, 4)])
+async def test_audioout_dma_refills_only_freed_words(machine, word_length, frames):
+    desc, buf = 0x500, 0x1000
+    sema, residue = APBX_BASE + 0xF0, APBX_BASE + 0x110
+    await machine.writel(AUDIODAC_BASE + 8, 0xC0000000)
+    # Exactly 32 us per frame with the current SRC clock model.
+    await machine.writel(AUDIODAC_BASE + 0x20, 0x10180000)
+    await machine.writel(APBX_BASE + 8, 0xC0000000)
+    for i in range(12):
+        await machine.writel(buf + 4 * i, 0xA0000000 + i)
+    # Queue before RUN; data must not enter FIFO while stopped.
+    await write_descriptor(machine, desc, 0, (48 << 16) | 0x4A, buf)
+    await machine.writel(APBX_BASE + 0xC0, desc)
+    await machine.writel(sema, 1)
+    assert await machine.readl(residue) == (48 << 16) | 48
+    await machine.clock_step(100_000)
+    assert await machine.readl(residue) == (48 << 16) | 48
+    await machine.writel(AUDIODAC_BASE, 3 | word_length)
+    assert await machine.readl(residue) == (16 << 16) | 16
+    assert not (await machine.readl(AUDIODAC_BASE + 0x40)) & 1
+    await machine.clock_step(32_000 - 1)
+    assert await machine.readl(residue) == (16 << 16) | 16
+    await machine.clock_step(1)
+    left = 16 - (4 if word_length else 8)
+    assert await machine.readl(residue) == (left << 16) | left
+    await machine.writel(AUDIODAC_BASE + 4, 1 << 30)
+    await machine.clock_step(1_000_000)
+    assert await machine.readl(residue) == (left << 16) | left
+    await machine.writel(AUDIODAC_BASE + 8, 1 << 30)
+    await machine.clock_step((frames - 1) * 32_000)
+    assert await machine.readl(sema) == await machine.readl(residue) == 0
+    assert await machine.readl(APBX_BASE + 0x10) & (1 << 1)
+    assert not (await machine.readl(AUDIODAC_BASE)) & 0xC
+
+
+@pytest.mark.asyncio
+async def test_audioout_requires_initial_fifo_fill(machine):
+    await machine.writel(AUDIODAC_BASE + 8, 0xC0000000)
+    await machine.writel(AUDIODAC_BASE + 0x20, 0x10180000)
+    await machine.writel(AUDIODAC_BASE, 3)
+    for i in range(7):
+        await machine.writel(AUDIODAC_BASE + 0xF0, i)
+    await machine.clock_step(1_000_000)
+    assert not (await machine.readl(AUDIODAC_BASE)) & 8
+    await machine.writel(AUDIODAC_BASE + 0xF0, 7)
+    await machine.clock_step(5 * 32_000 - 1)
+    assert not (await machine.readl(AUDIODAC_BASE)) & 8
+    await machine.clock_step(1)
+    assert await machine.readl(AUDIODAC_BASE) & 8
+
+
+@pytest.mark.asyncio
+async def test_audioin_dma_waits_for_real_fifo_and_retains_suffix(machine):
+    desc, buf = 0x500, 0x1000
+    sema, residue = APBX_BASE + 0x80, APBX_BASE + 0xA0
+    await machine.writel(AUDIOADC_BASE + 8, 0xC0000000)
+    await machine.writel(AUDIOADC_BASE + 0x20, 0x10180000)
+    await machine.writel(APBX_BASE + 8, 0xC0000000)
+    for i in range(13):
+        await machine.writel(buf + 4 * i, 0xCCCCCCCC)
+    await write_descriptor(machine, desc, 0, (48 << 16) | 0x49, buf)
+    await machine.writel(APBX_BASE + 0x50, desc)
+    await machine.writel(sema, 1)
+    assert await machine.readl(buf) == 0xCCCCCCCC
+    await machine.writel(AUDIOADC_BASE, 3)
+    await machine.clock_step(4 * 32_000 - 1)
+    assert await machine.readl(residue) == (48 << 16) | 48
+    assert await machine.readl(buf) == 0xCCCCCCCC
+    await machine.clock_step(1)
+    assert await machine.readl(residue) == (16 << 16) | 16
+    for i in range(8):
+        assert await machine.readl(buf + 4 * i) == 0
+    assert await machine.readl(buf + 32) == 0xCCCCCCCC
+    await machine.writel(APBX_BASE + 4, 1)
+    await machine.clock_step(4 * 32_000)
+    assert await machine.readl(residue) == (16 << 16) | 16
+    assert await machine.readl(buf + 32) == 0xCCCCCCCC
+    await machine.writel(APBX_BASE + 8, 1)
+    assert await machine.readl(sema) == await machine.readl(residue) == 0
+    for i in range(12):
+        assert await machine.readl(buf + 4 * i) == 0
+    assert await machine.readl(buf + 48) == 0xCCCCCCCC
+    assert not (await machine.readl(AUDIOADC_BASE)) & 0xC
+    assert await machine.readl(APBX_BASE + 0x10) & 1

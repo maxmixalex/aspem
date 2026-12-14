@@ -1,5 +1,12 @@
 import pytest
-from framework.constants import APBH_BASE, CLKCTRL_BASE, GPMI_BASE, ICOLL_BASE, SRAM_BASE
+from framework.constants import (
+    APBH_BASE,
+    CLKCTRL_BASE,
+    GPMI_BASE,
+    ICOLL_BASE,
+    LCDIF_BASE,
+    SRAM_BASE,
+)
 from helpers.dma import (
     DMA_CHAIN,
     DMA_CMD_DMA_WRITE,
@@ -267,16 +274,26 @@ async def test_apbh_dma_64k_and_ahb_error_contract(machine):
     await machine.writel(APBH_BASE + 0x008, 0xC0000000)
 
     ok_descriptor = 0x00000500
-    test_bar = 0x00018000
+    test_bar = 0x00010000
     await write_descriptor(machine, ok_descriptor, 0, DMA_SEMAPHORE | DMA_CMD_DMA_WRITE, test_bar)
 
+    # An actual LCDIF read in 16-bit mode: 32768 panel words = 64 KiB.
+    await machine.writel(LCDIF_BASE + 8, 0xC0000000)
+    await machine.writel(LCDIF_BASE, 0x00030001)
+    await machine.writeb(LCDIF_BASE + 0xB0, 0xDB)
+    await machine.writel(LCDIF_BASE, 0x20018000)
+    await machine.writel(test_bar - 4, 0xDEADBEEF)
     await machine.writel(test_bar, 0xDEADBEEF)
+    await machine.writel(test_bar + 0xFFFC, 0xDEADBEEF)
     await machine.writel(apbh_ch0_nxt, ok_descriptor)
     await machine.writel(apbh_ch0_sema, 1)
     value = await machine.readl(test_bar)
-    assert value == 0, (
+    assert value == 0x80808080, (
         f"APBH CH0 XFER_COUNT=0 must transfer 64 KiB bytes to the byte address in BAR: got 0x{value:x}"
     )
+    assert await machine.readl(test_bar + 0xFFFC) == 0x80808080
+    assert await machine.readl(test_bar - 4) == 0xDEADBEEF
+    assert await machine.readl(apbh_ch0_sema) == 0
     bar = await machine.readl(apbh_ch0_bar)
     assert bar == test_bar, (
         f"APBH CH0 BAR must reflect the loaded descriptor buffer address: got 0x{bar:x}"
@@ -290,6 +307,7 @@ async def test_apbh_dma_64k_and_ahb_error_contract(machine):
     await write_descriptor(
         machine, err_descriptor, 0, DMA_SEMAPHORE | DMA_CMD_DMA_WRITE, 0xDEAD0000
     )
+    await machine.writel(LCDIF_BASE, 0x20010001)
     await machine.writel(apbh_ch0_nxt, err_descriptor)
     await machine.writel(apbh_ch0_sema, 1)
     ctrl1 = await machine.readl(APBH_BASE + 0x010)

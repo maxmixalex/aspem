@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "machine_internal.h"
 #include "device_state.h"
+#include "hw/audio/stmp3770_audio.h"
 #include "hw/block/stmp3770_gpmi.h"
 #include "hw/i2c/stmp3770_i2c.h"
 #include "hw/rtc/stmp3770_rtc.h"
@@ -539,6 +540,49 @@ static void test_dma_usb_lcd_continuation(void) {
     aspem_machine_destroy(b);
     aspem_machine_destroy(a);
 }
+static void test_audio_dma_fork(void) {
+    NativeMachine* a = aspem_machine_create(NULL);
+    check(a != NULL, "audio DMA fixture");
+    const uint32_t dac = 0x80048000, apbx = 0x80024000;
+    const uint32_t desc = 0x500, data = 0x1000;
+    wr(a, dac + 8, 0xc0000000);
+    wr(a, dac + 0x20, 0x10180000);
+    wr(a, apbx + 8, 0xc0000000);
+    for (unsigned i = 0; i < 12; ++i)
+        wr(a, data + i * 4, 0xabcd0000 + i);
+    wr(a, desc, 0);
+    wr(a, desc + 4, (48u << 16) | 0x4a);
+    wr(a, desc + 8, data);
+    wr(a, apbx + 0xc0, desc);
+    wr(a, apbx + 0xf0, 1);
+    wr(a, dac, 3);
+    check(rd(a, apbx + 0x110) == 0x00100010, "initial DAC FIFO fill");
+    check(aspem_machine_advance(a, 16000), "partial first audio frame");
+    NativeMachine* b = aspem_machine_fork(a);
+    check(b != NULL, "fork in-flight DAC descriptor");
+    wr(b, data + 10 * 4, 0xdeadbeef);
+    for (unsigned branch = 0; branch < 2; ++branch) {
+        NativeMachine* m = branch ? b : a;
+        check(aspem_machine_advance(m, 15999), "before first DAC event");
+        check(rd(m, apbx + 0x110) == 0x00100010, "first refill not early");
+        check(aspem_machine_advance(m, 1), "first DAC event");
+        check(rd(m, apbx + 0x110) == 0x00080008, "first DAC refill");
+        check(aspem_machine_advance(m, 32000), "second DAC event");
+        check(rd(m, apbx + 0xf0) == 0 && rd(m, apbx + 0x110) == 0, "all twelve DMA words accepted");
+        STMP3770AudioDACState* audio = NULL;
+        for (unsigned i = 0; i < m->device_count; ++i)
+            if (m->devices[i]->base == dac)
+                audio = STMP3770_AUDIO_DAC(m->devices[i]);
+        check(audio && audio->converting && audio->fifo_count == 8,
+              "DAC retains eight queued words");
+        for (unsigned i = 0; i < 8; ++i)
+            check(audio->fifo[i] == (branch && i == 6 ? 0xdeadbeef : 0xabcd0004 + i),
+                  "exact ordered data after independent DMA refill");
+        check(!(rd(m, dac) & 0xc), "no fabricated FIFO error");
+    }
+    aspem_machine_destroy(b);
+    aspem_machine_destroy(a);
+}
 int main(void) {
     Fixture a, b;
     init(&a);
@@ -636,6 +680,7 @@ int main(void) {
     test_portable_device_components();
     test_gpmi_portable_component();
     test_dma_usb_lcd_continuation();
+    test_audio_dma_fork();
     puts("PASS: scheduler codec, rational phase, tie ordering, gate and powered-off deadlines");
     return 0;
 }

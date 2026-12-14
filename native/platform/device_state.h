@@ -17,12 +17,14 @@ typedef struct NativeStateBlob {
 /* Explicit guest-field declarations; no struct padding or pointer values
  * enter the wire format. Arrays encode their elements in index order.
  * Exact-width integer fields (including signed ones) use their bit pattern. */
-#define NS_FIELD(T, m, K, S) {offsetof(T, m), sizeof(((T*)0)->m) / sizeof(S), K}
+/* clang-format off */
+#define NS_FIELD(T, m, kind, scalar) {offsetof(T, m), sizeof(((T*)0)->m) / sizeof(scalar), kind}
 #define NS_BYTE(T, m) NS_FIELD(T, m, NS_U8, uint8_t)
 #define NS_HALF(T, m) NS_FIELD(T, m, NS_U16, uint16_t)
 #define NS_WORD(T, m) NS_FIELD(T, m, NS_U32, uint32_t)
 #define NS_LONG(T, m) NS_FIELD(T, m, NS_U64, uint64_t)
 #define NS_FLAG(T, m) NS_FIELD(T, m, NS_BOOL, bool)
+/* clang-format on */
 
 bool native_device_copy_fields(DeviceState* dst, const DeviceState* src);
 size_t native_device_state_size(const DeviceState* device);

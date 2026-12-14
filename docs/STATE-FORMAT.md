@@ -206,3 +206,11 @@ an exact in-progress program deadline and independently committed page.
 This changes the GPMI component schema to version 3 and changes scheduler
 topology. DMA stays at schema version 2. Old mismatched components must
 be rejected; no full snapshot container is exposed yet.
+
+## Audio component schema v2
+
+AUDIOOUT includes the initial conversion-start latch; AUDIOIN includes
+the active FIFO-drain request latch. SPDIF includes its consecutive
+empty-frame counter. These guest fields are shared by fork and state
+encoding; DMA connections remain realized host links. Frame deadlines
+remain in the scheduler. All three schemas are version 2.

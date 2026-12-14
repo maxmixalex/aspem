@@ -73,6 +73,7 @@ struct STMP3770SPDIFState {
     bool converting;
     bool end_xfer;
     bool dma_preq;
+    uint8_t empty_frames;
 };
 
 static uint32_t spdif_fifo_capacity(const STMP3770SPDIFState* s) {
@@ -110,7 +111,7 @@ static uint32_t spdif_sample_rate(const STMP3770SPDIFState* s) {
 static void spdif_update_timer(STMP3770SPDIFState* s) {
     uint64_t period;
 
-    if (!(s->ctrl & CTRL_RUN) || (s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) || !s->converting) {
+    if ((s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) || !s->converting) {
         timer_del(s->frame_timer);
         return;
     }
@@ -126,23 +127,30 @@ static void spdif_frame_tick(void* opaque) {
     STMP3770SPDIFState* s = opaque;
     uint32_t frame = spdif_frame_words(s);
 
-    if (!(s->ctrl & CTRL_RUN) || !s->converting) {
+    if ((s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) || !s->converting)
         return;
-    }
-    if (s->fifo_count >= frame) {
+    bool running = (s->ctrl & CTRL_RUN) != 0;
+    if (!running)
+        frame = MIN(frame, s->fifo_count);
+    if (frame && s->fifo_count >= frame) {
         s->fifo_count -= frame;
         memmove(s->fifo, s->fifo + frame, s->fifo_count * sizeof(uint32_t));
-        /* Each freed word space toggles the DMA request line. */
         s->dma_preq = !s->dma_preq;
-    } else {
-        /*
-         * Empty frame while transmitting: PDF sends the last sample for
-         * four frames before muting; the underflow status is raised on
-         * the first empty frame here (the analog stream is not modeled).
-         */
-        s->ctrl |= CTRL_FIFO_UNDERFLOW_IRQ;
+        s->empty_frames = 0;
+    } else if (running) {
+        /* Figure 125: four consecutive empty frames before underflow. */
+        if (s->empty_frames < 4)
+            ++s->empty_frames;
+        if (s->empty_frames == 4)
+            s->ctrl |= CTRL_FIFO_UNDERFLOW_IRQ;
+    }
+    if (!running && !s->fifo_count) {
+        s->end_xfer = true;
+        s->converting = false;
+        s->empty_frames = 0;
     }
     spdif_update_irq(s);
+    stmp3770_dma_request_channel(s->dma, s->dma_channel);
     spdif_update_timer(s);
 }
 
@@ -154,6 +162,7 @@ static void spdif_reset_registers(STMP3770SPDIFState* s) {
     s->converting = false;
     s->end_xfer = false;
     s->dma_preq = false;
+    s->empty_frames = 0;
     spdif_update_irq(s);
     spdif_update_timer(s);
 }
@@ -190,7 +199,7 @@ static void spdif_fifo_push(STMP3770SPDIFState* s, uint32_t value) {
         return;
     }
     s->fifo[s->fifo_count++] = value;
-    if ((s->ctrl & CTRL_RUN) && s->fifo_count == spdif_fifo_capacity(s)) {
+    if (!s->converting && (s->ctrl & CTRL_RUN) && s->fifo_count == spdif_fifo_capacity(s)) {
         /* PDF: conversion begins when the FIFO is filled. */
         s->converting = true;
         s->end_xfer = false;
@@ -262,13 +271,19 @@ static void spdif_write(void* opaque, hwaddr offset, uint64_t value, unsigned si
             return;
         }
         if ((s->ctrl ^ old_ctrl) & CTRL_RUN) {
+            s->empty_frames = 0;
             if (s->ctrl & CTRL_RUN) {
                 s->end_xfer = false;
-                if (s->fifo_count == spdif_fifo_capacity(s)) {
+                if (s->fifo_count >= spdif_fifo_capacity(s))
                     s->converting = true;
-                }
-            } else if (s->fifo_count == 0 && s->converting) {
-                s->end_xfer = true;
+            } else if ((s->ctrl & CTRL_WAIT_END_XFER) && s->fifo_count) {
+                /* RUN is clear; allow queued words to drain, but do not
+                 * admit new DMA data. */
+                s->converting = true;
+            } else {
+                /* A RUN pulse before conversion starts is not a
+                 * completed transmission. */
+                s->end_xfer = s->converting || s->fifo_count != 0;
                 s->converting = false;
             }
         }
@@ -277,6 +292,7 @@ static void spdif_write(void* opaque, hwaddr offset, uint64_t value, unsigned si
         }
         spdif_update_irq(s);
         spdif_update_timer(s);
+        stmp3770_dma_request_channel(s->dma, s->dma_channel);
         return;
     case REG_STAT:
     case REG_DEBUG:
@@ -325,12 +341,23 @@ static int stmp3770_spdif_dma_handler(STMP3770DMAState* dma, int channel, STMP37
         return (int)len;
     }
     if (event == STMP3770_DMA_EVENT_DATA_WRITE) {
-        for (i = 0; i + 4 <= len; i += 4) {
-            spdif_fifo_push(s, pio[i / 4]);
-        }
+        const uint8_t* bytes = buf;
+        for (i = 0; i + 4 <= len && s->fifo_count < spdif_fifo_capacity(s) &&
+                    (s->ctrl & CTRL_RUN) && !(s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE));
+             i += 4)
+            spdif_fifo_push(s, ldl_le_p(bytes + i));
         return (int)i;
     }
     return 0;
+}
+
+static size_t spdif_dma_request(void* opaque, bool to_memory) {
+    STMP3770SPDIFState* s = STMP3770_SPDIF(opaque);
+    uint32_t capacity = spdif_fifo_capacity(s);
+    if (to_memory || !(s->ctrl & CTRL_RUN) || (s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) ||
+        s->fifo_count >= capacity)
+        return 0;
+    return (capacity - s->fifo_count) * sizeof(uint32_t);
 }
 
 void stmp3770_spdif_set_dma(STMP3770SPDIFState* s, STMP3770DMAState* dma, int channel) {
@@ -341,6 +368,7 @@ void stmp3770_spdif_set_dma(STMP3770SPDIFState* s, STMP3770DMAState* dma, int ch
         return;
     }
     stmp3770_dma_set_channel_handler(dma, channel, stmp3770_spdif_dma_handler, s);
+    stmp3770_dma_set_channel_request(dma, channel, spdif_dma_request);
 }
 
 static void spdif_reset(DeviceState* dev) {
@@ -360,14 +388,15 @@ static void spdif_realize(DeviceState* dev, Error** errp) {
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
 static const NativeStateField spdif_state_fields[] = {
-    NS_WORD(STMP3770SPDIFState, ctrl),       NS_WORD(STMP3770SPDIFState, framectrl),
-    NS_WORD(STMP3770SPDIFState, srr),        NS_WORD(STMP3770SPDIFState, fifo),
-    NS_WORD(STMP3770SPDIFState, fifo_count), NS_FLAG(STMP3770SPDIFState, converting),
-    NS_FLAG(STMP3770SPDIFState, end_xfer),   NS_FLAG(STMP3770SPDIFState, dma_preq),
+    NS_WORD(STMP3770SPDIFState, ctrl),         NS_WORD(STMP3770SPDIFState, framectrl),
+    NS_WORD(STMP3770SPDIFState, srr),          NS_WORD(STMP3770SPDIFState, fifo),
+    NS_WORD(STMP3770SPDIFState, fifo_count),   NS_FLAG(STMP3770SPDIFState, converting),
+    NS_FLAG(STMP3770SPDIFState, end_xfer),     NS_FLAG(STMP3770SPDIFState, dma_preq),
+    NS_BYTE(STMP3770SPDIFState, empty_frames),
 };
 static bool validate_spdif_state(const DeviceState* device) {
     const STMP3770SPDIFState* s = (const STMP3770SPDIFState*)device;
-    return s->fifo_count <= ARRAY_SIZE(s->fifo);
+    return s->fifo_count <= ARRAY_SIZE(s->fifo) && s->empty_frames <= 4;
 }
 
 const NativeDeviceType native_type_stmp3770_spdif = {
@@ -382,6 +411,6 @@ const NativeDeviceType native_type_stmp3770_spdif = {
     .copy_state = native_device_copy_fields,
     .state_fields = spdif_state_fields,
     .state_field_count = ARRAY_SIZE(spdif_state_fields),
-    .state_version = 1,
+    .state_version = 2,
     .validate_state = validate_spdif_state,
 };

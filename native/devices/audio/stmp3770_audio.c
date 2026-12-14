@@ -64,7 +64,7 @@
 #define CTRL_SFTRST (1U << 31)
 #define CTRL_IRQ_STATUS_BITS (CTRL_FIFO_UNDERFLOW_IRQ | CTRL_FIFO_OVERFLOW_IRQ)
 
-#define DAC_CTRL_WRITABLE_MASK 0xc01f773fU
+#define DAC_CTRL_WRITABLE_MASK 0xc01f737fU
 #define DAC_CTRL_RESET 0xc0000000U
 #define ADC_CTRL_WRITABLE_MASK 0xc01f07ffU
 #define ADC_CTRL_RESET 0xc00000c0U
@@ -168,7 +168,7 @@ static void audio_dac_update_irq(STMP3770AudioDACState* s) {
 }
 
 static void audio_dac_update_timer(STMP3770AudioDACState* s) {
-    if (!s->frame_timer || !(s->ctrl0 & CTRL_RUN) || audio_dac_gated(s)) {
+    if (!s->frame_timer || !(s->ctrl0 & CTRL_RUN) || !s->converting || audio_dac_gated(s)) {
         if (s->frame_timer) {
             timer_del(s->frame_timer);
         }
@@ -182,7 +182,7 @@ static void audio_dac_frame_tick(void* opaque) {
     STMP3770AudioDACState* s = opaque;
     uint32_t frame = audio_dac_frame_words(s);
 
-    if (!(s->ctrl0 & CTRL_RUN) || audio_dac_gated(s)) {
+    if (!(s->ctrl0 & CTRL_RUN) || !s->converting || audio_dac_gated(s)) {
         return;
     }
     if (s->fifo_count >= frame) {
@@ -206,6 +206,7 @@ static void audio_dac_frame_tick(void* opaque) {
         s->ctrl0 |= CTRL_FIFO_UNDERFLOW_IRQ;
     }
     audio_dac_update_irq(s);
+    stmp3770_dma_request_channel(s->dma, s->dma_channel);
     audio_dac_update_timer(s);
 }
 
@@ -219,6 +220,12 @@ static void audio_dac_fifo_push(STMP3770AudioDACState* s, uint32_t value) {
         return;
     }
     s->fifo[s->fifo_count++] = value;
+    /* Conversion begins only after the initial eight-word fill. Once
+     * started, a temporarily empty FIFO can report underflow. */
+    if (!s->converting && (s->ctrl0 & CTRL_RUN) && s->fifo_count == STMP3770_AUDIO_FIFO_WORDS) {
+        s->converting = true;
+        audio_dac_update_timer(s);
+    }
 }
 
 static void audio_dac_reset_digital(STMP3770AudioDACState* s) {
@@ -229,6 +236,7 @@ static void audio_dac_reset_digital(STMP3770AudioDACState* s) {
     s->bistctrl = 0;
     s->fifo_count = 0;
     s->dma_preq = false;
+    s->converting = false;
     if (s->voice) {
         AUD_set_active_out(s->voice, false);
     }
@@ -337,12 +345,16 @@ static void audio_dac_write(void* opaque, hwaddr offset, uint64_t value, unsigne
         if ((old_ctrl & CTRL_RUN) && !(s->ctrl0 & CTRL_RUN)) {
             /* PDF Table 991: clearing RUN also sets CLKGATE. */
             s->ctrl0 |= CTRL_CLKGATE;
+            s->converting = false;
         }
+        if ((s->ctrl0 & CTRL_RUN) && s->fifo_count == STMP3770_AUDIO_FIFO_WORDS)
+            s->converting = true;
         if (s->voice) {
             AUD_set_active_out(s->voice, (s->ctrl0 & CTRL_RUN) && !audio_dac_gated(s));
         }
         audio_dac_update_irq(s);
         audio_dac_update_timer(s);
+        stmp3770_dma_request_channel(s->dma, s->dma_channel);
         return;
     case REG_STAT:
     case REG_DAC_RESERVED:
@@ -425,19 +437,31 @@ static int stmp3770_audio_dac_dma_handler(STMP3770DMAState* dma, int channel,
         return (int)len;
     }
     if (event == STMP3770_DMA_EVENT_DATA_WRITE) {
-        for (i = 0; i + 4 <= len; i += 4) {
-            audio_dac_fifo_push(s, pio[i / 4]);
-        }
+        const uint8_t* bytes = buf;
+        for (i = 0; i + 4 <= len && s->fifo_count < STMP3770_AUDIO_FIFO_WORDS &&
+                    !audio_dac_gated(s) && (s->ctrl0 & CTRL_RUN);
+             i += 4)
+            audio_dac_fifo_push(s, ldl_le_p(bytes + i));
         return (int)i;
     }
     return 0;
 }
 
+static size_t audio_dac_dma_request(void* opaque, bool to_memory) {
+    STMP3770AudioDACState* s = STMP3770_AUDIO_DAC(opaque);
+    if (to_memory || audio_dac_gated(s) || !(s->ctrl0 & CTRL_RUN))
+        return 0;
+    return (STMP3770_AUDIO_FIFO_WORDS - s->fifo_count) * sizeof(uint32_t);
+}
+
 void stmp3770_audio_dac_set_dma(STMP3770AudioDACState* s, STMP3770DMAState* dma, int channel) {
+    s->dma = dma;
+    s->dma_channel = channel;
     if (!dma) {
         return;
     }
     stmp3770_dma_set_channel_handler(dma, channel, stmp3770_audio_dac_dma_handler, s);
+    stmp3770_dma_set_channel_request(dma, channel, audio_dac_dma_request);
 }
 
 static void audio_dac_reset(DeviceState* dev) {
@@ -524,9 +548,11 @@ static void audio_adc_frame_tick(void* opaque) {
         /* PDF: a DMA service request issues once 8 words are collected. */
         if (s->fifo_count == STMP3770_AUDIO_FIFO_WORDS) {
             s->dma_preq = !s->dma_preq;
+            s->dma_draining = true;
         }
     }
     audio_adc_update_irq(s);
+    stmp3770_dma_request_channel(s->dma, s->dma_channel);
     audio_adc_update_timer(s);
 }
 
@@ -539,6 +565,8 @@ static bool audio_adc_fifo_pop(STMP3770AudioADCState* s, uint32_t* value) {
     *value = s->fifo[0];
     s->fifo_count--;
     memmove(s->fifo, s->fifo + 1, s->fifo_count * sizeof(uint32_t));
+    if (!s->fifo_count)
+        s->dma_draining = false;
     return true;
 }
 
@@ -549,6 +577,7 @@ static void audio_adc_reset_digital(STMP3770AudioADCState* s) {
     s->debug = 0;
     s->fifo_count = 0;
     s->dma_preq = false;
+    s->dma_draining = false;
     if (s->voice) {
         AUD_set_active_in(s->voice, false);
     }
@@ -648,6 +677,7 @@ static void audio_adc_write(void* opaque, hwaddr offset, uint64_t value, unsigne
         }
         audio_adc_update_irq(s);
         audio_adc_update_timer(s);
+        stmp3770_dma_request_channel(s->dma, s->dma_channel);
         return;
     case REG_STAT:
     case REG_ADC_DATA:
@@ -708,7 +738,7 @@ static int stmp3770_audio_adc_dma_handler(STMP3770DMAState* dma, int channel,
     if (event == STMP3770_DMA_EVENT_DATA_READ) {
         uint8_t* dst = (uint8_t*)buf;
 
-        for (i = 0; i + 4 <= len; i += 4) {
+        for (i = 0; i + 4 <= len && s->fifo_count && !audio_adc_gated(s); i += 4) {
             if (!audio_adc_fifo_pop(s, &word)) {
                 break;
             }
@@ -722,11 +752,23 @@ static int stmp3770_audio_adc_dma_handler(STMP3770DMAState* dma, int channel,
     return 0;
 }
 
+/* An eight-word collection starts a service request; retain the
+ * available words until drained, including a short descriptor boundary. */
+static size_t audio_adc_dma_request(void* opaque, bool to_memory) {
+    STMP3770AudioADCState* s = STMP3770_AUDIO_ADC(opaque);
+    if (!to_memory || audio_adc_gated(s) || !(s->ctrl0 & CTRL_RUN) || !s->dma_draining)
+        return 0;
+    return s->fifo_count * sizeof(uint32_t);
+}
+
 void stmp3770_audio_adc_set_dma(STMP3770AudioADCState* s, STMP3770DMAState* dma, int channel) {
+    s->dma = dma;
+    s->dma_channel = channel;
     if (!dma) {
         return;
     }
     stmp3770_dma_set_channel_handler(dma, channel, stmp3770_audio_adc_dma_handler, s);
+    stmp3770_dma_set_channel_request(dma, channel, audio_adc_dma_request);
 }
 
 static void audio_adc_reset(DeviceState* dev) {
@@ -770,7 +812,7 @@ static const NativeStateField audiodac_state_fields[] = {
     NS_WORD(STMP3770AudioDACState, test),     NS_WORD(STMP3770AudioDACState, bistctrl),
     NS_WORD(STMP3770AudioDACState, anaclk),   NS_WORD(STMP3770AudioDACState, lineout),
     NS_WORD(STMP3770AudioDACState, fifo),     NS_WORD(STMP3770AudioDACState, fifo_count),
-    NS_FLAG(STMP3770AudioDACState, dma_preq),
+    NS_FLAG(STMP3770AudioDACState, dma_preq), NS_FLAG(STMP3770AudioDACState, converting),
 };
 static bool validate_audiodac_state(const DeviceState* device) {
     const STMP3770AudioDACState* s = (const STMP3770AudioDACState*)device;
@@ -779,11 +821,12 @@ static bool validate_audiodac_state(const DeviceState* device) {
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
 static const NativeStateField audioadc_state_fields[] = {
-    NS_WORD(STMP3770AudioADCState, ctrl0),      NS_WORD(STMP3770AudioADCState, srr),
-    NS_WORD(STMP3770AudioADCState, volume),     NS_WORD(STMP3770AudioADCState, debug),
-    NS_WORD(STMP3770AudioADCState, advol),      NS_WORD(STMP3770AudioADCState, micline),
-    NS_WORD(STMP3770AudioADCState, anaclk),     NS_WORD(STMP3770AudioADCState, fifo),
-    NS_WORD(STMP3770AudioADCState, fifo_count), NS_FLAG(STMP3770AudioADCState, dma_preq),
+    NS_WORD(STMP3770AudioADCState, ctrl0),        NS_WORD(STMP3770AudioADCState, srr),
+    NS_WORD(STMP3770AudioADCState, volume),       NS_WORD(STMP3770AudioADCState, debug),
+    NS_WORD(STMP3770AudioADCState, advol),        NS_WORD(STMP3770AudioADCState, micline),
+    NS_WORD(STMP3770AudioADCState, anaclk),       NS_WORD(STMP3770AudioADCState, fifo),
+    NS_WORD(STMP3770AudioADCState, fifo_count),   NS_FLAG(STMP3770AudioADCState, dma_preq),
+    NS_FLAG(STMP3770AudioADCState, dma_draining),
 };
 static bool validate_audioadc_state(const DeviceState* device) {
     const STMP3770AudioADCState* s = (const STMP3770AudioADCState*)device;
@@ -802,7 +845,7 @@ const NativeDeviceType native_type_stmp3770_audio_dac = {
     .copy_state = native_device_copy_fields,
     .state_fields = audiodac_state_fields,
     .state_field_count = ARRAY_SIZE(audiodac_state_fields),
-    .state_version = 1,
+    .state_version = 2,
     .validate_state = validate_audiodac_state,
 };
 
@@ -818,6 +861,6 @@ const NativeDeviceType native_type_stmp3770_audio_adc = {
     .copy_state = native_device_copy_fields,
     .state_fields = audioadc_state_fields,
     .state_field_count = ARRAY_SIZE(audioadc_state_fields),
-    .state_version = 1,
+    .state_version = 2,
     .validate_state = validate_audioadc_state,
 };

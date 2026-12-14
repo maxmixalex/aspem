@@ -1127,3 +1127,38 @@ restore of a 75,001 ns elapsed program retains the precise remaining
 previous unconfirmed page buffer, full FIFO, raw ECC4 and native fork
 tests are retained with explicit NAND waits. 320 Python tests and four
 CTest targets pass; no new original-firmware or physical timing claim.
+
+## LCDIF and audio request-paced DMA (2026-12-14)
+
+STMP3770 data sheet v1.04, section 17.2.3.2 (p. 569), Tables 971
+and 991 (pp. 729, 752–753), Table 1027 (p. 782), Figure 125
+(p. 777):
+https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+
+AUDIOIN, AUDIOOUT and SPDIF use request-driven DMA. ADC service begins
+after eight FIFO words and retains available samples across descriptor
+boundaries. DAC starts after initial full priming and refills on frame
+events. DAC CTRL.WORD_LENGTH bit 6 is writable; reserved bit 10 is not.
+SPDIF admits whole words within its four/eight-word capacity, drains
+after RUN clears with WAIT_END_XFER, and reports underflow on the fourth
+consecutive missing frame. Local gates prevent frame progress and DMA
+requests. Nominal sample-event timers remain; fractional phase during
+retuning, upstream audio clocks, DMAWAIT_COUNT and physical analog or
+serial output are not qualified.
+
+LCDIF system-mode DMA requires RUN, an ungated controller, the correct
+direction and remaining COUNT or BYPASS. Linear full-packed transfers
+are bounded by remaining panel words; sparse packing/swizzle retains
+four-byte bus grouping. The actual accepted bytes determine residue.
+PIO DATA respects RUN, gate, direction and COUNT. The panel DDRAM and
+cursor are shared by PIO and DMA. This is a functional panel data path,
+not a timed preload FIFO or cycle-accurate streaming model.
+
+Eight new contracts cover multi-FIFO data, 16/32-bit audio, initial
+fill, RX suffix preservation, SPDIF drain, and 8/16-bit LCDIF request
+and readback. Legacy 64 KiB DMA fixtures now use actual LCDIF reads and
+timed ADC capture, not unconfigured or wrong-direction zero-fill;
+the SPDIF AHB error test uses its legal transmit direction. The DAC
+fork regression compares actual ordered FIFO words after independently
+modifying an unsent source word. No new private stock-firmware or
+physical timing acceptance is claimed.

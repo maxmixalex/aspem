@@ -105,7 +105,10 @@ async def test_spdif_fifo_and_dma_contract(machine):
     assert ((await machine.readl(SPDIF_BASE + 0x040)) & 1) == 0, (
         "SPDIF DEBUG must report a full FIFO in 32-bit mode"
     )
-    await machine.clock_step(100000)
+    # Two data frames, then four consecutive empty frames at 48 kHz.
+    await machine.clock_step(6 * (1_000_000_000 // 48000) - 1)
+    assert not (await machine.readl(SPDIF_BASE)) & 8
+    await machine.clock_step(1)
     assert ((await machine.readl(SPDIF_BASE + 0x000)) & 8) != 0, (
         "SPDIF must raise FIFO_UNDERFLOW_IRQ after the stream starves"
     )
@@ -129,3 +132,34 @@ async def test_spdif_fifo_and_dma_contract(machine):
     assert ((await machine.readl(SPDIF_BASE + 0x000)) & 4) != 0, (
         "SPDIF must raise FIFO_OVERFLOW_IRQ when the FIFO is overfilled"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("mode", "capacity", "frame_words"), [(0, 4, 2), (16, 8, 1)])
+async def test_spdif_dma_refill_and_wait_end_xfer(machine, mode, capacity, frame_words):
+    desc, buf = 0x500, 0x1000
+    sema, residue = APBX_BASE + 0x160, APBX_BASE + 0x180
+    period = 1_000_000_000 // 48_000
+    await machine.writel(SPDIF_BASE + 8, 0xC0000000)
+    await machine.writel(SPDIF_BASE + 0x30, 0x1000BB80)
+    await machine.writel(APBX_BASE + 8, 0xC0000000)
+    words = capacity + 2 * frame_words
+    for i in range(words):
+        await machine.writel(buf + 4 * i, 0xB0000000 + i)
+    await write_descriptor(machine, desc, 0, (4 * words << 16) | 0x4A, buf)
+    await machine.writel(APBX_BASE + 0x130, desc)
+    await machine.writel(sema, 1)
+    await machine.writel(SPDIF_BASE, 0x23 | mode)
+    assert await machine.readl(residue) == (8 * frame_words << 16) | (8 * frame_words)
+    await machine.clock_step(2 * period)
+    assert await machine.readl(sema) == await machine.readl(residue) == 0
+    assert await machine.readl(APBX_BASE + 0x10) & 4
+    assert not (await machine.readl(SPDIF_BASE)) & 0xC
+    # A fully queued FIFO drains after RUN is cleared with WAIT_END_XFER.
+    await machine.writel(SPDIF_BASE + 8, 1)
+    assert not (await machine.readl(SPDIF_BASE + 0x10)) & 1
+    await machine.clock_step((capacity // frame_words) * period - 1)
+    assert not (await machine.readl(SPDIF_BASE + 0x10)) & 1
+    await machine.clock_step(1)
+    assert await machine.readl(SPDIF_BASE + 0x10) & 1
+    assert not (await machine.readl(SPDIF_BASE)) & 8

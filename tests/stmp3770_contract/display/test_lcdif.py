@@ -224,6 +224,9 @@ async def test_lcdif_data_access_contract(machine):
     assert await machine.readl(LCDIF_BASE + 0x000) & 0x00010000 == 0, (
         "LCDIF byte DATA write must consume COUNT and clear RUN at transfer completion"
     )
+    # DATA is not a second, independent panel bus while RUN is clear.
+    assert await machine.readb(LCDIF_BASE + 0x0B0) == 0
+    await machine.writel(LCDIF_BASE, 0x20030001)
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 0x80, (
         "LCDIF DATA must support byte reads from the selected panel register"
     )
@@ -267,3 +270,63 @@ async def test_lcdif_packed_grayscale_interface(machine):
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 85
     assert await machine.readb(LCDIF_BASE + 0x0B0) == 170
     assert await machine.readl(LCDIF_BASE + 0x000) & 0x0001FFFF == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("width", [1, 2])
+async def test_lcdif_dma_residue_direction_gate_and_panel_readback(machine, width):
+    from helpers.dma import write_descriptor
+
+    apbh = 0x80004000
+    desc, src, dst = 0x500, 0x1000, 0x1100
+    sema, residue = apbh + 0x80, apbh + 0xA0
+    w = (1 << 17) if width == 1 else 0
+    control = (1 << 16) | (1 << 18) | w
+    data = bytes(range(0x21, 0x21 + 6 * width))
+    await machine.writel(apbh + 8, 0xC0000000)
+    await machine.writel(LCDIF_BASE + 8, 0xC0000000)
+    await machine.writel(LCDIF_BASE, 0x00030001)
+    await machine.writeb(LCDIF_BASE + 0xB0, 0x2C)
+    for i, v in enumerate(data):
+        await machine.writeb(src + i, v)
+        await machine.writeb(dst + i, 0xCC)
+    await machine.writeb(dst + len(data), 0xCC)
+    await write_descriptor(machine, desc, 0, (len(data) << 16) | 0x4A, src)
+    await machine.writel(apbh + 0x50, desc)
+    await machine.writel(sema, 1)
+    assert await machine.readl(residue) == (len(data) << 16) | len(data)
+    # A gated controller and then a wrong direction must not accept data.
+    await machine.writel(LCDIF_BASE, control | 4 | (1 << 30) | (1 << 29))
+    await machine.clock_step(10_000)
+    assert await machine.readl(residue) == (len(data) << 16) | len(data)
+    await machine.writel(LCDIF_BASE + 8, 1 << 30)
+    assert await machine.readl(residue) == (len(data) << 16) | len(data)
+    await machine.writel(LCDIF_BASE + 8, 1 << 29)
+    left = 2 * width
+    assert await machine.readl(residue) == (left << 16) | left
+    assert await machine.readl(sema) == 1 << 16
+    assert not (await machine.readl(apbh + 0x10)) & 1
+    assert not (await machine.readl(LCDIF_BASE)) & (1 << 16)
+    await machine.writel(LCDIF_BASE, control | 2)
+    assert await machine.readl(sema) == await machine.readl(residue) == 0
+    await machine.writel(apbh + 0x18, 1)
+
+    await machine.writel(LCDIF_BASE, 0x00030001)
+    await machine.writeb(LCDIF_BASE + 0xB0, 0x2E)
+    await write_descriptor(
+        machine, desc, 0, (len(data) << 16) | 0x1049, dst, control | (1 << 29) | 4
+    )
+    await machine.writel(apbh + 0x50, desc)
+    await machine.writel(sema, 1)
+    assert await machine.readl(residue) == (left << 16) | left
+    assert await machine.readl(sema) == 1 << 16
+    for i in range(4 * width):
+        assert await machine.readb(dst + i) == data[i]
+    for i in range(4 * width, len(data) + 1):
+        assert await machine.readb(dst + i) == 0xCC
+    await machine.writel(LCDIF_BASE, control | (1 << 29) | 2)
+    assert await machine.readl(sema) == await machine.readl(residue) == 0
+    assert await machine.readl(apbh + 0x10) & 1
+    actual = bytes([await machine.readb(dst + i) for i in range(len(data))])
+    assert actual == data
+    assert await machine.readb(dst + len(data)) == 0xCC
