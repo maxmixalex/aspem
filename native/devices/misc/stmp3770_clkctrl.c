@@ -101,6 +101,8 @@
 #define XTAL_RW_MASK 0xFC000000U
 #define XTAL_DIV_UART_FIXED 0x00000001U
 #define XTAL_PWM_GATE (1U << 29)
+#define XTAL_DIGCTL_GATE (1U << 27)
+#define XTAL_TIMROT_GATE (1U << 26)
 #define SPDIF_RW_MASK 0x80000000U
 #define PLLCTRL1_RW_MASK 0x40000000U
 #define RESET_RW_MASK 0x00000003U
@@ -151,8 +153,12 @@ struct STMP3770CLKCTRLState {
     STMP3770CLKCTRLSspRateFn ssp_rate_cb[2];
     void* ssp_rate_opaque[2];
     size_t ssp_rate_cb_count;
-    STMP3770CLKCTRLPwmGateFn pwm_gate_cb;
+    STMP3770CLKCTRLGateFn pwm_gate_cb;
     void* pwm_gate_opaque;
+    STMP3770CLKCTRLGateFn timrot_gate_cb;
+    void* timrot_gate_opaque;
+    STMP3770CLKCTRLGateFn digctl_gate_cb;
+    void* digctl_gate_opaque;
 };
 
 void stmp3770_clkctrl_set_dig_reset_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLDigResetFn cb,
@@ -342,16 +348,34 @@ void stmp3770_clkctrl_set_ssp_rate_callback(STMP3770CLKCTRLState* s, STMP3770CLK
     stmp3770_clkctrl_notify_ssp_rate(s);
 }
 
-static void stmp3770_clkctrl_notify_pwm_gate(STMP3770CLKCTRLState* s) {
+static void stmp3770_clkctrl_notify_xtal_gates(STMP3770CLKCTRLState* s) {
     if (s->pwm_gate_cb)
         s->pwm_gate_cb(s->pwm_gate_opaque, (s->xtal & XTAL_PWM_GATE) != 0);
+    if (s->timrot_gate_cb)
+        s->timrot_gate_cb(s->timrot_gate_opaque, (s->xtal & XTAL_TIMROT_GATE) != 0);
+    if (s->digctl_gate_cb)
+        s->digctl_gate_cb(s->digctl_gate_opaque, (s->xtal & XTAL_DIGCTL_GATE) != 0);
 }
 
-void stmp3770_clkctrl_set_pwm_gate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLPwmGateFn cb,
+void stmp3770_clkctrl_set_pwm_gate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLGateFn cb,
                                             void* opaque) {
     s->pwm_gate_cb = cb;
     s->pwm_gate_opaque = opaque;
-    stmp3770_clkctrl_notify_pwm_gate(s);
+    stmp3770_clkctrl_notify_xtal_gates(s);
+}
+
+void stmp3770_clkctrl_set_timrot_gate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLGateFn cb,
+                                               void* opaque) {
+    s->timrot_gate_cb = cb;
+    s->timrot_gate_opaque = opaque;
+    stmp3770_clkctrl_notify_xtal_gates(s);
+}
+
+void stmp3770_clkctrl_set_digctl_gate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLGateFn cb,
+                                               void* opaque) {
+    s->digctl_gate_cb = cb;
+    s->digctl_gate_opaque = opaque;
+    stmp3770_clkctrl_notify_xtal_gates(s);
 }
 
 static uint32_t stmp3770_clkctrl_apply_sct(uint32_t current, uint32_t val, bool is_set, bool is_clr,
@@ -692,7 +716,7 @@ static void stmp3770_clkctrl_write(void* opaque, hwaddr offset, uint64_t value, 
         target = &s->xtal;
         stmp3770_clkctrl_write_masked(target, val, XTAL_RW_MASK, is_set, is_clr, is_tog);
         s->xtal = (s->xtal & XTAL_RW_MASK) | XTAL_DIV_UART_FIXED;
-        stmp3770_clkctrl_notify_pwm_gate(s);
+        stmp3770_clkctrl_notify_xtal_gates(s);
         return;
 
     case REG_PIX:
@@ -804,7 +828,7 @@ static void stmp3770_clkctrl_reset(DeviceState* dev) {
     stmp3770_clkctrl_notify_hclk_rate(s);
     stmp3770_clkctrl_notify_gpmi_rate(s);
     stmp3770_clkctrl_notify_ssp_rate(s);
-    stmp3770_clkctrl_notify_pwm_gate(s);
+    stmp3770_clkctrl_notify_xtal_gates(s);
 }
 
 static void stmp3770_clkctrl_init(Object* obj) {

@@ -96,9 +96,10 @@
 #define TIMCLK_1KHZ 11
 #define TIMCLK_TICK_ALWAYS 12
 
-/* APBX clock frequency used for TICK_ALWAYS / PWM sources */
+/* Nominal CLK_32K is the fixed /750 branch of the 24 MHz crystal
+ * (datasheet v1.04, Fig. 7 and section 4.4.12), not the RTC oscillator. */
 #define STMP3770_TIMROT_APB_FREQ 24000000
-#define STMP3770_TIMROT_ROTARY_FREQ 32768
+#define STMP3770_TIMROT_32K_FREQ 32000
 
 static void stmp3770_timer_reset(DeviceState* dev);
 static void stmp3770_timer_rearm_rotary(STMP3770TimerState* s, bool reset_sampling);
@@ -205,7 +206,7 @@ static void stmp3770_timer_rotary_tick(void* opaque) {
     bool old_b;
     int64_t t0 = EMU_PROF_TIME_START();
 
-    if (s->rotctrl & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) {
+    if (s->xtal_gated || (s->rotctrl & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE))) {
         goto out;
     }
 
@@ -246,20 +247,20 @@ out:
 
 static void stmp3770_timer_rearm_rotary(STMP3770TimerState* s, bool reset_sampling) {
     ptimer_transaction_begin(s->rotary_tick);
-    ptimer_stop(s->rotary_tick);
-    if ((s->rotctrl & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) || !stmp3770_timer_rotary_uses_pwm(s)) {
-        ptimer_transaction_commit(s->rotary_tick);
-        return;
-    }
     if (reset_sampling) {
         s->rotary_initialized = false;
         s->rotary_error = false;
         s->rotary_samples_a = 0;
         s->rotary_samples_b = 0;
+        uint32_t divider = ((s->rotctrl >> ROTCTRL_DIVIDER_SHIFT) & ROTCTRL_DIVIDER_MASK) + 1;
+        ptimer_set_freq(s->rotary_tick, STMP3770_TIMROT_32K_FREQ);
+        ptimer_set_limit(s->rotary_tick, divider, 1);
     }
-    ptimer_set_freq(s->rotary_tick, STMP3770_TIMROT_ROTARY_FREQ);
-    ptimer_set_limit(s->rotary_tick, 1, 1);
-    ptimer_run(s->rotary_tick, 0);
+    if (s->xtal_gated || (s->rotctrl & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) ||
+        !stmp3770_timer_rotary_uses_pwm(s))
+        ptimer_stop(s->rotary_tick);
+    else
+        ptimer_run(s->rotary_tick, 0);
     ptimer_transaction_commit(s->rotary_tick);
 }
 
@@ -291,6 +292,40 @@ static bool stmp3770_timer_external_source(const STMP3770TimerChannel* t) {
     return select >= TIMCLK_PWM0 && select <= TIMCLK_ROTARYB;
 }
 
+static bool stmp3770_timer_uses_32k(const STMP3770TimerChannel* t) {
+    unsigned int select = (t->timctrl >> TIMCTRL_SELECT_SHIFT) & TIMCTRL_SELECT_MASK;
+    return select >= TIMCLK_32KHZ && select <= TIMCLK_1KHZ;
+}
+
+static bool stmp3770_timer_clock_gated(const STMP3770TimerState* s, const STMP3770TimerChannel* t) {
+    return (s->rotctrl & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) ||
+           (s->xtal_gated && stmp3770_timer_uses_32k(t));
+}
+
+/* A clock gate changes delivery of ticks, not the programmed running count. */
+static void stmp3770_timer_apply_gate(STMP3770TimerState* s, int idx) {
+    STMP3770TimerChannel* t = &s->timer[idx];
+    if (!t->running || stmp3770_timer_external_source(t))
+        return;
+    if (stmp3770_timer_clock_gated(s, t))
+        ptimer_stop(t->ptimer);
+    else
+        ptimer_run(t->ptimer,
+                   !stmp3770_timer_is_duty_cycle(t, idx) && !(t->timctrl & TIMCTRL_RELOAD));
+}
+
+void stmp3770_timer_set_xtal_gate(void* opaque, bool gated) {
+    STMP3770TimerState* s = opaque;
+    if (s->xtal_gated == gated)
+        return;
+    s->xtal_gated = gated;
+    for (int i = 0; i < STMP3770_NUM_TIMERS; ++i) {
+        if (stmp3770_timer_uses_32k(&s->timer[i]))
+            stmp3770_timer_apply_gate(s, i);
+    }
+    stmp3770_timer_rearm_rotary(s, false);
+}
+
 static uint32_t stmp3770_timer_get_freq(STMP3770TimerState* s, int idx) {
     STMP3770TimerChannel* t = &s->timer[idx];
     int select;
@@ -313,16 +348,16 @@ static uint32_t stmp3770_timer_get_freq(STMP3770TimerState* s, int idx) {
         /* External inputs advance the counter from their edge detectors. */
         return 0;
     case TIMCLK_32KHZ:
-        f = 32768;
+        f = STMP3770_TIMROT_32K_FREQ;
         break;
     case TIMCLK_8KHZ:
-        f = 8192;
+        f = STMP3770_TIMROT_32K_FREQ / 4;
         break;
     case TIMCLK_4KHZ:
-        f = 4096;
+        f = STMP3770_TIMROT_32K_FREQ / 8;
         break;
     case TIMCLK_1KHZ:
-        f = 1024;
+        f = STMP3770_TIMROT_32K_FREQ / 32;
         break;
     case TIMCLK_TICK_ALWAYS:
         f = STMP3770_TIMROT_APB_FREQ;
@@ -397,7 +432,7 @@ static void stmp3770_timer_configure(STMP3770TimerState* s, int idx, bool reload
     uint32_t limit = t->fixed_count;
     bool periodic = (t->timctrl & TIMCTRL_RELOAD) != 0;
     bool external = stmp3770_timer_external_source(t);
-    bool gated = (s->rotctrl & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) != 0;
+    bool gated = stmp3770_timer_clock_gated(s, t);
 
     ptimer_transaction_begin(t->ptimer);
 
@@ -598,25 +633,17 @@ static void stmp3770_timer_write_rotctrl(STMP3770TimerState* s, int sct, uint32_
     if ((old ^ s->rotctrl) & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) {
         /* Gating pauses the clock, not the logical channel. In particular
          * an expired one-shot must not be reloaded on ungate. */
-        bool gated = (s->rotctrl & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) != 0;
-        for (int i = 0; i < STMP3770_NUM_TIMERS; i++) {
-            STMP3770TimerChannel* t = &s->timer[i];
-            if (!t->running || stmp3770_timer_external_source(t))
-                continue;
-            if (gated)
-                ptimer_stop(t->ptimer);
-            else
-                ptimer_run(t->ptimer,
-                           !stmp3770_timer_is_duty_cycle(t, i) && !(t->timctrl & TIMCTRL_RELOAD));
-        }
+        for (int i = 0; i < STMP3770_NUM_TIMERS; i++)
+            stmp3770_timer_apply_gate(s, i);
     }
-    if ((old ^ s->rotctrl) &
-        (ROTCTRL_CLKGATE | ROTCTRL_SELECT_A_MASK |
-         (ROTCTRL_SELECT_B_MASK << ROTCTRL_SELECT_B_SHIFT) | ROTCTRL_POLARITY_A |
-         ROTCTRL_POLARITY_B | (ROTCTRL_OVERSAMPLE_MASK << ROTCTRL_OVERSAMPLE_SHIFT) |
-         (ROTCTRL_DIVIDER_MASK << ROTCTRL_DIVIDER_SHIFT))) {
-        stmp3770_timer_rearm_rotary(s, true);
-    }
+    uint32_t changed = old ^ s->rotctrl;
+    bool rotary_config_changed =
+        changed & (ROTCTRL_SELECT_A_MASK | (ROTCTRL_SELECT_B_MASK << ROTCTRL_SELECT_B_SHIFT) |
+                   ROTCTRL_POLARITY_A | ROTCTRL_POLARITY_B |
+                   (ROTCTRL_OVERSAMPLE_MASK << ROTCTRL_OVERSAMPLE_SHIFT) |
+                   (ROTCTRL_DIVIDER_MASK << ROTCTRL_DIVIDER_SHIFT));
+    if (rotary_config_changed || (changed & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)))
+        stmp3770_timer_rearm_rotary(s, rotary_config_changed);
 }
 
 static void stmp3770_timer_write_timctrl(STMP3770TimerState* s, int idx, int sct, uint32_t value) {
@@ -753,6 +780,7 @@ static void stmp3770_timer_reset(DeviceState* dev) {
     s->rotary_error = false;
     ptimer_transaction_begin(s->rotary_tick);
     ptimer_stop(s->rotary_tick);
+    ptimer_set_freq(s->rotary_tick, STMP3770_TIMROT_32K_FREQ);
     ptimer_set_limit(s->rotary_tick, 1, 1);
     ptimer_transaction_commit(s->rotary_tick);
 
@@ -867,6 +895,7 @@ static bool copy_timer_state(DeviceState* target, const DeviceState* source) {
     dst->rotary_candidate_b = src->rotary_candidate_b;
     dst->rotary_samples_a = src->rotary_samples_a;
     dst->rotary_samples_b = src->rotary_samples_b;
+    dst->xtal_gated = src->xtal_gated;
     dst->rotary_initialized = src->rotary_initialized;
     dst->rotary_error = src->rotary_error;
     dst->duty_running_count = src->duty_running_count;

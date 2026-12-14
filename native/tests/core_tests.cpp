@@ -183,11 +183,52 @@ static void test_timer_phase_fork() {
     for (auto* machine : {m, branch.get()}) {
         check(read(machine, 0x30) >> 16 == 3, "preserved gated counter");
         write(machine, 8, 0x40000000);
-        check(aspem_machine_advance(machine, 72070), "advance before timer deadline");
+        check(aspem_machine_advance(machine, 74999), "advance before timer deadline");
         check(!(read(machine, 0x20) & 0x8000), "no early expiry after fork");
         check(aspem_machine_advance(machine, 1), "advance to timer deadline");
         check(read(machine, 0x20) & 0x8000, "exact deadline restored across fork");
     }
+}
+static void test_fixed_xtal_gates_fork() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "fixed XTAL fork fixture");
+    constexpr uint32_t clk = 0x80040000, tim = 0x80068000, dig = 0x8001c000;
+    constexpr uint32_t gates = (1U << 26) | (1U << 27);
+    const auto write = [](AspemMachine* m, uint32_t address, uint32_t value) {
+        check(aspem_machine_write(m, address, 4, value), "fixed XTAL register write");
+    };
+    const auto read = [](AspemMachine* m, uint32_t address) {
+        uint32_t value = 0;
+        check(aspem_machine_read(m, address, 4, &value), "fixed XTAL register read");
+        return value;
+    };
+    auto* m = original.get();
+    write(m, tim + 8, 0xc0000000);
+    write(m, tim + 0x20, 0x88);
+    write(m, tim + 0x30, 4);
+    write(m, dig + 0xc0, 0xffffffcd);
+    check(aspem_machine_advance(m, 50400), "partial TIMROT and DIGCTL ticks");
+    write(m, clk + 0x54, gates);
+    Machine branch(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(branch), "fork two stopped fixed clock domains");
+    for (auto* machine : {m, branch.get()}) {
+        check(aspem_machine_advance(machine, 1000000), "advance with fixed gates closed");
+        check(read(machine, tim + 0x30) >> 16 == 3 && read(machine, dig + 0xc0) == UINT32_MAX,
+              "both gated counters retain state");
+        write(machine, clk + 0x58, gates);
+        check(aspem_machine_advance(machine, 599) && read(machine, dig + 0xc0) == UINT32_MAX,
+              "restored microsecond phase before wrap");
+        check(aspem_machine_advance(machine, 1) && read(machine, dig + 0xc0) == 0,
+              "restored microsecond wrap");
+        check(aspem_machine_advance(machine, 73999) && !(read(machine, tim + 0x20) & 0x8000),
+              "restored TIMROT phase before expiry");
+        check(aspem_machine_advance(machine, 1) && (read(machine, tim + 0x20) & 0x8000),
+              "restored TIMROT expiry");
+    }
+    write(branch.get(), clk + 0x54, gates);
+    check(!(read(m, clk + 0x50) & gates) && (read(branch.get(), clk + 0x50) & gates) == gates,
+          "independent fixed clock gates after fork");
 }
 static void test_pwm_phase_fork() {
     using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
@@ -1020,6 +1061,7 @@ int main() {
     test_usb_device_frame_rollover();
     test_native_fork();
     test_timer_phase_fork();
+    test_fixed_xtal_gates_fork();
     test_pwm_phase_fork();
     test_ocrom_backing();
     test_ecc4_codec();

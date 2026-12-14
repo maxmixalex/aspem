@@ -410,3 +410,26 @@ async def test_digctl_trap_contract(machine):
     assert await machine.readl(ICOLL_BASE + 0x050) == 0, (
         "ICOLL source 47 must stay deasserted when TRAP_ENABLE is disabled"
     )
+
+
+async def test_digctl_microseconds_gate_and_wrap(machine):
+    """The 1 MHz trunk freezes only MICROSECONDS and preserves a partial tick."""
+    count = DIGCTL_BASE + 0x0C0
+    gate = 1 << 27
+    await machine.writel(count, 0xFFFFFFFE)
+    await machine.clock_step(1_400)
+    assert await machine.readl(count) == 0xFFFFFFFF
+    await machine.writel(CLKCTRL_BASE + 0x054, gate)
+    hclk = await machine.readl(DIGCTL_BASE + 0x020)
+    await machine.clock_step(100_000)
+    assert await machine.readl(count) == 0xFFFFFFFF
+    assert await machine.readl(DIGCTL_BASE + 0x020) != hclk
+    # Writes to unrelated XTAL bits must not discard the stored fraction.
+    await machine.writel(CLKCTRL_BASE + 0x054, 1 << 26)
+    await machine.writel(CLKCTRL_BASE + 0x05C, gate)
+    await machine.clock_step(599)
+    assert await machine.readl(count) == 0xFFFFFFFF
+    await machine.clock_step(1)
+    assert await machine.readl(count) == 0
+    await machine.clock_step(1_000)
+    assert await machine.readl(count) == 1

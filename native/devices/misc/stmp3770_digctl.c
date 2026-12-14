@@ -180,6 +180,8 @@ struct STMP3770DIGCTLState {
     /* Counters */
     uint32_t microseconds;
     uint64_t microseconds_base_ns;
+    uint32_t microseconds_phase_ns;
+    bool microseconds_gated;
     uint32_t hclkcount;
     uint32_t hclk_hz;
     uint64_t hclkcount_base_ns;
@@ -263,11 +265,27 @@ void stmp3770_digctl_set_hclk_rate(void* opaque, uint32_t hclk_hz) {
     s->hclk_hz = hclk_hz;
 }
 
-static uint32_t digctl_microseconds_get(STMP3770DIGCTLState* s) {
-    uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    uint32_t elapsed_us = (uint32_t)((now - s->microseconds_base_ns) / 1000);
+static uint64_t digctl_microseconds_elapsed_ns(const STMP3770DIGCTLState* s, uint64_t now) {
+    return s->microseconds_gated ? 0 : now - s->microseconds_base_ns;
+}
 
-    return s->microseconds + elapsed_us;
+static uint32_t digctl_microseconds_get(STMP3770DIGCTLState* s) {
+    uint64_t elapsed = digctl_microseconds_elapsed_ns(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    return s->microseconds + (uint32_t)(elapsed / 1000) +
+           (uint32_t)((elapsed % 1000 + s->microseconds_phase_ns) / 1000);
+}
+
+void stmp3770_digctl_set_1m_gate(void* opaque, bool gated) {
+    STMP3770DIGCTLState* s = opaque;
+    if (s->microseconds_gated == gated)
+        return;
+    uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    uint64_t elapsed = digctl_microseconds_elapsed_ns(s, now);
+    uint32_t phase = (uint32_t)(elapsed % 1000) + s->microseconds_phase_ns;
+    s->microseconds += (uint32_t)(elapsed / 1000) + phase / 1000;
+    s->microseconds_phase_ns = phase % 1000;
+    s->microseconds_base_ns = now;
+    s->microseconds_gated = gated;
 }
 
 static uint32_t digctl_entropy_get(STMP3770DIGCTLState* s) {
@@ -307,6 +325,7 @@ static void digctl_check_trap(STMP3770DIGCTLState* s, hwaddr offset) {
 
 static void digctl_microseconds_set(STMP3770DIGCTLState* s, uint32_t value) {
     s->microseconds = value;
+    s->microseconds_phase_ns = 0;
     s->microseconds_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 }
 
@@ -724,6 +743,7 @@ static void stmp3770_digctl_reset(DeviceState* dev) {
     s->entropy_latched = 0;
     s->sjtagdbg = SJTAGDBG_RESET; /* SJTAG_STATE = 0x2 */
     s->microseconds = 0;
+    s->microseconds_phase_ns = 0;
     s->microseconds_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->hclkcount = 0;
     s->hclk_hz = 24000000;
@@ -789,6 +809,8 @@ static bool copy_digctl_state(DeviceState* target, const DeviceState* source) {
     dst->sjtagdbg = src->sjtagdbg;
     dst->microseconds = src->microseconds;
     dst->microseconds_base_ns = src->microseconds_base_ns;
+    dst->microseconds_phase_ns = src->microseconds_phase_ns;
+    dst->microseconds_gated = src->microseconds_gated;
     dst->hclkcount = src->hclkcount;
     dst->hclk_hz = src->hclk_hz;
     dst->hclkcount_base_ns = src->hclkcount_base_ns;

@@ -52,6 +52,7 @@ struct STMP3770TimerState {
     uint8_t rotary_candidate_b;
     uint8_t rotary_samples_a;
     uint8_t rotary_samples_b;
+    bool xtal_gated;
     bool rotary_initialized;
     bool rotary_error;
     uint16_t duty_running_count;
@@ -69,6 +70,7 @@ struct STMP3770TimerState {
     uint32_t version;
 };
 
+void stmp3770_timer_set_xtal_gate(void* opaque, bool gated);
 void stmp3770_timer_set_pwm_input(STMP3770TimerState* s, unsigned int channel, bool level);
 
 #endif /* STMP3770_TIMER_H */

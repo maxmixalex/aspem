@@ -163,16 +163,16 @@ async def test_timrot_rotary_invalid_transition_contract(machine):
 async def test_timrot_observation_does_not_restart_counter(machine):
     """TIMROT reads do not introduce a new clock phase or extend a deadline."""
     await machine.writel(TIMROT_BASE + 0x008, 0xC0000000)
-    await machine.writel(TIMROT_BASE + 0x020, 0x88)  # 32.768 kHz, UPDATE, one-shot
+    await machine.writel(TIMROT_BASE + 0x020, 0x88)  # 32 kHz, UPDATE, one-shot
     await machine.writel(TIMROT_BASE + 0x030, 4)
     assert (await machine.readl(TIMROT_BASE + 0x030)) >> 16 == 4
     for step in range(1, 13):
         await machine.clock_step(10_000)
         assert (await machine.readl(TIMROT_BASE + 0x030)) >> 16 == 4 - (
-            step * 10_000 * 32_768 // 1_000_000_000
+            step * 10_000 * 32_000 // 1_000_000_000
         )
         assert not (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
-    await machine.clock_step(2070)
+    await machine.clock_step(4_999)
     assert not (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
     await machine.clock_step(1)
     assert (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
@@ -189,7 +189,7 @@ async def test_timrot_irq_mask_does_not_change_countdown(machine):
     await machine.writel(TIMROT_BASE + 0x024, 0x4000)
     await machine.clock_step(10_000)
     await machine.writel(TIMROT_BASE + 0x028, 0x4000)
-    await machine.clock_step(62_070)
+    await machine.clock_step(64_999)
     assert not (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
     await machine.clock_step(1)
     assert (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
@@ -216,7 +216,7 @@ async def test_timrot_gate_pauses_count_and_phase(machine):
     assert (await machine.readl(TIMROT_BASE + 0x030)) >> 16 == 3
     assert not (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
     await machine.writel(TIMROT_BASE + 0x008, 0x40000000)
-    await machine.clock_step(72_070)
+    await machine.clock_step(74_999)
     assert not (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
     await machine.clock_step(1)
     assert (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
@@ -231,10 +231,10 @@ async def test_timrot_gate_pauses_count_and_phase(machine):
 @pytest.mark.parametrize(
     ("select", "prescale", "rate", "periods"),
     [
-        (8, 0, 32768, 1024),
-        (9, 1, 4096, 512),
-        (10, 2, 1024, 128),
-        (11, 3, 128, 16),
+        (8, 0, 32_000, 1024),
+        (9, 1, 4_000, 512),
+        (10, 2, 1_000, 128),
+        (11, 3, 125, 16),
         (12, 0, 24_000_000, 2400),
         (12, 2, 6_000_000, 600),
     ],
@@ -253,3 +253,90 @@ async def test_timrot_fractional_periods_do_not_accumulate_rounding(
     assert not (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
     await machine.clock_step(1)
     assert (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("select", "rate"), [(8, 32_000), (9, 8_000), (10, 4_000), (11, 1_000)])
+async def test_timrot_xtal_source_gate(machine, select, rate):
+    """CLKCTRL.TIMROT_CLK32K_GATE pauses derived low-speed sources only."""
+    ctrl = TIMROT_BASE + 0x020
+    count = TIMROT_BASE + 0x030
+    gate = 1 << 26
+    await machine.writel(CLKCTRL_BASE + 0x054, gate)
+    await machine.writel(TIMROT_BASE + 0x008, 0xC0000000)
+    await machine.writel(ctrl, 0x4080 | select)
+    await machine.writel(count, 4)
+    await machine.clock_step(8_000_000)
+    assert (await machine.readl(count)) >> 16 == 4
+    assert not (await machine.readl(ctrl)) & 0x8000
+    await machine.writel(CLKCTRL_BASE + 0x058, gate)
+    period = 1_000_000_000 // rate
+    await machine.clock_step(period + period // 2)
+    assert (await machine.readl(count)) >> 16 == 3
+    await machine.writel(CLKCTRL_BASE + 0x05C, gate)
+    await machine.writel(TIMROT_BASE + 0x004, 1 << 30)
+    await machine.clock_step(1_000_000)
+    await machine.writel(CLKCTRL_BASE + 0x05C, gate)
+    await machine.clock_step(1_000_000)
+    assert (await machine.readl(count)) >> 16 == 3
+    await machine.writel(TIMROT_BASE + 0x008, 1 << 30)
+    await machine.clock_step(3 * period - period // 2 - 1)
+    assert not (await machine.readl(ctrl)) & 0x8000
+    await machine.clock_step(1)
+    assert (await machine.readl(ctrl)) & 0x8000
+    assert (await machine.readl(ICOLL_BASE + 0x040)) & (1 << 28)
+    # Gating does not acknowledge a pending interrupt or restart an expired one-shot.
+    await machine.writel(CLKCTRL_BASE + 0x054, gate)
+    assert (await machine.readl(ICOLL_BASE + 0x040)) & (1 << 28)
+    await machine.writel(ctrl + 8, 0x8000)
+    await machine.writel(CLKCTRL_BASE + 0x058, gate)
+    await machine.clock_step(4 * period)
+    assert not (await machine.readl(ctrl)) & 0x8000
+
+
+@pytest.mark.asyncio
+async def test_timrot_xtal_gate_leaves_other_sources_running(machine):
+    await machine.writel(CLKCTRL_BASE + 0x054, 1 << 26)
+    await machine.writel(TIMROT_BASE + 0x008, 0xC0000000)
+    await machine.writel(TIMROT_BASE + 0x020, 0x88)
+    await machine.writel(TIMROT_BASE + 0x030, 4)
+    await machine.writel(TIMROT_BASE + 0x040, 0x8C)
+    await machine.writel(TIMROT_BASE + 0x050, 24)
+    await machine.clock_step(1_000)
+    assert (await machine.readl(TIMROT_BASE + 0x040)) & 0x8000
+    await machine.clock_step(500_000)
+    assert (await machine.readl(TIMROT_BASE + 0x030)) >> 16 == 4
+    # PWM input edges are independent of the TIMROT 32-kHz clock.
+    await machine.writel(TIMROT_BASE + 0x060, 0x81)
+    await machine.writel(TIMROT_BASE + 0x070, 1)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
+    await machine.writel(PWM_BASE + 0x008, 0xC0000000)
+    await machine.writel(PWM_BASE + 0x010, 0x00010000)
+    await machine.writel(PWM_BASE + 0x020, 0x004B0003)
+    await machine.writel(PWM_BASE + 0x004, 1)
+    assert (await machine.readl(TIMROT_BASE + 0x060)) & 0x8000
+
+
+@pytest.mark.asyncio
+async def test_timrot_rotary_divider_and_gate_phase(machine):
+    """A four-tick rotary sample interval retains its phase through nested gates."""
+    await machine.writel(TIMROT_BASE + 0x000, (3 << 16) | (3 << 10) | 1)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
+    await machine.writel(PWM_BASE + 0x008, 0xC0000000)
+    await machine.writel(PWM_BASE + 0x010, 0x00030000)
+    await machine.writel(PWM_BASE + 0x020, 0x004B0003)
+    await machine.clock_step(125_000)  # First sample: input low.
+    await machine.clock_step(50_000)
+    await machine.writel(CLKCTRL_BASE + 0x054, 1 << 26)
+    await machine.writel(PWM_BASE + 0x004, 1)  # Drive input high while sampler is stopped.
+    await machine.clock_step(500_000)
+    assert ((await machine.readl(TIMROT_BASE)) >> 22) & 7 == 0
+    await machine.writel(TIMROT_BASE + 0x004, 1 << 30)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 26)
+    await machine.clock_step(500_000)
+    assert ((await machine.readl(TIMROT_BASE)) >> 22) & 7 == 0
+    await machine.writel(TIMROT_BASE + 0x008, 1 << 30)
+    await machine.clock_step(74_999)
+    assert ((await machine.readl(TIMROT_BASE)) >> 22) & 7 == 0
+    await machine.clock_step(1)
+    assert ((await machine.readl(TIMROT_BASE)) >> 22) & 7 == 1

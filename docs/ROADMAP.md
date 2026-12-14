@@ -134,3 +134,11 @@ is wired to the device, not merely stored as a register. See the directed
 PWM contracts and stock validation. Other CLKCTRL domain propagation,
 interrupt collector and DMA timing still require targeted review; keep
 silicon measurements separate from manual-derived model tests.
+
+
+Fixed XTAL propagation now includes the PWM, TIMROT low-speed and DIGCTL
+microsecond clock domains. The TIMROT nominal clock is 32 kHz per the detailed
+STMP3770 clock tree; the rotary sample divider and nested-gate phase are
+modeled and preserved in forks. Keep RTC oscillator assumptions separate.
+Next review XBUS-derived rates (including TIMROT always-tick), applied clock
+transitions, ICOLL arbitration/acknowledge lifetimes, and DMA completion.

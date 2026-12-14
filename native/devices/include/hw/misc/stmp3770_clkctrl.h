@@ -21,7 +21,7 @@ typedef void (*STMP3770CLKCTRLDigResetFn)(void* opaque);
 typedef void (*STMP3770CLKCTRLHclkRateFn)(void* opaque, uint32_t hclk_hz);
 typedef void (*STMP3770CLKCTRLGpmiRateFn)(void* opaque, uint32_t gpmi_hz);
 typedef void (*STMP3770CLKCTRLSspRateFn)(void* opaque, uint32_t ssp_hz);
-typedef void (*STMP3770CLKCTRLPwmGateFn)(void* opaque, bool gated);
+typedef void (*STMP3770CLKCTRLGateFn)(void* opaque, bool gated);
 
 void stmp3770_clkctrl_set_dig_reset_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLDigResetFn cb,
                                              void* opaque);
@@ -31,8 +31,12 @@ void stmp3770_clkctrl_set_gpmi_rate_callback(STMP3770CLKCTRLState* s, STMP3770CL
                                              void* opaque);
 void stmp3770_clkctrl_set_ssp_rate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLSspRateFn cb,
                                             void* opaque);
-void stmp3770_clkctrl_set_pwm_gate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLPwmGateFn cb,
+void stmp3770_clkctrl_set_pwm_gate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLGateFn cb,
                                             void* opaque);
+void stmp3770_clkctrl_set_timrot_gate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLGateFn cb,
+                                               void* opaque);
+void stmp3770_clkctrl_set_digctl_gate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLGateFn cb,
+                                               void* opaque);
 uint32_t stmp3770_clkctrl_get_hclk_rate(STMP3770CLKCTRLState* s);
 uint32_t stmp3770_clkctrl_get_gpmi_rate(STMP3770CLKCTRLState* s);
 uint32_t stmp3770_clkctrl_get_ssp_rate(STMP3770CLKCTRLState* s);

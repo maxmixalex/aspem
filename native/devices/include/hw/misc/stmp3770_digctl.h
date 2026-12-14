@@ -26,5 +26,6 @@ uint32_t stmp3770_digctl_get_mpte_loc(STMP3770DIGCTLState* s, int idx);
 void native_digctl_chip_id(STMP3770DIGCTLState* s, uint32_t chip_id);
 void stmp3770_digctl_dig_reset(STMP3770DIGCTLState* s);
 void stmp3770_digctl_set_hclk_rate(void* opaque, uint32_t hclk_hz);
+void stmp3770_digctl_set_1m_gate(void* opaque, bool gated);
 
 #endif /* HW_MISC_STMP3770_DIGCTL_H */

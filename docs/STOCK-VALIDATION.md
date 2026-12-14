@@ -741,3 +741,39 @@ enable. Two additional directed tests cover a delayed LRADC enable without
 a counter restart and synchronously enabled channels with nonoverlapping
 compare windows. This is the digital output-enable interpretation; analog
 feedback dynamics remain unqualified.
+
+
+## Fixed XTAL clock-domain propagation (2026-12-14)
+
+CLKCTRL.XTAL now drives the TIMROT 32-kHz and DIGCTL 1-MHz gates as well
+as the PWM gate. TIMROT uses the nominal 24 MHz / 750 clock described by
+STMP3770 data sheet v1.04 section 4.4.12 and figure 7, rather than conflating
+it with the RTC's 32.768-kHz crystal. The earlier TIMROT phase regression's
+32768-Hz expectation is superseded by 32000 Hz; the derived sources and rotary
+sampling frequency follow that correction. The data sheet's clock-domain
+summary and detailed divider description are not wholly consistent; this is
+an explicitly selected nominal model, not physical oscillator measurement.
+The rotary sampling divider follows ROTCTRL.DIVIDER + 1 (chapter 18).
+
+Closing the upstream TIMROT gate freezes only its derived low-speed counters
+and rotary sampler, independently of the module gate. APBX always-tick and
+PWM input sources are unaffected by this upstream gate. Reopening either gate
+never restarts an expired one-shot or acknowledges a latched interrupt. Rotary
+sampling retains its partial interval and debounce state during gate changes.
+DIGCTL's MICROSECONDS counter follows the separate 1-MHz gate, including
+fractional tick preservation and 32-bit wrap; HCLKCOUNT is independent.
+Forks preserve both stopped clock domains and their phases. Existing explicit
+counter-write behavior is retained. The TICK_ALWAYS nominal APBX rate and
+physical synchronization delays remain approximate.
+
+Six of seven newly directed Python cases fail on 273d89c and pass with these
+changes. The expanded suite passed all 248 Python cases (27 unit, 173 other
+contracts, 48 boot/GPMI-DMA/USB) and both native CTests. The native fixed-clock
+fork regression verifies counter and interrupt continuation, microsecond wrap,
+and independence after reopening both domains. The private Rev 17818 images
+booted to HOME, visibly evaluated 2+3=5 at 1,015,172,242 slots, returned a
+58-entry stock catalog without changing live state or LCD, and imported and
+exported an 84-byte new Program exactly. The original image hashes remained
+unchanged and unbacked OCROM reads were zero. This is functional stock OS
+acceptance and immediate object readback, not new durable-save or physical
+clock qualification.
