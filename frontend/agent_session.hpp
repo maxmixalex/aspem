@@ -194,6 +194,32 @@ class AgentSession : private SessionControls {
         }
         return result + ']';
     }
+    std::string trace_info_json() const {
+        const auto info = trace_info();
+        return "{\"active\":" + std::string(info.active ? "true" : "false") +
+               ",\"capacity\":" + std::to_string(info.capacity) +
+               ",\"count\":" + std::to_string(info.count) +
+               ",\"dropped\":" + std::to_string(info.dropped) + '}';
+    }
+    std::string trace_json(size_t limit) const {
+        std::string result = "{\"info\":" + trace_info_json() + ",\"rows\":[";
+        bool first = true;
+        for (const auto& row : trace_read(limit)) {
+            if (!first)
+                result += ',';
+            first = false;
+            result += "{\"slot\":" + std::to_string(row.slot) +
+                      ",\"time_ns\":" + std::to_string(row.time_ns) +
+                      ",\"pc\":" + std::to_string(row.pc) +
+                      ",\"physical\":" + std::to_string(row.physical) +
+                      ",\"opcode\":" + std::to_string(row.opcode) +
+                      ",\"cpsr\":" + std::to_string(row.cpsr) +
+                      ",\"next_pc\":" + std::to_string(row.next_pc) +
+                      ",\"width\":" + std::to_string(row.width) +
+                      ",\"step_ok\":" + (row.step_ok ? "true" : "false") + '}';
+        }
+        return result + "]}";
+    }
     std::string run_result(uint64_t requested, RunResult r) const {
         return "{\"requested_slots\":" + std::to_string(requested) +
                ",\"completed_slots\":" + std::to_string(r.used) +
@@ -375,6 +401,23 @@ class AgentSession : private SessionControls {
             return "{\"address\":" + std::to_string(address) +
                    ",\"count\":" + std::to_string(count) + ",\"hex\":\"" +
                    hex(bytes.data(), bytes.size()) + "\"}";
+        }
+        if (op == "trace-start") {
+            arity(1);
+            trace_start(number(args[1], max_trace_capacity));
+            return trace_info_json();
+        }
+        if (op == "trace-read") {
+            arity(1);
+            return trace_json(number(args[1], max_trace_read));
+        }
+        if (op == "trace-stop" || op == "trace-clear" || op == "trace-info") {
+            arity(0);
+            if (op == "trace-stop")
+                trace_stop();
+            else if (op == "trace-clear")
+                trace_clear();
+            return trace_info_json();
         }
         if (op == "wp-list" || op == "wp-clear") {
             arity(0);

@@ -89,6 +89,21 @@ bool aspem_machine_run_debug(AspemMachine* machine, uint64_t steps,
                              const AspemBreakpoint* breakpoints, size_t count, bool* hit,
                              const AspemWatchpoint* watches, size_t watch_count,
                              AspemWatchHit* watch_hit);
+/* Record an actual instruction fetch and the CPU state after its step.
+ * IRQ-only, sleep and failed-fetch slots have no instruction record.
+ * The callback is valid only during this synchronous run and must not
+ * re-enter the machine. A successful step need not mean instruction
+ * retirement (e.g. a guest data abort). */
+typedef struct {
+    uint64_t slot, time_ns;
+    uint32_t pc, physical, opcode, cpsr, next_pc, width;
+    bool step_ok;
+} AspemTraceEntry;
+typedef void (*AspemTraceFn)(void* opaque, const AspemTraceEntry* entry);
+bool aspem_machine_run_traced(AspemMachine* machine, uint64_t steps,
+                              const AspemBreakpoint* breakpoints, size_t count, bool* hit,
+                              const AspemWatchpoint* watches, size_t watch_count,
+                              AspemWatchHit* watch_hit, AspemTraceFn trace, void* opaque);
 /* Read one aligned ARM (4-byte) or Thumb (2-byte) instruction from guest
  * backing memory. Virtual inspection uses current fetch permissions and TLB,
  * but never mutates the live CPU, TLB, peripheral registers or scheduler. */

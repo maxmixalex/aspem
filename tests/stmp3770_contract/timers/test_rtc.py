@@ -268,3 +268,40 @@ async def test_rtc_alarm_compares_master_not_uncommitted_shadow(machine):
     await machine.clock_step(100_000_000)
     assert not (await machine.readl(RTC_BASE)) & 4
     assert not (await machine.readl(RTC_BASE + 0x060)) & 0x80
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("freq", [0, 1 << 6])
+async def test_rtc_analog_source_gate_independent_of_digital_msec(machine, freq):
+    await machine.writel(RTC_BASE + 8, 0xC0000000)
+    await machine.clock_step(3_000_000)
+    # The optional source is selected, but its oscillator is disabled.
+    await machine.writel(RTC_BASE + 0x060, 0x101 | freq)
+    await machine.clock_step(375_000)
+    seconds = await machine.readl(RTC_BASE + 0x030)
+    millis = await machine.readl(RTC_BASE + 0x020)
+    await machine.clock_step(2_000_000_000)
+    assert await machine.readl(RTC_BASE + 0x030) == seconds
+    assert await machine.readl(RTC_BASE + 0x020) == millis + 2000
+    # The analog copy, rather than the shadow write, starts the clock.
+    await machine.writel(RTC_BASE + 0x064, 1 << 5)
+    await machine.clock_step(375_000)
+    await machine.clock_step(900_000_000)
+    assert await machine.readl(RTC_BASE + 0x030) == seconds
+    await machine.clock_step(100_000_000)
+    assert await machine.readl(RTC_BASE + 0x030) == seconds + 1
+
+
+@pytest.mark.asyncio
+async def test_rtc_source_switch_preserves_seconds_phase(machine):
+    await machine.writel(RTC_BASE + 8, 0xC0000000)
+    await machine.clock_step(3_000_000)
+    await machine.writel(RTC_BASE + 0x064, 1 << 5)
+    await machine.clock_step(496_625_000)
+    # At 500 ms, select the already running low-frequency oscillator.
+    await machine.writel(RTC_BASE + 0x064, 1)
+    await machine.clock_step(375_000)
+    await machine.clock_step(499_999_999)
+    assert await machine.readl(RTC_BASE + 0x030) == 0
+    await machine.clock_step(1)
+    assert await machine.readl(RTC_BASE + 0x030) == 1

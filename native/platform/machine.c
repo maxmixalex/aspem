@@ -405,6 +405,7 @@ static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
     stmp3770_uartapp_set_dma(STMP3770_UARTAPP(app), apb, 7, 6);
     STMP3770RTCState* clock = STMP3770_RTC(m->rtc);
     clock->tick->timer->always_on = true;
+    clock->seconds_tick->timer->always_on = true;
     clock->copy_timer->always_on = true;
     m->vbus_wake_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, vbus_poweron, m);
     m->vbus_wake_timer->always_on = true;
@@ -626,9 +627,20 @@ static void observe_data_transfer(void* opaque, uint32_t va, uint32_t pa, unsign
     }
 }
 
-bool aspem_machine_run_debug(AspemMachine* m, uint64_t steps, const AspemBreakpoint* breakpoints,
-                             size_t count, bool* hit, const AspemWatchpoint* watches,
-                             size_t watch_count, AspemWatchHit* watch_hit) {
+static void observe_instruction_fetch(void* opaque, uint32_t pc, uint32_t physical, unsigned width,
+                                      uint32_t opcode, uint32_t cpsr) {
+    AspemTraceEntry* entry = opaque;
+    entry->pc = pc;
+    entry->physical = physical;
+    entry->width = width;
+    entry->opcode = opcode;
+    entry->cpsr = cpsr;
+}
+
+bool aspem_machine_run_traced(AspemMachine* m, uint64_t steps, const AspemBreakpoint* breakpoints,
+                              size_t count, bool* hit, const AspemWatchpoint* watches,
+                              size_t watch_count, AspemWatchHit* watch_hit, AspemTraceFn trace,
+                              void* opaque) {
     if (hit)
         *hit = false;
     if (watch_hit)
@@ -701,7 +713,22 @@ bool aspem_machine_run_debug(AspemMachine* m, uint64_t steps, const AspemBreakpo
                 m->cpu->observe_data = observe_data_transfer;
                 m->cpu->observe_opaque = &observer;
             }
+            AspemTraceEntry entry;
+            if (trace) {
+                entry = (AspemTraceEntry){.slot = m->ticks, .time_ns = m->now};
+                m->cpu->observe_fetch = observe_instruction_fetch;
+                m->cpu->fetch_opaque = &entry;
+            }
             bool step_ok = aspem_arm_step(m->cpu);
+            if (trace) {
+                m->cpu->observe_fetch = NULL;
+                m->cpu->fetch_opaque = NULL;
+                if (entry.width) {
+                    entry.next_pc = m->cpu->cpu.r[15];
+                    entry.step_ok = step_ok;
+                    trace(opaque, &entry);
+                }
+            }
             if (watch_count) {
                 m->cpu->observe_data = NULL;
                 m->cpu->observe_opaque = NULL;
@@ -729,6 +756,12 @@ bool aspem_machine_run_debug(AspemMachine* m, uint64_t steps, const AspemBreakpo
             break;
     }
     return complete(m, ok);
+}
+bool aspem_machine_run_debug(AspemMachine* m, uint64_t steps, const AspemBreakpoint* breakpoints,
+                             size_t count, bool* hit, const AspemWatchpoint* watches,
+                             size_t watch_count, AspemWatchHit* watch_hit) {
+    return aspem_machine_run_traced(m, steps, breakpoints, count, hit, watches, watch_count,
+                                    watch_hit, NULL, NULL);
 }
 bool aspem_machine_run_until_breakpoints(AspemMachine* m, uint64_t steps,
                                          const AspemBreakpoint* breakpoints, size_t count,

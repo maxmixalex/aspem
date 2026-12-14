@@ -1,7 +1,7 @@
 # Aspem integration roadmap
 
-Current integration baseline: Aspem `0640561` plus the shared CPU data
-watchpoint and RTC milestones below (2026-12-14). Historical Emu98 comparison:
+Current integration baseline: Aspem `a6db0f9` plus the bounded instruction
+capture and RTC clock-source milestones below (2026-12-14). Historical Emu98 comparison:
 `fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
@@ -18,7 +18,7 @@ until the desktop is complete.
 
 | Milestone | Current state | Completion target |
 | --- | --- | --- |
-| Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Bounded trace, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
+| Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Exception/data trace events, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
 | Portable snapshots | Independent native forks, immutable in-memory checkpoints, canonical launch identity | Versioned field codecs for CPU/MMU, memory, event/clock state, devices, USB, NAND and session metadata. Validate imports before replacing a running session; demonstrate exact continuation across processes and independent forks. |
 | Desktop and Agent | Qt calculator/debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, persistent settings/layout, native HP-specific skin and responsive workbench. Structured automation, no frontend-specific emulator. |
 | Guest storage | Stock HID catalog, exact Program read/export and verified new Program import via independent forks | Expand confirmed object formats and management operations through the guest protocol; verify data across normal OFF/ON and export. |
@@ -79,6 +79,26 @@ The next core-tooling target remains portable snapshots and bounded
 instruction tracing; desktop resources/layout and DMA/RTC/clock/MMU
 research continue in parallel as feasible. Original matching private
 firmware is still needed for new stock-system acceptance.
+
+## Parallel instruction capture and RTC clock-source checkpoint
+
+The native scheduler exposes actual fetched instruction records without
+additional guest reads. Agent and Qt share a bounded 1024-entry capture
+ring with independent start/stop/read/clear controls. Qt has a trace
+dock that renders the latest 128 rows when paused, without continuously
+disassembling the ring while running. Existing PC breakpoints and data
+watchpoints remain active during capture.
+
+RTC seconds now have a separate nominal 1 Hz timer, with source enable
+and PMU power-domain behavior independent of the digital 1 kHz timer.
+The optional crystal is idealized; oscillator presence and measured
+frequency remain separate research questions.
+
+Portable snapshots remain a full-device codec task, not a trace file
+or a raw native-struct dump. Start with the architectural CPU/MMU and
+scheduler state, extend to each device and NAND/backend state, then
+qualify cross-process continuation before exposing a full-state file.
+Desktop and hardware work need not wait for this completion.
 
 ## First desktop checkpoint
 

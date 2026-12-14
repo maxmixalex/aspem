@@ -915,3 +915,25 @@ branch. The model still uses a nominal 1 ms tick and an approximate
 copy duration; detailed oscillator-presence/selection, power-down
 clock behavior, copy gate and reset-cycle latency are not qualified.
 No new stock-firmware or physical-hardware timing claim is made.
+
+## RTC independent seconds time base (2026-12-14)
+
+STMP3770 data sheet v1.04, Figure 92, section 19.2 and Table 848:
+https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+
+The digital 1 kHz timer and analog 1 Hz seconds timer are separate.
+PERSISTENT0's committed analog CLOCKSOURCE and oscillator enable bits
+select whether the seconds time base can advance. A selected disabled
+low-frequency oscillator halts seconds without halting the powered-on
+digital millisecond timer. The default 24 MHz-derived seconds clock
+stops during PMU shutdown unless XTAL24MHZ_PWRUP is set. An enabled
+low-frequency source may continue independently of chip power.
+The nominal correctly selected 31.250, 32.000 and 32.768 kHz options all
+divide to 1 Hz; the model retains fractional seconds progress through
+selection changes, gates, resets and native forks.
+
+The optional oscillator is idealized when programmed on; actual board
+crystal population, presence fuses, startup delay, frequency mismatch
+and analog mux transient behavior are not modeled. Copy duration and
+the separate functional AUTO_RESTART delay remain approximate. No new
+private original-firmware or physical-hardware timing claim is made.

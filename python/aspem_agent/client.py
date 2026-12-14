@@ -76,6 +76,11 @@ METHODS: dict[str, dict[str, Any]] = {
     "debug.watchpoint.remove": {"address": "uint32", "space?": "virtual|physical"},
     "debug.watchpoint.list": {},
     "debug.watchpoint.clear": {},
+    "debug.trace.start": {"capacity?": "uint:1..1024"},
+    "debug.trace.stop": {},
+    "debug.trace.clear": {},
+    "debug.trace.info": {},
+    "debug.trace.read": {"limit?": "uint:1..512"},
     "usb.connect": {},
     "usb.disconnect": {},
     "power.battery": {"adc": "uint:0..4095"},
@@ -103,6 +108,9 @@ NO_ARGS = {
     "debug.breakpoint.clear": "bp-clear",
     "debug.watchpoint.list": "wp-list",
     "debug.watchpoint.clear": "wp-clear",
+    "debug.trace.stop": "trace-stop",
+    "debug.trace.clear": "trace-clear",
+    "debug.trace.info": "trace-info",
     "usb.connect": "usb on",
     "usb.disconnect": "usb off",
 }
@@ -410,6 +418,10 @@ class Calculator:
             if address + length > 0x100000000 or access not in ("read", "write", "read_write"):
                 raise AgentError("invalid_params", "Invalid watchpoint range or access")
             return self._native(f"wp-add {address} {space} {length} {access}")
+        if method == "debug.trace.start":
+            return self._native(f"trace-start {_uint(params.get('capacity', 1024), 1024, 1)}")
+        if method == "debug.trace.read":
+            return self._native(f"trace-read {_uint(params.get('limit', 128), 512, 1)}")
         if method == "power.battery":
             return self._native(f"battery {_uint(params['adc'], 4095)}")
         if method == "storage.list":

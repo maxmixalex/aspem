@@ -74,6 +74,44 @@ class SessionControls {
         watchpoints_.clear();
         last_watch_ = {};
     }
+    static constexpr size_t max_trace_capacity = 1024;
+    static constexpr size_t max_trace_read = 512;
+    struct TraceInfo {
+        bool active;
+        size_t capacity, count;
+        uint64_t dropped;
+    };
+    TraceInfo trace_info() const {
+        return {trace_active_, trace_buffer_.size(), trace_count_, trace_dropped_};
+    }
+    void trace_start(size_t capacity) {
+        if (!capacity || capacity > max_trace_capacity)
+            throw std::invalid_argument("Trace capacity must be between 1 and 1024");
+        trace_buffer_.assign(capacity, {});
+        trace_clear();
+        trace_active_ = true;
+    }
+    void trace_stop() {
+        trace_active_ = false;
+    }
+    void trace_clear() {
+        trace_next_ = trace_count_ = 0;
+        trace_dropped_ = 0;
+    }
+    std::vector<AspemTraceEntry> trace_read(size_t limit) const {
+        if (!limit || limit > max_trace_read)
+            throw std::invalid_argument("Trace read limit must be between 1 and 512");
+        const size_t count = std::min(limit, trace_count_);
+        std::vector<AspemTraceEntry> rows;
+        rows.reserve(count);
+        if (count) {
+            const size_t capacity = trace_buffer_.size();
+            const size_t start = (trace_next_ + capacity - count) % capacity;
+            for (size_t i = 0; i < count; ++i)
+                rows.push_back(trace_buffer_[(start + i) % capacity]);
+        }
+        return rows;
+    }
     unsigned generation() const {
         return generation_;
     }
@@ -120,6 +158,8 @@ class SessionControls {
         breakpoints_ = std::move(breakpoints);
         watchpoints_ = std::move(watchpoints);
         last_watch_ = {};
+        trace_stop();
+        trace_clear();
         fault_ = std::move(fault);
         usb_connected_ = entry.usb_connected;
         battery_adc_ = entry.battery_adc;
@@ -160,6 +200,8 @@ class SessionControls {
         keys_.fill(false);
         breakpoints_.clear();
         clear_watchpoints();
+        trace_stop();
+        trace_clear();
         usb_connected_ = battery_set_ = false;
         ++generation_;
     }
@@ -197,6 +239,8 @@ class SessionControls {
         auto next = StockStorage(machine()).import_new_program(item);
         machine_ = std::move(next);
         last_watch_ = {};
+        trace_stop();
+        trace_clear();
         ++generation_;
         return key;
     }
@@ -279,10 +323,15 @@ class SessionControls {
             const bool debug =
                 honor_breakpoints && (!breakpoints_.empty() || !watchpoints_.empty());
             const bool ok =
-                debug ? aspem_machine_run_debug(machine(), budget, breakpoints_.data(),
-                                                breakpoints_.size(), &pc_hit, watchpoints_.data(),
-                                                watchpoints_.size(), &last_watch_)
-                      : aspem_machine_run(machine(), budget);
+                trace_active_
+                    ? aspem_machine_run_traced(machine(), budget, breakpoints_.data(),
+                                               debug ? breakpoints_.size() : 0, &pc_hit,
+                                               watchpoints_.data(), debug ? watchpoints_.size() : 0,
+                                               &last_watch_, trace_sink, this)
+                : debug ? aspem_machine_run_debug(machine(), budget, breakpoints_.data(),
+                                                  breakpoints_.size(), &pc_hit, watchpoints_.data(),
+                                                  watchpoints_.size(), &last_watch_)
+                        : aspem_machine_run(machine(), budget);
             check_execution(ok);
             hit = pc_hit || last_watch_.hit;
             if (!hit && aspem_machine_slots(machine()) == old) {
@@ -395,6 +444,19 @@ class SessionControls {
     }
 
   private:
+    std::vector<AspemTraceEntry> trace_buffer_;
+    size_t trace_next_{}, trace_count_{};
+    uint64_t trace_dropped_{};
+    bool trace_active_{};
+    static void trace_sink(void* opaque, const AspemTraceEntry* entry) {
+        auto* self = static_cast<SessionControls*>(opaque);
+        self->trace_buffer_[self->trace_next_] = *entry;
+        self->trace_next_ = (self->trace_next_ + 1) % self->trace_buffer_.size();
+        if (self->trace_count_ < self->trace_buffer_.size())
+            ++self->trace_count_;
+        else if (self->trace_dropped_ != UINT64_MAX)
+            ++self->trace_dropped_;
+    }
     struct Checkpoint {
         unsigned id;
         Machine state;

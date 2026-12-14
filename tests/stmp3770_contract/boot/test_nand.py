@@ -75,8 +75,9 @@ async def test_nand_spaced_metadata_and_verified_fallback(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("with_ocrom", [False, True])
-async def test_nand_poweroff_and_on_edge(tmp_path, with_ocrom):
-    """Power-on reloads NAND rather than resuming stale SRAM; RTC stays alive."""
+@pytest.mark.parametrize("retain_rtc", [False, True])
+async def test_nand_poweroff_and_on_edge(tmp_path, with_ocrom, retain_rtc):
+    """NAND reboot and RTC retention follow the configured crystal domain."""
     path = tmp_path / "power-cycle.bin"
     payload = struct.pack("<I", 0xEAFFFFFE)
     original = build_nand_boot_image(
@@ -96,6 +97,10 @@ async def test_nand_poweroff_and_on_edge(tmp_path, with_ocrom):
     async with with_machine(args) as machine:
         await machine.clock_step(10_000_000)
         seconds = await machine.readl(0x8005C030)
+        if retain_rtc:
+            # PERSISTENT0.XTAL24MHZ_PWRUP: keep the selected crystal during OFF.
+            await machine.writel(0x8005C064, 1 << 4)
+            await machine.clock_step(375_000)
         await machine.writel(0x1000, 0)
         assert machine.lib.aspem_machine_key(machine.handle, 80, True)
         await machine.writew(0x800440E2, 0x3E77)
@@ -110,7 +115,7 @@ async def test_nand_poweroff_and_on_edge(tmp_path, with_ocrom):
         assert not machine.lib.aspem_machine_powered_off(machine.handle)
         assert await machine.readl(0x1000) == 0xEAFFFFFE
         await machine.clock_step(10_000_000)
-        assert await machine.readl(0x8005C030) == seconds + 2
+        assert await machine.readl(0x8005C030) == seconds + (2 if retain_rtc else 0)
         assert machine.lib.aspem_machine_key(machine.handle, 80, False)
         if with_ocrom:
             assert await machine.readl(0xFFFF0020) == 0x12345678
@@ -148,7 +153,8 @@ async def test_always_on_power_sources(tmp_path):
         await machine.clock_step(10_000_000)
         now = await machine.readl(rtc + 0x30)
         await machine.writel(rtc + 0x40, now + 2)
-        await machine.writel(rtc + 0x64, 6)
+        # Alarm detection, wake enable, and the selected crystal retained in OFF.
+        await machine.writel(rtc + 0x64, 6 | (1 << 4))
         await machine.clock_step(3_000_000)
         await off()
         await machine.clock_step(1_000_000_000)

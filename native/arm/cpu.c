@@ -791,6 +791,8 @@ static void cpu_step(AspemArm* m, bool fast) {
         o_exception(c, O_ABT, 0xc, pc + 4u);
         return;
     }
+    if (m->observe_fetch)
+        m->observe_fetch(m->fetch_opaque, pc, physical, width, instruction, c->cpsr);
     if (fast && width == 4 && arm_without_checkpoint(m, instruction)) {
         c->r[15] = c->next_pc;
         ++c->instructions;

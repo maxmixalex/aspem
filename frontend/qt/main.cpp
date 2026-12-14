@@ -397,6 +397,7 @@ class Window final : public QMainWindow {
         auto* view = menuBar()->addMenu("&View");
         view->addAction(debug_dock_->toggleViewAction());
         view->addAction(code_dock_->toggleViewAction());
+        view->addAction(trace_dock_->toggleViewAction());
         timer_.setTimerType(Qt::PreciseTimer);
         timer_.setInterval(10);
         connect(&timer_, &QTimer::timeout, this, [this] {
@@ -540,7 +541,17 @@ class Window final : public QMainWindow {
             watched_child->controls_->last_watch_hit().hit)
             return false;
         watched_child->controls_->clear_watchpoints();
-        return controls_->watchpoints().size() == 1;
+        if (controls_->watchpoints().size() != 1)
+            return false;
+        controls_->trace_start(8);
+        controls_->run(3, false);
+        trace_dock_->show();
+        refresh();
+        if (!trace_text_->toPlainText().contains("0xe5902000") ||
+            !trace_label_->text().contains("3/8") || watched_child->controls_->trace_info().active)
+            return false;
+        controls_->trace_stop();
+        return controls_->trace_info().count == 3;
     }
 
   protected:
@@ -927,6 +938,80 @@ class Window final : public QMainWindow {
                 refresh_code();
         });
         addDockWidget(Qt::RightDockWidgetArea, debug_dock_);
+        trace_dock_ = new QDockWidget("Instruction trace", this);
+        trace_dock_->setObjectName("TraceDock");
+        auto* trace_panel = new QWidget(trace_dock_);
+        auto* trace_layout = new QVBoxLayout(trace_panel);
+        auto* actions = new QHBoxLayout;
+        trace_start_ = new QPushButton("Start capture", trace_panel);
+        trace_stop_ = new QPushButton("Stop", trace_panel);
+        trace_clear_ = new QPushButton("Clear", trace_panel);
+        actions->addWidget(trace_start_);
+        actions->addWidget(trace_stop_);
+        actions->addWidget(trace_clear_);
+        trace_layout->addLayout(actions);
+        trace_label_ = new QLabel(trace_panel);
+        trace_layout->addWidget(trace_label_);
+        trace_text_ = new QPlainTextEdit(trace_panel);
+        trace_text_->setReadOnly(true);
+        trace_text_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        trace_layout->addWidget(trace_text_);
+        connect(trace_start_, &QPushButton::clicked, this, [this] {
+            if (controls_)
+                guarded([&] { controls_->trace_start(1024); });
+        });
+        connect(trace_stop_, &QPushButton::clicked, this, [this] {
+            if (controls_)
+                guarded([&] { controls_->trace_stop(); });
+        });
+        connect(trace_clear_, &QPushButton::clicked, this, [this] {
+            if (controls_)
+                guarded([&] { controls_->trace_clear(); });
+        });
+        trace_dock_->setWidget(trace_panel);
+        addDockWidget(Qt::RightDockWidgetArea, trace_dock_);
+        trace_dock_->hide();
+        connect(trace_dock_, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+            if (visible)
+                refresh_trace();
+        });
+    }
+    void refresh_trace() {
+        if (!trace_dock_ || !trace_dock_->isVisible())
+            return;
+        const bool loaded = bool(controls_);
+        const auto info = loaded ? controls_->trace_info() : aspem::SessionControls::TraceInfo{};
+        trace_start_->setEnabled(loaded && controls_->fault().empty() && !info.active);
+        trace_stop_->setEnabled(info.active);
+        trace_clear_->setEnabled(info.count != 0);
+        trace_label_->setText(QStringLiteral("%1 — %2/%3 retained, %4 overwritten")
+                                  .arg(info.active ? "Capturing" : "Stopped")
+                                  .arg(info.count)
+                                  .arg(info.capacity)
+                                  .arg(info.dropped));
+        if (!loaded) {
+            trace_text_->clear();
+            return;
+        }
+        // Do not repeatedly disassemble a full trace during continuous run.
+        // When paused or capture stops, render the newest 128 recorded rows.
+        if (info.active && timer_.isActive())
+            return;
+        QString output;
+        for (const auto& row : controls_->trace_read(128)) {
+            output += QStringLiteral("%1  %2  %3  %4  → %5%6\n")
+                          .arg(row.slot)
+                          .arg(hex32(row.pc))
+                          .arg(QString::fromStdString(
+                              aspem::instruction_hex(row.opcode, row.width == 2 ? 4 : 8)))
+                          .arg(QString::fromStdString(row.width == 2
+                                                          ? aspem::thumb_preview(row.pc, row.opcode)
+                                                          : aspem::arm_preview(row.pc, row.opcode)))
+                          .arg(hex32(row.next_pc))
+                          .arg(row.step_ok ? "" : "  [fault]");
+        }
+        if (trace_text_->toPlainText() != output)
+            trace_text_->setPlainText(output);
     }
     void inspect_code() {
         AspemArmState cpu{};
@@ -984,6 +1069,7 @@ class Window final : public QMainWindow {
         usb_->setEnabled(ready);
         const QSignalBlocker block(usb_);
         usb_->setChecked(loaded && controls_->usb_connected());
+        refresh_trace();
         if (!loaded) {
             statusBar()->showMessage("Open a virtual calculator to begin. Inputs are read-only.");
             registers_->setPlainText("No calculator loaded.");
@@ -1045,7 +1131,10 @@ class Window final : public QMainWindow {
     std::unique_ptr<aspem::SessionControls> controls_;
     std::array<bool, 81> host_keys_{}, mouse_keys_{};
     Lcd* lcd_{};
-    QDockWidget *debug_dock_{}, *code_dock_{};
+    QDockWidget *debug_dock_{}, *code_dock_{}, *trace_dock_{};
+    QLabel* trace_label_{};
+    QPlainTextEdit* trace_text_{};
+    QPushButton *trace_start_{}, *trace_stop_{}, *trace_clear_{};
     QPlainTextEdit *registers_{}, *memory_{};
     QLineEdit* address_{};
     QLineEdit* code_address_{};

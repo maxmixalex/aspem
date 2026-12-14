@@ -432,6 +432,41 @@ static void test_rtc_copy_fork() {
     check(aspem_machine_advance(b, 375000), "branch-specific P2 copy");
     check(rd(m, rtc + 0x80) == 0 && rd(b, rtc + 0x80) == 0x12345678, "independent RTC shadow data");
 }
+static void test_rtc_seconds_power_fork() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "RTC seconds source fork fixture");
+    constexpr uint32_t rtc = 0x8005c000, power_reset = 0x800440e0;
+    const std::array<uint8_t, 4> loop{0xfe, 0xff, 0xff, 0xea};
+    const auto wr = [](AspemMachine* m, uint32_t a, uint32_t v) {
+        check(aspem_machine_write(m, a, 4, v), "RTC source write");
+    };
+    const auto rd = [](AspemMachine* m, uint32_t a) {
+        uint32_t v = 0;
+        check(aspem_machine_read(m, a, 4, &v), "RTC source read");
+        return v;
+    };
+    auto* m = original.get();
+    check(aspem_machine_load_sram(m, loop.data(), loop.size(), 0), "RTC source boot");
+    wr(m, rtc + 8, 0xc0000000);
+    check(aspem_machine_advance(m, 400000000), "partial RTC seconds tick");
+    Machine retained(aspem_machine_fork(m), &aspem_machine_destroy);
+    Machine external(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(retained) && bool(external), "fork partial RTC source phase");
+    wr(retained.get(), rtc + 0x64, 1U << 4);
+    wr(external.get(), rtc + 0x64, (1U << 5) | 1);
+    for (auto* item : {m, retained.get(), external.get()}) {
+        check(aspem_machine_advance(item, 375000), "RTC source selection copied");
+        wr(item, power_reset, 0x3e770003);
+        check(aspem_machine_powered_off(item), "RTC source power down");
+        check(aspem_machine_advance(item, 2000000000), "advance powered-down crystal domain");
+        check(aspem_machine_load_sram(item, loop.data(), loop.size(), 0), "RTC source reboot");
+        wr(item, rtc + 8, 0xc0000000);
+        check(aspem_machine_advance(item, 3000000), "RTC seconds shadow refresh");
+        check(rd(item, rtc + 0x30) == (item == m ? 0U : 2U),
+              "seconds retention follows selected oscillator");
+    }
+}
 static void test_pwm_phase_fork() {
     using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
     Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -1269,6 +1304,7 @@ int main() {
     test_dma_deferred_completion_fork();
     test_dma_nand_lock_fork();
     test_rtc_copy_fork();
+    test_rtc_seconds_power_fork();
     test_pwm_phase_fork();
     test_ocrom_backing();
     test_ecc4_codec();

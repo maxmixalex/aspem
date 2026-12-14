@@ -517,3 +517,77 @@ def test_watchpoint_validation_and_conditional_run(executable: Path, tmp_path: P
         c.call("debug.watchpoint.add", base)
         c.call("machine.restart")
         assert c.call("debug.watchpoint.list") == []
+
+
+def test_trace_ring_and_stop_semantics(program: Path, executable: Path) -> None:
+    with Calculator(program, executable=executable, kind="sram") as c:
+        assert c.call("debug.trace.info") == {
+            "active": False,
+            "capacity": 0,
+            "count": 0,
+            "dropped": 0,
+        }
+        initial = c.call("machine.status")
+        for params in ({"capacity": 0}, {"capacity": 1025}, {"capacity": True}):
+            with pytest.raises(AgentError):
+                c.call("debug.trace.start", params)
+            assert c.call("machine.status") == initial
+        c.call("debug.trace.start", {"capacity": 3})
+        c.call("debug.breakpoint.add", {"address": 8})
+        result = c.run(100)
+        assert result["reason"] == "breakpoint" and result["completed_slots"] == 2
+        first = c.call("debug.trace.read")
+        assert [r["pc"] for r in first["rows"]] == [0, 4]
+        assert [r["opcode"] for r in first["rows"]] == [0xE3A00007, 0xE3A01008]
+        assert [r["next_pc"] for r in first["rows"]] == [4, 8]
+        assert [r["slot"] for r in first["rows"]] == [0, 1]
+        assert [r["time_ns"] for r in first["rows"]] == [0, 20]
+        assert all(
+            r["physical"] == r["pc"] and r["width"] == 4 and r["step_ok"] for r in first["rows"]
+        )
+        assert c.run(100)["completed_slots"] == 0
+        assert c.call("debug.trace.read") == first
+        c.call("machine.step")
+        c.call("debug.breakpoint.clear")
+        c.run(5)
+        trace = c.call("debug.trace.read")
+        assert trace["info"] == {"active": True, "capacity": 3, "count": 3, "dropped": 5}
+        assert [r["slot"] for r in trace["rows"]] == [5, 6, 7]
+        assert c.call("debug.trace.read", {"limit": 1})["rows"] == trace["rows"][-1:]
+        after = c.call("machine.status")
+        assert c.call("debug.trace.stop")["active"] is False
+        assert c.call("machine.status") == after
+        c.run(10)
+        assert c.call("debug.trace.read")["rows"] == trace["rows"]
+        c.call("debug.trace.clear")
+        assert c.call("debug.trace.read")["rows"] == []
+
+
+def test_trace_thumb_watchpoint_and_restore(executable: Path, tmp_path: Path) -> None:
+    image = tmp_path / "thumbtrace.bin"
+    image.write_bytes(bytes.fromhex("80202a210160fee7"))
+    with Calculator(image, executable=executable, kind="sram", entry=1) as c:
+        saved = c.call("checkpoint.create")
+        c.call("debug.trace.start", {"capacity": 8})
+        c.call("debug.watchpoint.add", {"address": 128, "length": 4, "access": "write"})
+        result = c.run(100)
+        assert result["reason"] == "watchpoint" and result["completed_slots"] == 3
+        rows = c.call("debug.trace.read")["rows"]
+        assert [row["pc"] for row in rows] == [0, 2, 4]
+        assert [row["opcode"] for row in rows] == [0x2080, 0x212A, 0x6001]
+        assert all(row["width"] == 2 and row["cpsr"] & 32 for row in rows)
+        assert rows[-1]["next_pc"] == 6
+        assert c.call("memory.read", {"address": 128, "count": 4})["hex"] == "2a000000"
+        c.call("checkpoint.restore", {"id": saved["id"]})
+        assert c.call("debug.trace.info") == {
+            "active": False,
+            "capacity": 8,
+            "count": 0,
+            "dropped": 0,
+        }
+        c.call("debug.trace.start", {"capacity": 2})
+        c.run(3)
+        assert c.call("debug.trace.info")["dropped"] == 1
+        c.call("machine.restart")
+        assert not c.call("debug.trace.info")["active"]
+        assert c.call("debug.trace.read")["rows"] == []

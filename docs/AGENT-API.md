@@ -76,6 +76,9 @@ than leaving an ambiguously running request.
 | `debug.watchpoint.add` | `address`, `length`, `access`, optional `space` | Add or replace CPU data range; returns range list |
 | `debug.watchpoint.remove` | `address`, optional `space` | Remove matching range; returns range list |
 | `debug.watchpoint.list`, `.clear` | none | Range list / empty list |
+| `debug.trace.start` | optional `capacity` (1..1024) | Enable and reset trace ring; return info |
+| `debug.trace.stop`, `.clear`, `.info` | none | Stop, clear, or inspect bounded trace |
+| `debug.trace.read` | optional `limit` (1..512) | Latest actual instruction records |
 | `usb.connect`, `usb.disconnect` | none | Virtual cable state only |
 | `power.battery` | `adc` (0–4095) | Raw virtual battery ADC input, not a percentage |
 | `storage.export_nand` | `path` | Export current virtual NAND to a new local file; byte count |
@@ -142,7 +145,7 @@ with Calculator("program.bin", executable="build/native/aspem-cli", kind="sram")
 optional native `state`. A separate `Calculator` owns a separate process and
 independent guest state. No proprietary input is embedded in the SDK or tests.
 
-Portable full-state serialization, instruction traces and arbitrary condition
+Portable full-state serialization and arbitrary condition
 expressions remain future work. See the object browsing section for the
 currently supported stock USB operations.
 
@@ -205,6 +208,46 @@ sequences. Explicit step ignores both PC breakpoints and data watchpoints.
 Checkpoints and live forks retain the watchpoint list, not stale last-hit
 display metadata. Cold restart clears the list. Watchpoint setup and
 inspection do not advance guest time.
+
+## Bounded instruction capture
+
+The native debugger records actual successful ARM/Thumb instruction
+fetches and the corresponding CPU-step outcome. It does not re-read
+instruction memory or rely on a sampled PC. The trace buffer is host
+debug metadata, not guest state.
+
+- `debug.trace.start`: optional capacity 1..1024 (default 1024); resets
+  the ring and enables capture.
+- `debug.trace.stop`: stops capture while retaining rows.
+- `debug.trace.clear`: clears rows and overwrite count, keeping the
+  current capture-enable state.
+- `debug.trace.info`: active, capacity, count and dropped (overwritten
+  entries since the last clear/start).
+- `debug.trace.read`: optional limit 1..512 (default 128); returns
+  `info` and the newest matching number of rows, oldest first.
+
+Each row reports the starting scheduler `slot`, `time_ns`, virtual
+`pc`, `physical` fetch address, `opcode`, pre-step `cpsr`,
+post-CPU-step `next_pc`, instruction `width` in bytes and `step_ok`.
+A successful step need not mean an instruction retired without a guest
+exception. An instruction whose fetch succeeds but CPU step fails is
+retained with step_ok false. IRQ-only, sleep, powered-off and failed-fetch
+slots produce no instruction row.
+
+Capture is independent of PC breakpoints and data watchpoints: it
+includes the instruction triggering an after-slot watchpoint but not
+the unexecuted instruction at a pre-slot breakpoint. Explicit step also
+captures. Reading or changing trace configuration consumes no guest time.
+Cold restart, checkpoint restore and committed stock import stop and
+clear capture. A live fork starts with its own empty inactive capture.
+No capture history or callback is stored in guest snapshots.
+
+```jsonl
+{"id":1,"method":"debug.trace.start","params":{"capacity":1024}}
+{"id":2,"method":"machine.run","params":{"slots":100}}
+{"id":3,"method":"debug.trace.stop"}
+{"id":4,"method":"debug.trace.read","params":{"limit":100}}
+```
 
 ## Repeated experiments (in-memory checkpoints)
 

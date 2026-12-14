@@ -135,6 +135,18 @@ static uint32_t* stmp3770_rtc_analog_reg(STMP3770RTCState* s, unsigned reg) {
 }
 
 static void stmp3770_rtc_check_alarm(STMP3770RTCState* s);
+
+/* RM 19.2 / Fig. 92: the seconds divider uses the selected analog
+ * oscillator, whereas the digital millisecond pulse uses XTAL24 / 24000.
+ * Each correctly selected nominal seconds source divides to 1 Hz.
+ * Model oscillator enable, not unmeasured crystal startup/board fuses. */
+static void stmp3770_rtc_update_seconds_clock(STMP3770RTCState* s) {
+    uint32_t p = s->analog_persistent[0];
+    bool running = (p & PERSISTENT0_CLOCKSOURCE)
+                       ? (p & PERSISTENT0_XTAL32KHZ_PWRUP) != 0
+                       : !s->power_off || (p & PERSISTENT0_XTAL24MHZ_PWRUP) != 0;
+    ptimer_set_freq(s->seconds_tick, running ? 1 : 0);
+}
 static void stmp3770_rtc_reset(DeviceState* dev);
 
 /* A transfer already in progress keeps its register and its deadline when
@@ -181,6 +193,8 @@ static void stmp3770_rtc_copy_step(void* opaque) {
         *stmp3770_rtc_analog_reg(s, reg) = *stmp3770_rtc_shadow_reg(s, reg);
         s->copy_to_analog &= ~bit;
         s->stat &= ~(bit << STAT_NEW_REGS_SHIFT);
+        if (reg == 0)
+            stmp3770_rtc_update_seconds_clock(s);
         if (reg == 0 || reg >= 6)
             stmp3770_rtc_check_alarm(s);
     }
@@ -201,6 +215,7 @@ void stmp3770_rtc_power_off(STMP3770RTCState* s) {
     s->power_off = true;
     s->off_msec = 0;
     s->ctrl |= CTRL_CLKGATE;
+    stmp3770_rtc_update_seconds_clock(s);
     qemu_set_irq(s->alarm_irq, 0);
     qemu_set_irq(s->onemsec_irq, 0);
 }
@@ -221,20 +236,16 @@ static void stmp3770_rtc_check_alarm(STMP3770RTCState* s) {
     }
 }
 
+static void stmp3770_rtc_seconds_tick(void* opaque) {
+    STMP3770RTCState* s = STMP3770_RTC(opaque);
+    s->analog_seconds++;
+    if (stmp3770_rtc_enabled(s) && !(s->stat & (1U << (STAT_STALE_REGS_SHIFT + 7))))
+        s->seconds++;
+    stmp3770_rtc_check_alarm(s);
+}
+
 static void stmp3770_rtc_tick(void* opaque) {
     STMP3770RTCState* s = STMP3770_RTC(opaque);
-
-    s->analog_msec_phase++;
-    if (s->analog_msec_phase == 1000) {
-        s->analog_msec_phase = 0;
-        s->analog_seconds++;
-        /* The digital and analog seconds counters share a nominal 1 Hz
-         * pulse but are separate registers (Figure 92). A pending digital
-         * write must not be overwritten by the current analog value. */
-        if (stmp3770_rtc_enabled(s) && !(s->stat & (1U << (STAT_STALE_REGS_SHIFT + 7))))
-            s->seconds++;
-        stmp3770_rtc_check_alarm(s);
-    }
 
     /* AUTO_RESTART is a functional 180 ms analog delay. */
     if (s->power_off && s->off_msec < 180 && ++s->off_msec == 180 &&
@@ -478,7 +489,6 @@ static void stmp3770_rtc_reset(DeviceState* dev) {
         s->analog_alarm = 0;
         memset(s->analog_persistent, 0, sizeof(s->analog_persistent));
         s->analog_persistent[0] = 0x100;
-        s->analog_msec_phase = 0;
         s->analog_initialized = true;
     }
     s->copy_to_shadow = 0;
@@ -490,6 +500,8 @@ static void stmp3770_rtc_reset(DeviceState* dev) {
     stmp3770_rtc_queue_shadow_refresh(s);
     s->ctrl &= ~CTRL_FORCE_UPDATE;
     stmp3770_rtc_rearm(s);
+    stmp3770_rtc_update_seconds_clock(s);
+    ptimer_run(s->seconds_tick, 0);
     stmp3770_rtc_update_irq(s);
 }
 
@@ -507,6 +519,9 @@ static void stmp3770_rtc_init(Object* obj) {
     ptimer_set_freq(s->tick, 1000);
     ptimer_set_limit(s->tick, 1, 1);
     ptimer_transaction_commit(s->tick);
+    s->seconds_tick = ptimer_init(stmp3770_rtc_seconds_tick, s, PTIMER_POLICY_LEGACY);
+    ptimer_set_freq(s->seconds_tick, 1);
+    ptimer_set_limit(s->seconds_tick, 1, 1);
     s->copy_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stmp3770_rtc_copy_step, s);
 }
 
@@ -515,6 +530,7 @@ static void stmp3770_rtc_finalize(Object* obj) {
 
     timer_free(s->copy_timer);
     ptimer_free(s->tick);
+    ptimer_free(s->seconds_tick);
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
@@ -537,7 +553,6 @@ static bool copy_rtc_state(DeviceState* target, const DeviceState* source) {
     dst->power_off = src->power_off;
     dst->alarm_match = src->alarm_match;
     dst->off_msec = src->off_msec;
-    dst->analog_msec_phase = src->analog_msec_phase;
     dst->msec_resolution_phase = src->msec_resolution_phase;
     dst->copy_to_shadow = src->copy_to_shadow;
     dst->copy_to_analog = src->copy_to_analog;
