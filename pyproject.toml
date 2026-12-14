@@ -33,6 +33,6 @@ show_error_codes = true
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
 asyncio_mode = "auto"
-pythonpath = [".", "tests/stmp3770_contract"]
+pythonpath = [".", "python", "tests/stmp3770_contract"]
 addopts = "--import-mode=importlib"
 testpaths = ["tests/unit", "tests/stmp3770_contract"]

@@ -55,6 +55,14 @@ void aspem_machine_ocrom_status(const AspemMachine* machine, AspemOcromStatus* s
 bool aspem_machine_read(AspemMachine* machine, uint32_t address, unsigned width, uint32_t* value);
 bool aspem_machine_write(AspemMachine* machine, uint32_t address, unsigned width, uint32_t value);
 bool aspem_machine_run(AspemMachine* machine, uint64_t steps);
+/* Stop before a scheduler slot whose CPU PC matches a breakpoint. A hit is
+ * successful, with fewer slots consumed. No checks on ordinary run calls. */
+bool aspem_machine_run_until(AspemMachine* machine, uint64_t steps, const uint32_t* addresses,
+                             size_t count, bool* hit);
+/* Side-effect-free physical backing read: SRAM mirrors, DRAM, supplied ROM.
+ * Rejects MMIO, synthetic page tables, unbacked ROM and cross-region reads. */
+bool aspem_machine_peek(const AspemMachine* machine, uint32_t address, uint8_t* data,
+                        size_t length);
 bool aspem_machine_advance(AspemMachine* machine, uint64_t ns);
 bool aspem_machine_next_event(AspemMachine* machine);
 uint64_t aspem_machine_time(const AspemMachine* machine);

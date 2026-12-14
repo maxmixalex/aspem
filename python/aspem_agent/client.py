@@ -1,0 +1,317 @@
+"""Local, synchronous agent transport. All guest state lives in aspem-cli."""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import json
+import os
+import queue
+import struct
+import subprocess
+import threading
+import zlib
+from pathlib import Path
+from typing import Any
+
+MAX_RUN_SLOTS = 50_000_000
+MAX_REQUEST_BYTES = 32_768
+MAX_NATIVE_BYTES = 8192
+DEFAULT_HOLD = 5_000_000
+DEFAULT_SETTLE = 5_000_000
+
+
+class AgentError(RuntimeError):
+    def __init__(self, code: str, message: str, state: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.code, self.state = code, state
+
+
+# This table is the public protocol contract, not an open-ended native command passthrough.
+METHODS: dict[str, dict[str, Any]] = {
+    "protocol.describe": {},
+    "machine.info": {},
+    "machine.status": {},
+    "machine.run": {"slots": "uint:0..50000000"},
+    "machine.step": {},
+    "machine.restart": {},
+    "keyboard.keys": {},
+    "keyboard.down": {"key": "string"},
+    "keyboard.up": {"key": "string"},
+    "keyboard.tap": {"key": "string", "hold_slots?": "uint", "settle_slots?": "uint"},
+    "keyboard.release_all": {},
+    "display.capture": {"format?": "png|pgm|raw"},
+    "memory.read": {"address": "uint32", "count": "uint:1..4096"},
+    "debug.breakpoint.add": {"address": "aligned uint32"},
+    "debug.breakpoint.remove": {"address": "aligned uint32"},
+    "debug.breakpoint.list": {},
+    "debug.breakpoint.clear": {},
+    "usb.connect": {},
+    "usb.disconnect": {},
+    "power.battery": {"adc": "uint:0..4095"},
+    "storage.export_nand": {"path": "string"},
+}
+
+NO_ARGS = {
+    "machine.info": "info",
+    "machine.status": "status",
+    "machine.step": "step",
+    "machine.restart": "restart",
+    "keyboard.keys": "keys",
+    "keyboard.release_all": "release-all",
+    "debug.breakpoint.list": "breakpoints",
+    "debug.breakpoint.clear": "bp-clear",
+    "usb.connect": "usb on",
+    "usb.disconnect": "usb off",
+}
+
+
+def _uint(value: object, maximum: int, minimum: int = 0) -> int:
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise AgentError("invalid_params", f"Expected an integer in {minimum}..{maximum}")
+    return value
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str) or not value or "\x00" in value:
+        raise AgentError("invalid_params", "Expected a nonempty string without NUL")
+    return value
+
+
+def _png(width: int, height: int, pixels: bytes) -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    scan = b"".join(b"\0" + pixels[y * width : (y + 1) * width] for y in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(scan))
+        + chunk(b"IEND", b"")
+    )
+
+
+class Calculator:
+    """Own one persistent virtual HP 39gII child. No device I/O or network service."""
+
+    def __init__(
+        self,
+        image: str | Path,
+        *,
+        executable: str | Path = "aspem-cli",
+        kind: str = "nand",
+        ocrom: str | Path | None = None,
+        nand_image: str | Path | None = None,
+        nand_profile: str = "legacy",
+        nand_format: str = "normalized",
+        chip_id: int | None = None,
+        entry: int | None = None,
+        timeout: float = 30.0,
+    ):
+        if kind not in {"nand", "sram", "rom", "sb"}:
+            raise ValueError("Unknown boot image kind")
+        if not 0 < timeout <= 300:
+            raise ValueError("Timeout must be in (0, 300] seconds")
+        self.timeout = timeout
+        self._lock = threading.RLock()
+        self._responses: queue.Queue[str | None] = queue.Queue()
+        self._closed = False
+        command = [os.fspath(executable), "--" + kind, os.fspath(image), "0", "--session"]
+        command += ["--nand-profile", nand_profile, "--nand-format", nand_format]
+        if ocrom is not None:
+            command += ["--ocrom", os.fspath(ocrom)]
+        if nand_image is not None:
+            command += ["--nand-image", os.fspath(nand_image)]
+        if chip_id is not None:
+            command += ["--chip-id", str(_uint(chip_id, 0xFFFFFFFF))]
+        if entry is not None:
+            command += ["--entry", str(_uint(entry, 0xFFFFFFFF))]
+        # Inherit stderr: native diagnostic output is never part of the protocol,
+        # nor can it fill an unread stderr pipe and deadlock a running child.
+        self._process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8"
+        )
+        self._reader = threading.Thread(target=self._read_lines, daemon=True)
+        self._reader.start()
+        try:
+            ready = self._receive()
+            if not isinstance(ready, dict) or ready.get("protocol") != 1:
+                raise AgentError("protocol_error", "Incompatible native session greeting")
+            self.initial_state = ready["state"]
+        except BaseException:
+            self.close()
+            raise
+
+    def _read_lines(self) -> None:
+        try:
+            assert self._process.stdout is not None
+            for line in self._process.stdout:
+                self._responses.put(line)
+        finally:
+            self._responses.put(None)
+
+    def _receive(self) -> Any:
+        try:
+            line = self._responses.get(timeout=self.timeout)
+        except queue.Empty as exc:
+            self._terminate()
+            raise AgentError(
+                "timeout", "Native response deadline exceeded; session closed"
+            ) from exc
+        if line is None:
+            self._terminate()
+            raise AgentError("child_exit", "Native session exited")
+        try:
+            response = json.loads(line)
+            if not isinstance(response, dict) or type(response.get("ok")) is not bool:
+                raise ValueError("Invalid response envelope")
+            if response["ok"]:
+                return response["result"]
+            error = response["error"]
+            raise AgentError(error["code"], error["message"], error.get("state"))
+        except (KeyError, TypeError, ValueError) as exc:
+            self._terminate()
+            raise AgentError("protocol_error", "Malformed native response; session closed") from exc
+
+    def _terminate(self) -> None:
+        self._closed = True
+        if self._process.poll() is None:
+            self._process.kill()
+        self._process.wait()
+
+    def _native(self, command: str) -> Any:
+        with self._lock:
+            if self._closed:
+                raise AgentError("session_closed", "Native session is closed")
+            if (
+                len(command.encode("utf-8")) > MAX_NATIVE_BYTES
+                or "\n" in command
+                or "\r" in command
+            ):
+                raise AgentError("invalid_params", "Native command exceeds transport limits")
+            try:
+                assert self._process.stdin is not None
+                self._process.stdin.write(command + "\n")
+                self._process.stdin.flush()
+            except (BrokenPipeError, OSError) as exc:
+                self._terminate()
+                raise AgentError("child_exit", "Native session pipe closed") from exc
+            return self._receive()
+
+    def call(self, method: str, params: dict[str, Any] | None = None) -> Any:
+        """Validate the full request before any native mutation."""
+        if params is None:
+            params = {}
+        if not isinstance(method, str) or method not in METHODS:
+            raise AgentError("method_not_found", "Unknown agent method")
+        if not isinstance(params, dict):
+            raise AgentError("invalid_params", "Params must be an object")
+        spec = METHODS[method]
+        required = {key for key in spec if not key.endswith("?")}
+        allowed = {key.removesuffix("?") for key in spec}
+        if not required <= params.keys() <= allowed:
+            raise AgentError("invalid_params", "Unknown or missing parameter")
+        if method == "protocol.describe":
+            return {
+                "schema": "aspem.agent.v1",
+                "version": 1,
+                "transport": "jsonl",
+                "methods": sorted(METHODS),
+                "parameters": {name: spec.copy() for name, spec in METHODS.items()},
+                "max_run_slots": MAX_RUN_SLOTS,
+                "max_request_bytes": MAX_REQUEST_BYTES,
+                "max_native_bytes": MAX_NATIVE_BYTES,
+                "slot_ns": 20,
+            }
+        if method in NO_ARGS:
+            return self._native(NO_ARGS[method])
+        if method == "machine.run":
+            return self._native(f"run {_uint(params['slots'], MAX_RUN_SLOTS)}")
+        if method in {"keyboard.down", "keyboard.up", "keyboard.tap"}:
+            key = _text(params["key"]).lower()
+            if key in {"exe", "return"}:
+                key = "enter"
+            elif key in {"on/c", "on_c"}:
+                key = "on"
+            if any(c.isspace() for c in key):
+                raise AgentError("invalid_params", "Invalid key name")
+            if method == "keyboard.tap":
+                hold = _uint(params.get("hold_slots", DEFAULT_HOLD), MAX_RUN_SLOTS, 1)
+                settle = _uint(params.get("settle_slots", DEFAULT_SETTLE), MAX_RUN_SLOTS)
+                if hold + settle > MAX_RUN_SLOTS:
+                    raise AgentError("invalid_params", "Tap budget exceeds maximum run slots")
+                return self._native(f"tap {key} {hold} {settle}")
+            return self._native(f"{method.split('.')[-1]} {key}")
+        if method == "display.capture":
+            fmt = params.get("format", "png")
+            if fmt not in ("png", "pgm", "raw"):
+                raise AgentError("invalid_params", "Display format must be png, pgm or raw")
+            frame = self._native("frame")
+            width, height = frame["width"], frame["height"]
+            pixels = bytes.fromhex(frame["data"])
+            if len(pixels) != width * height:
+                raise AgentError("protocol_error", "Unexpected display extent")
+            if fmt == "png":
+                pixels = _png(width, height, pixels)
+            elif fmt == "pgm":
+                pixels = f"P5\n{width} {height}\n255\n".encode() + pixels
+            return {
+                "width": width,
+                "height": height,
+                "format": fmt,
+                "encoding": "base64",
+                "data": base64.b64encode(pixels).decode("ascii"),
+            }
+        if method == "memory.read":
+            address = _uint(params["address"], 0xFFFFFFFF)
+            count = _uint(params["count"], 4096, 1)
+            if address + count > 0x100000000:
+                raise AgentError("invalid_params", "Memory range wraps the address space")
+            return self._native(f"peek {address} {count}")
+        if method in {"debug.breakpoint.add", "debug.breakpoint.remove"}:
+            address = _uint(params["address"], 0xFFFFFFFF)
+            if address & 1:
+                raise AgentError("invalid_params", "Breakpoint address must be halfword aligned")
+            op = "bp-add" if method.endswith(".add") else "bp-remove"
+            return self._native(f"{op} {address}")
+        if method == "power.battery":
+            return self._native(f"battery {_uint(params['adc'], 4095)}")
+        if method == "storage.export_nand":
+            path = _text(params["path"])
+            return self._native("nand-export " + str(Path(path).resolve()).encode("utf-8").hex())
+        raise AssertionError("Method table and dispatcher disagree")
+
+    def run(self, slots: int) -> dict[str, Any]:
+        return self.call("machine.run", {"slots": slots})
+
+    def tap(
+        self, key: str, hold_slots: int = DEFAULT_HOLD, settle_slots: int = DEFAULT_SETTLE
+    ) -> dict[str, Any]:
+        return self.call(
+            "keyboard.tap", {"key": key, "hold_slots": hold_slots, "settle_slots": settle_slots}
+        )
+
+    def screenshot(self, path: str | Path) -> None:
+        result = self.call("display.capture", {"format": "png"})
+        with Path(path).open("xb") as stream:
+            stream.write(base64.b64decode(result["data"], validate=True))
+
+    def close(self) -> None:
+        with self._lock:
+            if not self._closed:
+                with contextlib.suppress(AgentError):
+                    self._native("quit")
+            self._terminate()
+            if self._process.stdin is not None:
+                self._process.stdin.close()
+            if self._process.stdout is not None:
+                self._process.stdout.close()
+            self._reader.join(timeout=1)
+
+    def __enter__(self) -> Calculator:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.close()

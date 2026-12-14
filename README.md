@@ -66,3 +66,12 @@ a private matching NAND/OCROM pair; see
 docs/STOCK-VALIDATION.md for the exact scope. Model instruction time is functional,
 not cycle-accurate. The Qt UI is an initial calculator interface, not the
 full Emu98 workbench. See docs/DEVELOPMENT.md and LICENSES.md.
+
+## Agent CLI
+
+The optional standard-library Python 3.11+ SDK exposes persistent, deterministic
+native sessions through versioned JSONL. See [Agent API](docs/AGENT-API.md)
+for discovery, input, display capture, memory observation, PC breakpoints,
+virtual USB cable control, and the precise execution-budget contract.
+Full-state snapshots, advanced debugger features and USB object-transfer API
+integration remain future work.

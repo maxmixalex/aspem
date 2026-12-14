@@ -1,0 +1,117 @@
+# Aspem Agent API v1
+
+Aspem's local agent interface runs one persistent native virtual HP 39gII per
+session. It never opens a physical calculator or a network listener. All guest
+state belongs to `aspem-cli`; the optional Python 3.11+ adapter uses only the
+standard library. The caller supplies their own images. The existing one-shot
+CLI is unchanged.
+
+## Start a session
+
+From a checkout (PowerShell: set `$env:PYTHONPATH = "python"`):
+
+```sh
+PYTHONPATH=python python -m aspem_agent --exe build/native/aspem-cli \
+    --nand Rev17818.bin --ocrom ocrom.bin --chip-id 0x37b00002 \
+    --nand-profile h27u1g8f2b-cs0 --nand-format stmp3770-ecc4
+```
+
+The same `--sram`, `--rom`, `--sb`, `--nand`, `--nand-image`, `--entry`,
+`--ocrom`, and NAND profile/format choices are available as in the native CLI.
+An installed package includes `python/aspem_agent`. The native command
+`aspem-cli --sram test.bin 0 --session` exposes an internal line transport;
+clients should normally use the versioned JSONL adapter instead.
+
+One UTF-8 JSON object per line, one response per line, with a string or integer
+`id` (not a boolean). Parameters default to an empty object. Standard output is
+reserved for responses; diagnostics go to stderr. There is no execution between
+requests. Example requests:
+
+```jsonl
+{"id":1,"method":"protocol.describe"}
+{"id":2,"method":"machine.run","params":{"slots":50000000}}
+{"id":3,"method":"keyboard.tap","params":{"key":"home","hold_slots":5000000,"settle_slots":5000000}}
+{"id":4,"method":"display.capture","params":{"format":"png"}}
+```
+
+The adapter returns `{"id":1,"result":...}` or
+`{"id":1,"error":{"code":"invalid_params","message":"..."}}`.
+Native operation errors may also include an authoritative `state` in the error.
+`protocol.describe` is the authoritative list of supported methods and parameter
+names. The first request does not have to be a discovery request. Unknown methods
+or parameters are rejected instead of falling back to arbitrary native commands.
+Maximum request size is 32768 bytes; maximum internal command size is 8192 bytes.
+Requests are serialized. The default response deadline is 30 wall-clock seconds
+(configurable with `--timeout`, at most 300); a deadline closes the child rather
+than leaving an ambiguously running request.
+
+## Methods
+
+| Method | Parameters | Result / behavior |
+| --- | --- | --- |
+| `protocol.describe` | none | Version, method/parameter catalog, execution limits |
+| `machine.info` | none | Machine, SoC, boot kind, NAND configuration, CHIPID |
+| `machine.status` | none | Current CPU, slots, virtual time, inputs, power, LCD and fault state |
+| `machine.run` | `slots` (0–50000000) | Requested/completed slots, stop reason, current state |
+| `machine.step` | none | One functional slot, ignoring breakpoints |
+| `machine.restart` | none | Cold restart from retained inputs and current virtual NAND; reset transient state and breakpoints |
+| `keyboard.keys` | none | Canonical names and key codes |
+| `keyboard.down`, `keyboard.up` | `key` | Current state; held keys persist across requests |
+| `keyboard.tap` | `key`, optional `hold_slots`, `settle_slots` | Press, advance, release, settle; returns execution result |
+| `keyboard.release_all` | none | Release held keys |
+| `display.capture` | optional `format` (`png` default, `pgm`, `raw`) | Base64 data, format, width, height (256×128 grayscale) |
+| `memory.read` | `address`, `count` (1–4096) | Hex physical backing bytes; no MMIO side effects |
+| `debug.breakpoint.add`, `.remove` | `address` | Sorted list of PC breakpoints (halfword aligned) |
+| `debug.breakpoint.list`, `.clear` | none | Sorted list / empty list |
+| `usb.connect`, `usb.disconnect` | none | Virtual cable state only |
+| `power.battery` | `adc` (0–4095) | Raw virtual battery ADC input, not a percentage |
+| `storage.export_nand` | `path` | Export current virtual NAND to a new local file; byte count |
+
+Key names are case-insensitive at the Python layer; `exe` and `return` map to
+`enter`, and `on/c` and `on_c` to `on`. Default tap hold and settle budgets are
+5 million slots each, and the total may not exceed 50 million slots. The guest
+may interpret a key differently in different menus. Discovering the key map does
+not imply automatic guest-level knowledge.
+
+## Agent execution contract
+
+A slot advances functional virtual time by 20 ns; it does not imply a retired
+instruction or physical cycle accuracy. `machine.status` reports the absolute
+scheduler slot count, including bootloader work. `machine.run` reports the
+per-request actual slot count, with reason `budget` or `breakpoint`. A breakpoint
+matches the virtual PC before a runnable CPU slot, not a physical memory address;
+`machine.step` can advance past a hit. `memory.read` is a separate physical
+backing operation for SRAM mirrors, DRAM, and provided OCROM. It refuses MMIO,
+synthetic page tables, unavailable ROM and address-space wrap. Debugging MMU
+translations, disassembly and watchpoints are not provided by v1.
+
+A budget exhaustion is normal, not a successful OS boot signal. The caller
+should observe `display.capture` and the status before deciding the next action.
+Status, display capture, memory reads and breakpoint bookkeeping do not advance
+the virtual clock. Guest faults latch until cold restart; inspection remains
+available. A cold restart retains the current virtual NAND but discards volatile
+CPU/device state, held keys, cable state, battery overrides and breakpoints.
+It increments `generation`. It is not an original-OS graceful shutdown; save in
+the guest first if that matters. Source files are never written by the emulator.
+`storage.export_nand` explicitly exports the guest's current NAND (not a full
+machine snapshot), refusing an existing output path.
+
+## SDK example
+
+```python
+from aspem_agent import Calculator
+
+with Calculator("program.bin", executable="build/native/aspem-cli", kind="sram") as calc:
+    info = calc.call("protocol.describe")
+    calc.run(1000)
+    calc.tap("home", hold_slots=100, settle_slots=200)
+    calc.screenshot("screen.png")
+```
+
+`Calculator.call` returns the result or raises `AgentError`, with `code` and
+optional native `state`. A separate `Calculator` owns a separate process and
+independent guest state. No proprietary input is embedded in the SDK or tests.
+
+The initial API deliberately leaves full-state serialization/forking, conditional
+breakpoints, disassembly and higher-level virtual USB object transfer for further
+integration. They are not advertised as available methods.

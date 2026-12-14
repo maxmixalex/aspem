@@ -57,4 +57,6 @@ if(ASPEM_QT)
     set_target_properties(aspem-qt PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
     install(TARGETS aspem-qt RUNTIME DESTINATION bin)
 endif()
+install(DIRECTORY python/aspem_agent DESTINATION python
+    PATTERN "__pycache__" EXCLUDE)
 install(FILES LICENSE LICENSES.md licenses/Orchard-MIT.txt DESTINATION share/aspem/licenses)

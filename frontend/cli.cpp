@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "session.hpp"
+#include "agent_session.hpp"
+#include "keyboard.hpp"
 #include "usb_probe.hpp"
 
 #include <algorithm>
@@ -21,6 +23,7 @@ void usage(std::ostream& out) {
     out << "Aspem native CLI\n"
            "Usage: aspem-cli --sram|--rom|--sb|--nand IMAGE STEPS [FRAME.pgm] [OPTIONS]\n"
            "  --json                   Emit structured boot and CPU results\n"
+           "  --session                Persistent native line protocol (STEPS must be 0)\n"
            "  --nand-image FILE        Attach an independent NAND working copy\n"
            "  --ocrom FILE             Attach 64 KiB OCROM without executing its reset vector\n"
            "  --nand-profile NAME      legacy, k9f1g08u0d-cs0, h27u1g8f2b-cs0\n"
@@ -57,32 +60,13 @@ struct KeyTap {
     uint64_t slot{}, hold{};
     unsigned code{};
 };
-unsigned key_code(std::string_view name) {
-    constexpr std::array<std::pair<std::string_view, unsigned>, 51> keys{{
-        {"f1", 0},     {"f2", 9},      {"f3", 1},     {"f4", 2},        {"f5", 3},
-        {"f6", 11},    {"symb", 8},    {"plot", 17},  {"num", 10},      {"up", 4},
-        {"right", 12}, {"home", 16},   {"apps", 25},  {"views", 18},    {"left", 20},
-        {"down", 28},  {"vars", 24},   {"math", 33},  {"fraction", 26}, {"variable", 19},
-        {"del", 27},   {"sin", 32},    {"cos", 41},   {"tan", 34},      {"ln", 35},
-        {"log", 36},   {"square", 40}, {"power", 49}, {"(", 42},        {")", 43},
-        {"/", 44},     {",", 48},      {"7", 57},     {"8", 50},        {"9", 51},
-        {"*", 52},     {"alpha", 56},  {"4", 65},     {"5", 58},        {"6", 59},
-        {"-", 60},     {"shift", 64},  {"1", 73},     {"2", 66},        {"3", 67},
-        {"+", 68},     {"on", 80},     {"0", 72},     {".", 74},        {"neg", 75},
-        {"enter", 76},
-    }};
-    for (const auto& [label, code] : keys)
-        if (name == label)
-            return code;
-    throw std::invalid_argument("Unknown key name");
-}
 KeyTap parse_key(std::string_view value) {
     const auto first = value.find(':');
     const auto second = first == value.npos ? value.npos : value.find(':', first + 1);
     if (second == value.npos)
         throw std::invalid_argument("Key tap requires SLOT:NAME:HOLD");
     return {number(value.substr(0, first), max_steps), number(value.substr(second + 1), max_steps),
-            key_code(value.substr(first + 1, second - first - 1))};
+            aspem::key_code(value.substr(first + 1, second - first - 1))};
 }
 
 enum class InputKind : std::uint8_t { KeyRelease, KeyPress, Usb, BatteryAdc };
@@ -114,7 +98,7 @@ struct Options {
     uint64_t steps{};
     std::optional<uint64_t> usb_attach_slot;
     uint32_t chip_id{}, entry{};
-    bool entry_given{}, json{}, usb_enumerate{}, usb_suspend_resume{};
+    bool entry_given{}, json{}, usb_enumerate{}, usb_suspend_resume{}, session{};
 };
 
 Options parse(int argc, char** argv) {
@@ -143,6 +127,8 @@ Options parse(int argc, char** argv) {
         };
         if (flag == "--json")
             options.json = true;
+        else if (flag == "--session")
+            options.session = true;
         else if (flag == "--usb-enumerate")
             options.usb_enumerate = true;
         else if (flag == "--usb-enumerate-at") {
@@ -184,6 +170,10 @@ Options parse(int argc, char** argv) {
         else
             throw std::invalid_argument("Unknown or duplicate option");
     }
+    if (options.session &&
+        (options.steps || options.json || options.usb_enumerate || !options.keys.empty() ||
+         !options.events.empty() || !options.frame.empty() || !options.export_nand.empty()))
+        throw std::invalid_argument("Session requires zero steps and no one-shot actions");
     if (options.usb_enumerate && !options.usb_attach_slot &&
         (!options.keys.empty() || !options.events.empty()))
         throw std::invalid_argument(
@@ -391,8 +381,9 @@ Result execute(const Options& options) {
                                     : aspem_machine_create(&config));
         if (!machine)
             throw std::runtime_error("Cannot create virtual calculator");
+        std::vector<uint8_t> rom;
         if (!options.ocrom.empty()) {
-            const auto rom = aspem::read_image(options.ocrom, 65536);
+            rom = aspem::read_image(options.ocrom, 65536);
             if (rom.size() != 65536)
                 throw std::runtime_error("OCROM must contain exactly 65536 bytes");
             if (std::all_of(rom.begin(), rom.end(), [](uint8_t b) { return b == 0; }) ||
@@ -404,22 +395,20 @@ Result execute(const Options& options) {
         if (options.usb_enumerate && !options.usb_attach_slot &&
             !aspem_machine_set_usb_connected(machine.get(), true))
             throw std::runtime_error("Cannot attach virtual USB host");
-        switch (options.kind) {
-        case aspem::ImageKind::Sram:
-            result.loaded =
-                aspem_machine_load_sram(machine.get(), bytes.data(), bytes.size(), options.entry);
-            break;
-        case aspem::ImageKind::Rom:
-            result.loaded = aspem_machine_load_rom(machine.get(), bytes.data(), bytes.size());
-            break;
-        case aspem::ImageKind::Sb:
-            result.loaded =
-                aspem_machine_load_sb(machine.get(), bytes.data(), bytes.size(), &result.boot);
-            break;
-        case aspem::ImageKind::Nand:
-            result.loaded = aspem_machine_boot_nand(machine.get(), &result.boot);
-            break;
-        }
+        const auto load = [&](AspemMachine* target, AspemBootInfo* boot) {
+            switch (options.kind) {
+            case aspem::ImageKind::Sram:
+                return aspem_machine_load_sram(target, bytes.data(), bytes.size(), options.entry);
+            case aspem::ImageKind::Rom:
+                return aspem_machine_load_rom(target, bytes.data(), bytes.size());
+            case aspem::ImageKind::Sb:
+                return aspem_machine_load_sb(target, bytes.data(), bytes.size(), boot);
+            case aspem::ImageKind::Nand:
+                return aspem_machine_boot_nand(target, boot);
+            }
+            return false;
+        };
+        result.loaded = load(machine.get(), &result.boot);
         aspem_machine_boot_progress(machine.get(), &result.progress);
         auto verify_ocrom = [&] {
             aspem_machine_ocrom_status(machine.get(), &result.ocrom);
@@ -427,6 +416,36 @@ Result execute(const Options& options) {
                 throw std::runtime_error("Execution accessed unbacked OCROM; supply --ocrom");
         };
         verify_ocrom();
+        if (options.session && result.loaded) {
+            // Cold restart uses the current virtual NAND, never the input file.
+            // Construct the replacement before disposing of the old machine.
+            auto restart = [&] {
+                std::vector<uint8_t> storage(aspem_machine_nand_size(machine.get()));
+                if (!aspem_machine_copy_nand(machine.get(), storage.data(), storage.size()))
+                    throw std::runtime_error("Cannot retain virtual NAND");
+                auto fresh_config = config;
+                fresh_config.nand_image = storage.data();
+                fresh_config.nand_size = storage.size();
+                aspem::Machine fresh(physical_ecc4 ? aspem_machine_create_ecc4(&fresh_config)
+                                                   : aspem_machine_create(&fresh_config),
+                                     &aspem_machine_destroy);
+                if (!fresh ||
+                    (!rom.empty() &&
+                     !aspem_machine_attach_ocrom(fresh.get(), rom.data(), rom.size())) ||
+                    !load(fresh.get(), nullptr))
+                    throw std::runtime_error("Cold restart failed; previous machine retained");
+                AspemOcromStatus status{};
+                aspem_machine_ocrom_status(fresh.get(), &status);
+                if (status.unbacked_reads)
+                    throw std::runtime_error("Cold restart requires matching OCROM");
+                machine = std::move(fresh);
+            };
+            aspem::AgentSession session(machine, options.kind, options.profile, options.nand_format,
+                                        options.chip_id, restart);
+            session.serve(std::cin, std::cout);
+            result.completed = true;
+            return result;
+        }
         if (!result.loaded)
             result.error =
                 result.progress.message[0] ? result.progress.message : "Image load failed";
@@ -550,7 +569,15 @@ int main(int argc, char** argv) {
     try {
         const Options options = parse(argc, argv);
         const Result result = execute(options);
-        report(options, result);
+        if (options.session) {
+            if (!result.completed) {
+                std::cout << "{\"ok\":false,\"error\":{\"code\":\"boot_failed\",\"message\":";
+                json_string(std::cout, result.error);
+                std::cout << "}}" << std::endl;
+            }
+        } else {
+            report(options, result);
+        }
         return result.completed ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

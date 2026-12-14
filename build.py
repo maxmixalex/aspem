@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build" / "native"
-PYTHON_PATHS = ["build.py", "tools", "tests"]
+PYTHON_PATHS = ["build.py", "tools", "tests", "python"]
 NATIVE_SUFFIXES = {".c", ".h", ".cc", ".cpp", ".hpp", ".cxx"}
 
 

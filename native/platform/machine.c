@@ -588,8 +588,12 @@ bool aspem_machine_next_event(AspemMachine* m) {
     native_advance(m, MAX(m->now, m->next_deadline));
     return complete(m, true);
 }
-bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
-    if (!m || !m->boot_loaded || steps > 100000000)
+bool aspem_machine_run_until(AspemMachine* m, uint64_t steps, const uint32_t* addresses,
+                             size_t count, bool* hit) {
+    if (hit)
+        *hit = false;
+    if (!m || !m->boot_loaded || steps > 100000000 || count > 128 ||
+        (count && (!addresses || !hit)))
         return false;
     native_enter(m);
     bool ok = true;
@@ -611,6 +615,17 @@ bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
                 return false;
             native_enter(m);
             continue;
+        }
+        if (count && !aspem_arm_waiting(m->cpu)) {
+            AspemArmState state;
+            aspem_arm_state(m->cpu, &state);
+            for (size_t i = 0; i < count; ++i)
+                if (state.registers[15] == addresses[i]) {
+                    *hit = true;
+                    break;
+                }
+            if (*hit)
+                break;
         }
         --steps;
         /* STMP3770 RM 1.04, 5.2.4: INTERRUPT_WAIT permits gating only
@@ -641,6 +656,28 @@ bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
             reset_machine(m);
     }
     return complete(m, ok);
+}
+bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
+    return aspem_machine_run_until(m, steps, NULL, 0, NULL);
+}
+bool aspem_machine_peek(const AspemMachine* m, uint32_t address, uint8_t* data, size_t length) {
+    if (!m || !data || !length || length > UINT64_C(0x100000000) - address)
+        return false;
+    uint64_t end = (uint64_t)address + length;
+    if (end <= STMP3770_SRAM_MIRROR_SIZE) {
+        for (size_t i = 0; i < length; ++i)
+            data[i] = m->sram[((size_t)address + i) & (sizeof(m->sram) - 1)];
+        return true;
+    }
+    if (address >= STMP3770_DRAM_ADDR && end - STMP3770_DRAM_ADDR <= m->dram_size) {
+        memcpy(data, m->dram + (address - STMP3770_DRAM_ADDR), length);
+        return true;
+    }
+    if (address >= STMP3770_ROM_ADDR && m->rom_size) {
+        memcpy(data, m->rom + (address - STMP3770_ROM_ADDR), length);
+        return true;
+    }
+    return false;
 }
 void aspem_machine_activity(const AspemMachine* m, AspemActivity* activity) {
     if (!m || !activity)
