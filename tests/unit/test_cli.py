@@ -136,9 +136,44 @@ def test_cli_usb_probe_is_bounded(cli: Path, tmp_path: Path) -> None:
     assert state["loaded"] and not state["completed"]
     assert state["completed_slots"] == 1000000
     assert not state["usb"]["enumerated"]
+    assert state["usb"]["attach_slot"] is None
     assert "budget" in state["error"]
     for flag, value in (("--usb", "0:on"), ("--key", "0:home:1"), ("--battery-adc", "0:2000")):
         assert invoke(cli, "--sram", image, "100", "--usb-enumerate", flag, value).returncode == 2
+
+
+def test_cli_usb_hotplug_probe_respects_timed_inputs_and_budget(cli: Path, tmp_path: Path) -> None:
+    image = tmp_path / "loop.bin"
+    image.write_bytes(bytes.fromhex("feffffea"))
+    result = invoke(
+        cli,
+        "--sram",
+        image,
+        "1000000",
+        "--key",
+        "10:home:20",
+        "--battery-adc",
+        "40:2048",
+        "--usb-enumerate-at",
+        "500000",
+        "--usb-suspend-resume",
+        "--json",
+    )
+    assert result.returncode == 1  # The fixture never enables a USB device.
+    state = json.loads(result.stdout)
+    assert state["loaded"] and not state["completed"]
+    assert state["completed_slots"] == 1000000
+    assert state["keys_completed"] == 1 and state["input_events_completed"] == 3
+    assert state["usb"]["attach_slot"] == 500000
+    assert not state["usb"]["enumerated"] and not state["usb"]["suspend_resume_verified"]
+    assert "budget" in state["error"]
+    for args in (
+        ("--usb-enumerate-at", "100"),
+        ("--usb-enumerate-at", "50", "--usb", "40:on"),
+        ("--usb-enumerate-at", "50", "--key", "40:home:20"),
+        ("--usb-enumerate-at", "50", "--battery-adc", "51:2048"),
+    ):
+        assert invoke(cli, "--sram", image, "100", *args).returncode == 2
 
 
 def test_cli_usb_suspend_resume_requires_working_device(cli: Path, tmp_path: Path) -> None:

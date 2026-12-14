@@ -31,9 +31,11 @@ report distinguishes executed guest instructions from requested functional
 execution slots. A completed budget does not establish that the OS is ready.
 `--ocrom FILE` attaches a separately supplied 64 KiB mask ROM for memory
 accesses during functional boot; `--rom FILE` starts at the ROM reset vector.
-Unbacked OCROM accesses are reported as a CLI failure. The hardware-accurate
-CHIPID subword correction is developed separately on `hardware/ocrom-dependency`
-until matching ROM backing permits a stock boot regression.
+Unbacked OCROM accesses are reported as a CLI failure. Hardware-accurate
+CHIPID byte lanes and private matching OCROM backing are now qualified with
+the original Rev 17818 NAND. Supply the matching mask ROM when the stock OS
+uses the hardware page tables. `--usb-enumerate-at SLOT` probes the normal
+USB device after timed guest input rather than the cold boot device.
 See docs/STOCK-VALIDATION.md for the current original-firmware evidence.
 
 No HP firmware, ROM dump or proprietary user data is distributed.
@@ -56,8 +58,9 @@ It is not a hardware secure-boot implementation. Exact ARM926 cache/MMU corner c
 Jazelle, execution of the original mask ROM, arbitrary stock applications,
 ECC8 NAND, USB host-side file transfer, sound/serial host transport, snapshots
 and debugger functionality remain unqualified or unimplemented. Original
-Rev 17818 HOME, power-cycle persistence, physical ECC4 NAND and cold USB
-enumeration/suspend-resume have been verified against a private backup; see
+Rev 17818 HOME, power-cycle persistence, physical ECC4 NAND and both cold
+and normal-OS USB enumeration/suspend-resume have been verified against
+a private matching NAND/OCROM pair; see
 docs/STOCK-VALIDATION.md for the exact scope. Model instruction time is functional,
 not cycle-accurate. The Qt UI is an initial calculator interface, not the
 full Emu98 workbench. See docs/DEVELOPMENT.md and LICENSES.md.

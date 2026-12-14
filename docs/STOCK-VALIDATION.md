@@ -525,9 +525,46 @@ million post-boot slots instead of reporting a completed budget. The
 private input NAND remains unchanged. No ROM bytes, descriptors or guest
 execution results have been invented to conceal the failure.
 
-A matching, lawfully obtained 64 KiB mask-ROM image is still missing from
-accessible reference inputs. The synthetic MMU and ROM-backing tests are
-passing, but they do not qualify the original firmware's corrected boot
-path. Stock HOME, USB normal-mode/file transfer, and CLI integration
-readiness are not qualified on this branch. Main retains the prior
-functional stock path until that regression can be closed.
+At that checkpoint a matching 64 KiB mask-ROM image was missing, so the
+synthetic MMU/ROM tests did not qualify the original firmware's corrected
+boot path. See the subsequent qualification below.
+
+
+## Original OCROM qualification (2026-12-14)
+
+A user-supplied original 64 KiB OCROM from the same physical Rev 17818
+calculator was independently checked against the two-pass acquisition digest.
+The unchanged physical NAND and chip identity 0x37b00002 now complete the
+strict DIGCTL/DFLPT/MMU initialization path: 18 SB commands, one returning
+CALL, original splash, Apps/HOME, and a visible `2+3 = 5` result. No unbacked
+ROM accesses occurred. The 2.11-billion-slot OFF/ON lifecycle reproduced
+that HOME frame byte-for-byte and exported a virtual physical ECC4 NAND.
+The original NAND and OCROM input digests remained unchanged. This qualifies
+functional boot with attached ROM backing, not direct mask-ROM reset or
+cycle-accurate boot. Neither proprietary image is distributed.
+
+The original OS also enumerates the normal PC device after HOME hot-plug,
+without any guest patch or direct controller mode write. Reproduce with the
+matching private inputs:
+
+```sh
+build/native/aspem-cli --nand Rev17818.bin 1250000000 \
+  --nand-format stmp3770-ecc4 --nand-profile h27u1g8f2b-cs0 \
+  --chip-id 0x37b00002 --ocrom ocrom.bin --json \
+  --key 700000000:home:5000000 --usb-enumerate-at 750000000 \
+  --usb-suspend-resume
+```
+
+The returned device identifies USB 1.10 (03f0:d507), unlike the separate
+USB 2.00 early-boot service. Configuration and the guest's HID report
+readback after suspend/resume succeed. The delayed probe shares the
+ordinary input scheduler and the same bounded standard enumeration path;
+its JSON reports `usb.attach_slot`. Cold attachment remains supported.
+
+Standard runtime HID output reports and interrupt-IN responses are now
+observed. The initial application handshake returns ACK/completion frames,
+but a subsequent identity/directory experiment receives unexpected or
+missing application replies. Exact object directory and program/file
+round-trip are not yet qualified. USB transport success alone does not
+establish that application data transfer has completed. No application
+reply was synthesized to conceal this remaining failure.

@@ -7,9 +7,10 @@
 #include <charconv>
 #include <cstdint>
 #include <iostream>
-#include <vector>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 constexpr uint64_t max_steps = UINT64_C(10000000000);
@@ -27,6 +28,7 @@ void usage(std::ostream& out) {
            "  --key SLOT:NAME:HOLD     Schedule a key tap; different keys may overlap\n"
            "  --usb SLOT:on|off        Connect/disconnect the virtual USB host cable\n"
            "  --usb-enumerate          Probe cold-attached USB within STEPS (no timed inputs)\n"
+           "  --usb-enumerate-at SLOT   Attach and probe USB after scheduled guest inputs\n"
            "  --usb-suspend-resume     Enumerate, suspend, resume and verify EP0/HID\n"
            "  --battery-adc SLOT:CODE  Set raw battery ADC input (0..4095)\n"
            "  --chip-id NUMBER         Override the modeled DIGCTL chip identity\n"
@@ -110,6 +112,7 @@ struct Options {
     std::vector<KeyTap> keys;
     std::vector<InputEvent> events;
     uint64_t steps{};
+    std::optional<uint64_t> usb_attach_slot;
     uint32_t chip_id{}, entry{};
     bool entry_given{}, json{}, usb_enumerate{}, usb_suspend_resume{};
 };
@@ -142,7 +145,12 @@ Options parse(int argc, char** argv) {
             options.json = true;
         else if (flag == "--usb-enumerate")
             options.usb_enumerate = true;
-        else if (flag == "--usb-suspend-resume")
+        else if (flag == "--usb-enumerate-at") {
+            if (options.usb_attach_slot)
+                throw std::invalid_argument("Duplicate USB attach slot");
+            options.usb_enumerate = true;
+            options.usb_attach_slot = number(argument(), max_steps);
+        } else if (flag == "--usb-suspend-resume")
             options.usb_enumerate = options.usb_suspend_resume = true;
         else if (flag == "--nand-image")
             options.nand = argument();
@@ -176,8 +184,12 @@ Options parse(int argc, char** argv) {
         else
             throw std::invalid_argument("Unknown or duplicate option");
     }
-    if (options.usb_enumerate && (!options.keys.empty() || !options.events.empty()))
-        throw std::invalid_argument("USB enumeration probe cannot be combined with timed inputs");
+    if (options.usb_enumerate && !options.usb_attach_slot &&
+        (!options.keys.empty() || !options.events.empty()))
+        throw std::invalid_argument(
+            "Cold USB enumeration probe cannot be combined with timed inputs");
+    if (options.usb_attach_slot && *options.usb_attach_slot >= options.steps)
+        throw std::invalid_argument("USB attach slot must precede the execution budget");
     if (!options.ocrom.empty() && options.kind == aspem::ImageKind::Rom)
         throw std::invalid_argument("--ocrom cannot accompany direct --rom boot");
     if (options.entry_given && options.kind != aspem::ImageKind::Sram)
@@ -204,9 +216,14 @@ Options parse(int argc, char** argv) {
         options.events.push_back({tap.slot, InputKind::KeyPress, tap.code});
         options.events.push_back({last_end[tap.code], InputKind::KeyRelease, tap.code});
     }
-    for (const auto& event : options.events)
+    for (const auto& event : options.events) {
         if (event.slot > options.steps)
             throw std::invalid_argument("Input event exceeds execution budget");
+        if (options.usb_attach_slot &&
+            (event.kind == InputKind::Usb || event.slot > *options.usb_attach_slot))
+            throw std::invalid_argument(
+                "Timed inputs must finish by the USB probe attach slot; no explicit cable events");
+    }
     // At a shared boundary release old taps before pressing new ones.
     std::stable_sort(options.events.begin(), options.events.end(),
                      [](const InputEvent& a, const InputEvent& b) {
@@ -313,7 +330,12 @@ void report(const Options& options, const Result& result) {
               << ",\"keys_completed\":" << result.keys_completed
               << ",\"input_events_completed\":" << result.input_events_completed;
     if (options.usb_enumerate) {
-        std::cout << ",\"usb\":{\"enumerated\":" << result.usb.enumerated
+        std::cout << ",\"usb\":{\"attach_slot\":";
+        if (options.usb_attach_slot)
+            std::cout << *options.usb_attach_slot;
+        else
+            std::cout << "null";
+        std::cout << ",\"enumerated\":" << result.usb.enumerated
                   << ",\"device_descriptor\":\"" << hex_bytes(result.usb.device)
                   << "\",\"configuration_descriptor\":\"" << hex_bytes(result.usb.configuration)
                   << "\",\"hid_report_descriptors\":[";
@@ -380,7 +402,8 @@ Result execute(const Options& options) {
             if (!aspem_machine_attach_ocrom(machine.get(), rom.data(), rom.size()))
                 throw std::runtime_error("Cannot attach OCROM");
         }
-        if (options.usb_enumerate && !aspem_machine_set_usb_connected(machine.get(), true))
+        if (options.usb_enumerate && !options.usb_attach_slot &&
+            !aspem_machine_set_usb_connected(machine.get(), true))
             throw std::runtime_error("Cannot attach virtual USB host");
         switch (options.kind) {
         case aspem::ImageKind::Sram:
@@ -426,10 +449,49 @@ Result execute(const Options& options) {
                 }
                 return true;
             };
-            if (options.usb_enumerate) {
-                // Enumeration is a bounded probe. Return immediately at the
-                // first configured device instead of running through a later
-                // firmware disconnect; STEPS is a maximum in this mode.
+            std::array<bool, 81> pressed{};
+            for (const auto& event : options.events) {
+                if (!run_until(event.slot))
+                    break;
+                bool ok = false;
+                switch (event.kind) {
+                case InputKind::KeyPress:
+                case InputKind::KeyRelease: {
+                    const bool down = event.kind == InputKind::KeyPress;
+                    ok = aspem_machine_key(machine.get(), event.value, down);
+                    if (ok) {
+                        pressed[event.value] = down;
+                        if (!down)
+                            result.keys_completed++;
+                    }
+                    break;
+                }
+                case InputKind::Usb:
+                    ok = aspem_machine_set_usb_connected(machine.get(), event.value != 0);
+                    break;
+                case InputKind::BatteryAdc:
+                    ok = aspem_machine_set_battery_adc(machine.get(), event.value);
+                    break;
+                }
+                if (!ok) {
+                    result.error = "External input event failed";
+                    break;
+                }
+                result.input_events_completed++;
+            }
+            // A diagnostic stop may interrupt a chord. Release every held key
+            // without counting it as a successfully completed scheduled tap.
+            for (unsigned code = 0; code < pressed.size(); code++)
+                if (pressed[code])
+                    aspem_machine_key(machine.get(), code, false);
+            if (result.error.empty() && options.usb_attach_slot) {
+                if (run_until(*options.usb_attach_slot) &&
+                    !aspem_machine_set_usb_connected(machine.get(), true))
+                    result.error = "Cannot attach virtual USB host";
+            }
+            if (result.error.empty() && options.usb_enumerate) {
+                // Enumeration is a bounded probe. Stop at the configured device
+                // (or verified resume); STEPS remains an overall maximum.
                 auto usb_run = [&](uint64_t slots) {
                     const auto remaining = options.steps - result.slots_completed;
                     const auto used = std::min(slots, remaining);
@@ -440,44 +502,8 @@ Result execute(const Options& options) {
                 if (options.usb_suspend_resume)
                     probe.suspend_resume(result.usb);
                 result.completed = true;
-            } else {
-                std::array<bool, 81> pressed{};
-                for (const auto& event : options.events) {
-                    if (!run_until(event.slot))
-                        break;
-                    bool ok = false;
-                    switch (event.kind) {
-                    case InputKind::KeyPress:
-                    case InputKind::KeyRelease: {
-                        const bool down = event.kind == InputKind::KeyPress;
-                        ok = aspem_machine_key(machine.get(), event.value, down);
-                        if (ok) {
-                            pressed[event.value] = down;
-                            if (!down)
-                                result.keys_completed++;
-                        }
-                        break;
-                    }
-                    case InputKind::Usb:
-                        ok = aspem_machine_set_usb_connected(machine.get(), event.value != 0);
-                        break;
-                    case InputKind::BatteryAdc:
-                        ok = aspem_machine_set_battery_adc(machine.get(), event.value);
-                        break;
-                    }
-                    if (!ok) {
-                        result.error = "External input event failed";
-                        break;
-                    }
-                    result.input_events_completed++;
-                }
-                // A diagnostic stop may interrupt a chord. Release every held key
-                // without counting it as a successfully completed scheduled tap.
-                for (unsigned code = 0; code < pressed.size(); code++)
-                    if (pressed[code])
-                        aspem_machine_key(machine.get(), code, false);
-                if (result.error.empty())
-                    run_until(options.steps);
+            } else if (result.error.empty()) {
+                run_until(options.steps);
                 result.completed = result.slots_completed == options.steps && result.error.empty();
             }
         }
