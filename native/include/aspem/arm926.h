@@ -65,6 +65,13 @@ bool aspem_arm_waiting(const AspemArm* arm);
 void aspem_arm_wake(AspemArm* arm);
 bool aspem_arm_step(AspemArm* arm);
 void aspem_arm_state(const AspemArm* arm, AspemArmState* state);
+/* Portable CPU/MMU component only: no memory, timers or peripheral state.
+ * Fixed versioned LE format. The caller must use a completed host-call
+ * boundary and provide the same guest memory separately. Decode is
+ * transactional; host bus callbacks and bindings are not serialized. */
+size_t aspem_arm_state_size(void);
+bool aspem_arm_save_state(const AspemArm* arm, uint8_t* bytes, size_t size);
+bool aspem_arm_load_state(AspemArm* arm, const uint8_t* bytes, size_t size);
 #ifdef __cplusplus
 }
 #endif

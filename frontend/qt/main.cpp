@@ -3,6 +3,7 @@
 #include "../instruction_view.hpp"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QBuffer>
 #include <QCloseEvent>
@@ -398,6 +399,18 @@ class Window final : public QMainWindow {
         view->addAction(debug_dock_->toggleViewAction());
         view->addAction(code_dock_->toggleViewAction());
         view->addAction(trace_dock_->toggleViewAction());
+        view->addSeparator();
+        auto* layouts = view->addMenu("Layout");
+        auto* group = new QActionGroup(this);
+        group->setExclusive(true);
+        calculator_layout_ = layouts->addAction("Calculator");
+        developer_layout_ = layouts->addAction("Developer workbench");
+        for (auto* action : {calculator_layout_, developer_layout_}) {
+            action->setCheckable(true);
+            group->addAction(action);
+        }
+        connect(calculator_layout_, &QAction::triggered, this, [this] { apply_layout(false); });
+        connect(developer_layout_, &QAction::triggered, this, [this] { apply_layout(true); });
         timer_.setTimerType(Qt::PreciseTimer);
         timer_.setInterval(10);
         connect(&timer_, &QTimer::timeout, this, [this] {
@@ -418,6 +431,7 @@ class Window final : public QMainWindow {
         });
         setFocusPolicy(Qt::StrongFocus);
         resize(900, 730);
+        apply_layout(false);
         refresh_checkpoints();
         refresh();
         ++live_windows_;
@@ -429,6 +443,18 @@ class Window final : public QMainWindow {
     // Exercise the real Qt window and the same native session code, without
     // shipping a proprietary ROM or requiring a connected calculator.
     bool smoke_test() {
+        if (!calculator_layout_->isChecked() || !debug_dock_->isHidden() ||
+            !code_dock_->isHidden() || !trace_dock_->isHidden())
+            return false;
+        developer_layout_->trigger();
+        if (!developer_layout_->isChecked() ||
+            dockWidgetArea(debug_dock_) != Qt::LeftDockWidgetArea ||
+            dockWidgetArea(code_dock_) != Qt::RightDockWidgetArea ||
+            !tabifiedDockWidgets(code_dock_).contains(trace_dock_) || debug_dock_->isHidden())
+            return false;
+        calculator_layout_->trigger();
+        if (!debug_dock_->isHidden() || !code_dock_->isHidden() || !trace_dock_->isHidden())
+            return false;
         QTemporaryDir temporary;
         if (!temporary.isValid())
             return false;
@@ -497,7 +523,15 @@ class Window final : public QMainWindow {
         if (!controls_->checkpoints().empty())
             return false;
         const auto before = aspem_machine_slots(machine_.get());
+        developer_layout_->trigger();
         auto child = fork_window();
+        if (!child->developer_layout_->isChecked() ||
+            child->dockWidgetArea(child->debug_dock_) != Qt::LeftDockWidgetArea ||
+            aspem_machine_slots(machine_.get()) != before)
+            return false;
+        child->calculator_layout_->trigger();
+        if (!developer_layout_->isChecked() || debug_dock_->isHidden())
+            return false;
         if (aspem_machine_slots(child->machine_.get()) != before || child->timer_.isActive())
             return false;
         child->step_->trigger();
@@ -716,6 +750,31 @@ class Window final : public QMainWindow {
             timer_.start();
         refresh();
     }
+    void apply_layout(bool developer) {
+        developer_mode_ = developer;
+        calculator_layout_->setChecked(!developer);
+        developer_layout_->setChecked(developer);
+        if (developer) {
+            setDockNestingEnabled(true);
+            for (auto* dock : {debug_dock_, code_dock_, trace_dock_}) {
+                dock->setFloating(false);
+                removeDockWidget(dock);
+            }
+            addDockWidget(Qt::LeftDockWidgetArea, debug_dock_);
+            addDockWidget(Qt::RightDockWidgetArea, code_dock_);
+            addDockWidget(Qt::RightDockWidgetArea, trace_dock_);
+            tabifyDockWidget(code_dock_, trace_dock_);
+            debug_dock_->show();
+            code_dock_->show();
+            trace_dock_->show();
+            code_dock_->raise();
+            resizeDocks({debug_dock_, code_dock_}, {260, 300}, Qt::Horizontal);
+        } else {
+            for (auto* dock : {debug_dock_, code_dock_, trace_dock_})
+                dock->hide();
+        }
+        refresh();
+    }
     std::unique_ptr<Window> fork_window() {
         if (!controls_ || !boot_ || live_windows_ >= 3)
             throw std::runtime_error("Fork requires a loaded calculator; at most three windows");
@@ -724,6 +783,8 @@ class Window final : public QMainWindow {
         child->controls_ = std::make_unique<aspem::SessionControls>(
             child->machine_, [window = child.get()] { window->boot_->restart(window->machine_); });
         controls_->fork_into(*child->controls_);
+        child->apply_layout(developer_mode_);
+        child->restoreState(saveState(1), 1);
         child->setWindowTitle(windowTitle() + " (fork)");
         child->refresh_checkpoints();
         child->refresh();
@@ -1141,6 +1202,8 @@ class Window final : public QMainWindow {
     QComboBox *code_mode_{}, *code_space_{};
     QPlainTextEdit* code_{};
     QAction *run_{}, *pause_{}, *step_{}, *restart_{}, *usb_{};
+    QAction *calculator_layout_{}, *developer_layout_{};
+    bool developer_mode_{};
     QAction* checkpoint_create_{};
     QAction* fork_{};
     QAction *storage_{}, *import_program_{};

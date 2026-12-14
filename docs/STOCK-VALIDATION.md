@@ -937,3 +937,31 @@ crystal population, presence fuses, startup delay, frequency mismatch
 and analog mux transient behavior are not modeled. Copy duration and
 the separate functional AUTO_RESTART delay remain approximate. No new
 private original-firmware or physical-hardware timing claim is made.
+
+## I2C FIFO-paced APBX DMA (2026-12-14)
+
+STMP3770 data sheet v1.04, Chapter 12 p. 338 and Chapter 21
+section 21.2.3, Figure 109 (EEPROM DMA transaction):
+https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+
+The APBX I2C channel now supports a request-driven data phase. The
+peripheral advertises available FIFO capacity/occupancy at its byte
+event boundaries. The DMA keeps the accepted byte offset and residue
+until all data has actually moved; it neither discards a short write
+nor fills the unreceived suffix with zero bytes. The I2C start phase
+waits for its pending DMA address byte. TX refills and RX drains
+according to FIFO state, including the last below-threshold receive
+bytes. WAIT4ENDCMD retirement remains distinct from the data phase.
+A frozen or gated DMA channel retains its residue while the I2C engine
+continues until its FIFO cannot progress. A short early NACK abandons
+the unfinished data phase without a successful completion IRQ, leaving
+the residual count and semaphore credit for software recovery.
+
+Two parameterized 21-byte EEPROM DMA roundtrips exercise TX and RX
+freeze/module gate and a three-descriptor receive chain. Another case
+checks early NACK and channel reset. A native fork retains pending
+transfer offset, FIFO, peripheral state and EEPROM contents; distinct
+remaining TX data in the two branches yields distinct exact readbacks.
+This is a FIFO/byte-event request model for I2C, not general AHB/APB
+cycle arbitration or a complete model of every APBH/APBX peripheral.
+No new stock-firmware or physical timing acceptance is claimed.

@@ -239,6 +239,7 @@ static void stmp3770_i2c_complete(STMP3770I2CState* s) {
 
 static void stmp3770_i2c_complete_with_error(STMP3770I2CState* s, uint32_t irq) {
     s->ctrl1 |= irq;
+    stmp3770_dma_abort_transfer(s->dma, s->dma_channel);
     stmp3770_i2c_complete(s);
 }
 
@@ -282,6 +283,8 @@ static void stmp3770_i2c_process(STMP3770I2CState* s) {
             s->current_addr = addr_byte >> 1;
             s->current_is_recv = (addr_byte & 1) != 0;
             s->xfer_count--;
+        } else if (stmp3770_dma_data_pending(s->dma, s->dma_channel)) {
+            return; /* DMA PIO precedes the first address byte. */
         } else if (s->last_addr != 0) {
             s->current_addr = s->last_addr;
             s->current_is_recv = !(s->ctrl0 & I2C_CTRL0_DIRECTION);
@@ -328,8 +331,7 @@ static void stmp3770_i2c_process(STMP3770I2CState* s) {
     stmp3770_i2c_schedule(s, stmp3770_i2c_byte_time_ns(s));
 }
 
-static void stmp3770_i2c_xfer_cb(void* opaque) {
-    STMP3770I2CState* s = STMP3770_I2C(opaque);
+static void stmp3770_i2c_xfer_byte(STMP3770I2CState* s) {
     uint8_t byte;
 
     s->xfer_timer_active = false;
@@ -387,6 +389,13 @@ static void stmp3770_i2c_xfer_cb(void* opaque) {
             }
         }
     }
+}
+
+static void stmp3770_i2c_xfer_cb(void* opaque) {
+    STMP3770I2CState* s = STMP3770_I2C(opaque);
+    stmp3770_i2c_xfer_byte(s);
+    stmp3770_dma_request_channel(s->dma, s->dma_channel);
+    stmp3770_i2c_process(s);
 }
 
 static void stmp3770_i2c_bus_free_cb(void* opaque) {
@@ -706,10 +715,25 @@ static int stmp3770_i2c_dma_handler(STMP3770DMAState* dma, int channel, STMP3770
             }
             dst[i] = byte;
         }
+        stmp3770_i2c_process(s);
         return (int)i;
     }
 
     return 0;
+}
+
+/* Requests reflect FIFO capacity/occupancy and the peripheral count.
+ * Final RX bytes are serviceable after RUN clears, even below threshold. */
+static size_t stmp3770_i2c_dma_request(void* opaque, bool to_memory) {
+    STMP3770I2CState* s = STMP3770_I2C(opaque);
+    if (!stmp3770_i2c_enabled(s))
+        return 0;
+    if (to_memory)
+        return !s->data_engine_busy || s->fifo_count >= I2C_FIFO_THRESHOLD ? s->fifo_count : 0;
+    if (!s->data_engine_busy || s->fifo_count > I2C_FIFO_THRESHOLD ||
+        s->xfer_count <= s->fifo_count)
+        return 0;
+    return MIN(I2C_FIFO_DEPTH - s->fifo_count, s->xfer_count - s->fifo_count);
 }
 
 void stmp3770_i2c_set_dma(STMP3770I2CState* s, STMP3770DMAState* dma, int channel) {
@@ -721,6 +745,7 @@ void stmp3770_i2c_set_dma(STMP3770I2CState* s, STMP3770DMAState* dma, int channe
     }
 
     stmp3770_dma_set_channel_handler(dma, channel, stmp3770_i2c_dma_handler, s);
+    stmp3770_dma_set_channel_request(dma, channel, stmp3770_i2c_dma_request);
     stmp3770_dma_set_channel_completion_callback(dma, channel, stmp3770_i2c_dma_completion, s);
 }
 

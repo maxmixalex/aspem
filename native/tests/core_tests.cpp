@@ -467,6 +467,71 @@ static void test_rtc_seconds_power_fork() {
               "seconds retention follows selected oscillator");
     }
 }
+static void test_i2c_dma_request_fork() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "I2C DMA fork fixture");
+    constexpr uint32_t dma = 0x80024000;
+    constexpr uint32_t cur = dma + 0x190, nxt = dma + 0x1a0, sema = dma + 0x1d0;
+    constexpr uint32_t debug2 = dma + 0x1f0, freeze = 1U << 3;
+    constexpr uint32_t tx = 0x2000, txbuf = 0x2100, rx = 0x2200, rxbuf = 0x2300;
+    constexpr uint32_t offset_desc = 0x2240, address_desc = 0x2280, address_buf = 0x2340;
+    constexpr uint32_t common = (1U << 12) | (1U << 7), terminal = common | 0x48;
+    constexpr uint32_t start_tx = (1U << 29) | (1U << 19) | (1U << 17) | (1U << 16);
+    const auto wr = [](AspemMachine* m, uint32_t a, uint32_t v, unsigned width = 4) {
+        check(aspem_machine_write(m, a, width, v), "I2C DMA fork write");
+    };
+    const auto rd = [](AspemMachine* m, uint32_t a, unsigned width = 4) {
+        uint32_t v = 0;
+        check(aspem_machine_read(m, a, width, &v), "I2C DMA fork read");
+        return v;
+    };
+    const auto desc = [&](AspemMachine* m, uint32_t address, uint32_t next, uint32_t cmd,
+                          uint32_t bar, uint32_t pio) {
+        wr(m, address, next);
+        wr(m, address + 4, cmd);
+        wr(m, address + 8, bar);
+        wr(m, address + 12, pio);
+    };
+    auto* m = original.get();
+    wr(m, dma + 8, 0xc0000000);
+    wr(m, txbuf, 0xa0, 1);
+    wr(m, txbuf + 1, 0x20, 1);
+    for (unsigned i = 0; i < 21; ++i)
+        wr(m, txbuf + 2 + i, 0x40 + i, 1);
+    desc(m, tx, 0, (23U << 16) | terminal | 2, txbuf, start_tx | (1U << 20) | 23);
+    wr(m, nxt, tx);
+    wr(m, sema, 1);
+    uint32_t residue = rd(m, debug2);
+    check(residue != 0 && rd(m, sema) == 0x10000, "I2C FIFO pending after initial burst");
+    wr(m, dma + 4, freeze);
+    check(aspem_machine_advance(m, 1000000), "drain TX FIFO while DMA frozen");
+    check(rd(m, debug2) == residue, "DMA residue survives peripheral progress");
+    Machine branch(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(branch), "fork pending I2C DMA request");
+    auto* b = branch.get();
+    wr(b, txbuf + 15, 0xab, 1);
+    for (auto* item : {m, b}) {
+        wr(item, dma + 8, freeze);
+        check(aspem_machine_advance(item, 5000000), "resume I2C DMA across FIFO");
+        check(rd(item, sema) == 0 && rd(item, debug2) == 0, "I2C TX complete");
+        wr(item, dma + 0x18, freeze);
+        wr(item, address_buf, 0x00a120a0);
+        desc(item, offset_desc, address_desc, (2U << 16) | common | 6, address_buf, start_tx | 2);
+        desc(item, address_desc, rx, (1U << 16) | common | 6, address_buf + 2,
+             start_tx | (1U << 21) | 1);
+        desc(item, rx, 0, (21U << 16) | terminal | 1, rxbuf,
+             (1U << 29) | (1U << 25) | (1U << 20) | (1U << 17) | 21);
+        wr(item, nxt, offset_desc);
+        wr(item, sema, 1);
+        check(aspem_machine_advance(item, 5000000), "I2C DMA chained RX");
+        check(rd(item, cur) == rx && rd(item, sema) == 0, "I2C RX complete");
+        for (unsigned i = 0; i < 21; ++i) {
+            uint32_t expected = item == b && i == 13 ? 0xab : 0x40 + i;
+            check(rd(item, rxbuf + i, 1) == expected, "independent EEPROM and DMA continuation");
+        }
+    }
+}
 static void test_pwm_phase_fork() {
     using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
     Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -1305,6 +1370,7 @@ int main() {
     test_dma_nand_lock_fork();
     test_rtc_copy_fork();
     test_rtc_seconds_power_fork();
+    test_i2c_dma_request_fork();
     test_pwm_phase_fork();
     test_ocrom_backing();
     test_ecc4_codec();

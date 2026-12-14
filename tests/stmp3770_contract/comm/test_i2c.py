@@ -422,3 +422,123 @@ async def test_i2c_fifo_threshold_contract(machine):
     assert ((await machine.readl(I2C_BASE + 0x040)) & (1 << 6)) != 0, (
         "I2C DATA_ENGINE_CMPLT_IRQ must be set after completion"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gate", [1 << 3, 1 << 30])
+async def test_i2c_dma_multififo_eeprom_roundtrip(machine, gate):
+    """DMA must transfer actual FIFO data across request boundaries, not pad or drop it."""
+    nxt = APBX_BASE + 0x1A0
+    cur = APBX_BASE + 0x190
+    sema = APBX_BASE + 0x1D0
+    debug2 = APBX_BASE + 0x1F0
+    tx, txbuf, rx, rxbuf = 0x2000, 0x2100, 0x2200, 0x2300
+    offset_desc, address_desc, address_buf = 0x2240, 0x2280, 0x2340
+    common = (1 << 12) | (1 << 7)
+    terminal = common | (1 << 6) | (1 << 3)
+    start_tx = (1 << 29) | (1 << 19) | (1 << 17) | (1 << 16)
+    payload = bytes((0xA0 + 3 * i) & 0xFF for i in range(21))
+    frame = b"\xa0\x20" + payload
+    await machine.writel(APBX_BASE + 8, 0xC0000000)
+    for i, byte in enumerate(frame):
+        await machine.writeb(txbuf + i, byte)
+    for i in range(len(payload) + 1):
+        await machine.writeb(rxbuf + i, 0xCC)
+    await write_descriptor(
+        machine,
+        tx,
+        0,
+        (len(frame) << 16) | terminal | 2,
+        txbuf,
+        start_tx | (1 << 20) | len(frame),
+    )
+    await machine.writel(nxt, tx)
+    await machine.writel(sema, 1)
+    assert await machine.readl(cur) == tx
+    assert await machine.readl(sema) == 1 << 16
+    residue = await machine.readl(debug2)
+    assert 0 < (residue & 0xFFFF) < len(frame)
+    assert (residue >> 16) == (residue & 0xFFFF)
+    await machine.writel(APBX_BASE + 4, gate)
+    await machine.clock_step(2_000_000)
+    assert await machine.readl(debug2) == residue
+    assert await machine.readl(sema) == 1 << 16
+    assert not (await machine.readl(APBX_BASE + 0x10)) & (1 << 3)
+    await machine.writel(APBX_BASE + 8, gate)
+    await machine.clock_step(5_000_000)
+    assert await machine.readl(sema) == 0
+    assert await machine.readl(debug2) == 0
+    assert not (await machine.readl(I2C_BASE + 0x40)) & (1 << 5)
+    assert await machine.readl(APBX_BASE + 0x10) & (1 << 3)
+    await machine.writel(APBX_BASE + 0x18, 1 << 3)
+
+    # Set the virtual EEPROM offset, send a repeated-start read address,
+    # then DMA the entire receive payload with a single semaphore credit.
+    for i, byte in enumerate(b"\xa0\x20\xa1"):
+        await machine.writeb(address_buf + i, byte)
+    await write_descriptor(
+        machine,
+        offset_desc,
+        address_desc,
+        (2 << 16) | common | 4 | 2,
+        address_buf,
+        start_tx | 2,
+    )
+    await write_descriptor(
+        machine,
+        address_desc,
+        rx,
+        (1 << 16) | common | 4 | 2,
+        address_buf + 2,
+        start_tx | (1 << 21) | 1,
+    )
+    await write_descriptor(
+        machine,
+        rx,
+        0,
+        (len(payload) << 16) | terminal | 1,
+        rxbuf,
+        (1 << 29) | (1 << 25) | (1 << 20) | (1 << 17) | len(payload),
+    )
+    await machine.writel(nxt, offset_desc)
+    await machine.writel(sema, 1)
+    for _ in range(100):
+        if await machine.readl(cur) == rx:
+            break
+        await machine.clock_step(10_000)
+    assert await machine.readl(cur) == rx
+    assert await machine.readl(sema) == 1 << 16
+    await machine.writel(APBX_BASE + 4, gate)
+    await machine.clock_step(1_000_000)
+    assert await machine.readl(sema) == 1 << 16
+    assert await machine.readl(rxbuf) == 0xCCCCCCCC
+    await machine.writel(APBX_BASE + 8, gate)
+    await machine.clock_step(5_000_000)
+    assert await machine.readl(sema) == 0
+    assert await machine.readl(debug2) == 0
+    assert await machine.readl(APBX_BASE + 0x10) & (1 << 3)
+    actual = bytes([await machine.readb(rxbuf + i) for i in range(len(payload))])
+    assert actual == payload
+    assert await machine.readb(rxbuf + len(payload)) == 0xCC
+
+
+@pytest.mark.asyncio
+async def test_i2c_dma_early_nack_keeps_untransferred_residue(machine):
+    nxt, sema, debug2 = APBX_BASE + 0x1A0, APBX_BASE + 0x1D0, APBX_BASE + 0x1F0
+    desc, buf = 0x2400, 0x2500
+    await machine.writel(APBX_BASE + 8, 0xC0000000)
+    await machine.writel(buf, 0x80)  # Nonexistent I2C slave 0x40.
+    cmd = (24 << 16) | (1 << 12) | (1 << 7) | (1 << 6) | (1 << 3) | 2
+    pio = (1 << 29) | (1 << 20) | (1 << 19) | (1 << 17) | (1 << 16) | 24
+    await write_descriptor(machine, desc, 0, cmd, buf, pio)
+    await machine.writel(nxt, desc)
+    await machine.writel(sema, 1)
+    pending = await machine.readl(debug2)
+    assert pending & 0xFFFF
+    await machine.clock_step(1_000_000)
+    assert await machine.readl(I2C_BASE + 0x40) & (1 << 5)
+    assert await machine.readl(sema) == 1 << 16
+    assert await machine.readl(debug2) == pending
+    assert not (await machine.readl(APBX_BASE + 0x10)) & (1 << 3)
+    await machine.writel(APBX_BASE + 4, 1 << 19)
+    assert await machine.readl(sema) == await machine.readl(debug2) == 0

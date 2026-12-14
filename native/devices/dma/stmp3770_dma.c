@@ -176,6 +176,8 @@ static void stmp3770_dma_reset_channel(STMP3770DMAState* s, int ch_idx) {
     ch->num_pio_words = 0;
     ch->wait4endcmd_pending = false;
     ch->wait4endcmd_completion = false;
+    ch->transfer_count = ch->transfer_offset = 0;
+    ch->transfer_pending = ch->transfer_busy = false;
 }
 
 static void stmp3770_dma_kick_channel(STMP3770DMAState* s, int ch_idx);
@@ -232,6 +234,27 @@ void stmp3770_dma_set_channel_completion_callback(STMP3770DMAState* s, int chann
  * fails (bad address).  On success, the loaded_* fields of the channel are
  * updated and the visible CMD/BAR registers reflect the loaded command.
  */
+void stmp3770_dma_set_channel_request(STMP3770DMAState* s, int channel,
+                                      STMP3770DMARequestFn request) {
+    if (s && channel >= 0 && channel < STMP3770_DMA_NUM_CHANNELS)
+        s->ch_handler[channel].request = request;
+}
+bool stmp3770_dma_data_pending(const STMP3770DMAState* s, int channel) {
+    return s && channel >= 0 && channel < STMP3770_DMA_NUM_CHANNELS &&
+           s->ch[channel].transfer_pending;
+}
+void stmp3770_dma_request_channel(STMP3770DMAState* s, int channel) {
+    if (stmp3770_dma_data_pending(s, channel))
+        stmp3770_dma_kick_channel(s, channel);
+}
+void stmp3770_dma_abort_transfer(STMP3770DMAState* s, int channel) {
+    if (stmp3770_dma_data_pending(s, channel)) {
+        STMP3770DMAChannel* ch = &s->ch[channel];
+        ch->transfer_pending = false;
+        ch->next_valid = false;
+        /* Early termination leaves the residue and credit for software recovery. */
+    }
+}
 static bool stmp3770_dma_load_command(STMP3770DMAState* s, int ch_idx) {
     STMP3770DMAChannel* ch = &s->ch[ch_idx];
     hwaddr addr = ch->nxtcmdar;
@@ -302,6 +325,15 @@ static bool stmp3770_dma_load_command(STMP3770DMAState* s, int ch_idx) {
         }
     }
 
+    /* Arm request-driven data before the PIO phase starts the peripheral. */
+    unsigned command = (ch->loaded_cmd >> CMD_COMMAND_SHIFT) & CMD_COMMAND_MASK;
+    ch->transfer_pending = s->ch_handler[ch_idx].request &&
+                           (command == COMMAND_DMA_WRITE || command == COMMAND_DMA_READ);
+    ch->transfer_offset = 0;
+    ch->transfer_count = (ch->loaded_cmd >> CMD_XFER_COUNT_SHIFT) & CMD_XFER_COUNT_MASK;
+    if (!ch->transfer_count)
+        ch->transfer_count = 1U << 16;
+    ch->transfer_busy = ch->transfer_pending;
     /*
      * Forward PIO words to the registered peripheral handler.  If no handler
      * is installed, just log them for debugging.
@@ -320,6 +352,7 @@ static bool stmp3770_dma_load_command(STMP3770DMAState* s, int ch_idx) {
         }
     }
 
+    ch->transfer_busy = false;
     return true;
 }
 
@@ -352,6 +385,71 @@ static void stmp3770_dma_retire_command(STMP3770DMAState* s, int ch_idx) {
     stmp3770_dma_kick_channel(s, ch_idx);
 }
 
+static void stmp3770_dma_finish_data(STMP3770DMAState* s, int ch_idx, bool sense_branch) {
+    STMP3770DMAChannel* ch = &s->ch[ch_idx];
+    bool chain = (ch->loaded_cmd & CMD_CHAIN) != 0;
+    ch->next_valid = chain || sense_branch;
+    if (!sense_branch)
+        ch->nxtcmdar = chain ? ch->loaded_nxtcmdar : 0;
+    if ((ch->loaded_cmd & CMD_WAIT4ENDCMD) && s->completion_cb[ch_idx]) {
+        ch->wait4endcmd_pending = true;
+        ch->wait4endcmd_completion = false;
+        s->completion_cb[ch_idx](s, ch_idx, s->completion_opaque[ch_idx]);
+        return;
+    }
+    stmp3770_dma_retire_command(s, ch_idx);
+}
+
+/* One bounded peripheral request, retaining the actual accepted byte count.
+ * This is a FIFO/byte-level handshake, not AHB/APB bus-cycle arbitration. */
+static void stmp3770_dma_service_request(STMP3770DMAState* s, int ch_idx) {
+    STMP3770DMAChannel* ch = &s->ch[ch_idx];
+    if (ch->transfer_busy || !ch->transfer_pending)
+        return;
+    STMP3770DMAChannelHandler* peripheral = &s->ch_handler[ch_idx];
+    bool to_memory = (ch->loaded_cmd & CMD_COMMAND_MASK) == COMMAND_DMA_WRITE;
+    uint32_t remaining = ch->transfer_count - ch->transfer_offset;
+    size_t offered = peripheral->request(peripheral->opaque, to_memory);
+    uint8_t buffer[64];
+    size_t len = MIN(MIN(offered, (size_t)remaining), sizeof(buffer));
+    if (!len)
+        return;
+    hwaddr address = (hwaddr)ch->loaded_bar + ch->transfer_offset;
+    int done = 0;
+    bool ok = true;
+    ch->transfer_busy = true;
+    if (to_memory) {
+        done = peripheral->handler(s, ch_idx, STMP3770_DMA_EVENT_DATA_READ, buffer, len,
+                                   peripheral->opaque);
+        if (done > 0 && (size_t)done <= len)
+            ok = address_space_rw(&address_space_memory, address, MEMTXATTRS_UNSPECIFIED, buffer,
+                                  (size_t)done, 1) == MEMTX_OK;
+    } else {
+        ok = address_space_rw(&address_space_memory, address, MEMTXATTRS_UNSPECIFIED, buffer, len,
+                              0) == MEMTX_OK;
+        if (ok)
+            done = peripheral->handler(s, ch_idx, STMP3770_DMA_EVENT_DATA_WRITE, buffer, len,
+                                       peripheral->opaque);
+    }
+    ch->transfer_busy = false;
+    if (!ok || done < 0 || (size_t)done > len) {
+        s->ctrl1 |= 1U << (ch_idx + CTRL1_AHB_ERROR_IRQ_SHIFT);
+        stmp3770_dma_update_irq(s, ch_idx);
+        stmp3770_dma_abort_transfer(s, ch_idx);
+        return;
+    }
+    if (!ch->transfer_pending)
+        return;
+    ch->transfer_offset += (uint32_t)done;
+    remaining -= (uint32_t)done;
+    uint32_t residue = remaining & CMD_XFER_COUNT_MASK;
+    ch->debug2 = (residue << 16) | residue;
+    if (!remaining) {
+        ch->transfer_pending = false;
+        stmp3770_dma_finish_data(s, ch_idx, false);
+    }
+}
+
 /* Execute an admitted descriptor. Data movement remains transaction-level;
  * the peripheral may delay retirement by requesting WAIT4ENDCMD. */
 static void stmp3770_dma_run_channel(STMP3770DMAState* s, int ch_idx) {
@@ -360,9 +458,11 @@ static void stmp3770_dma_run_channel(STMP3770DMAState* s, int ch_idx) {
 
     EMU_PROF_INC(EMU_PROF_DMA_RUN);
     unsigned int command = (cmd >> CMD_COMMAND_SHIFT) & CMD_COMMAND_MASK;
-    bool chain = (cmd & CMD_CHAIN) != 0;
-    bool wait4endcmd = (cmd & CMD_WAIT4ENDCMD) != 0;
     bool sense_branch = false;
+    if (ch->transfer_pending) {
+        stmp3770_dma_service_request(s, ch_idx);
+        return;
+    }
 
     if (command == COMMAND_DMA_SENSE && !s->is_apbx) {
         bool sense = false;
@@ -484,22 +584,7 @@ static void stmp3770_dma_run_channel(STMP3770DMAState* s, int ch_idx) {
         }
     }
 
-    /* Advance command chain */
-    ch->next_valid = chain || sense_branch;
-    if (!sense_branch && chain) {
-        ch->nxtcmdar = ch->loaded_nxtcmdar;
-    } else if (!sense_branch) {
-        ch->nxtcmdar = 0;
-    }
-
-    if (wait4endcmd && s->completion_cb[ch_idx]) {
-        ch->wait4endcmd_pending = true;
-        ch->wait4endcmd_completion = false;
-        s->completion_cb[ch_idx](s, ch_idx, s->completion_opaque[ch_idx]);
-        return;
-    }
-
-    stmp3770_dma_retire_command(s, ch_idx);
+    stmp3770_dma_finish_data(s, ch_idx, sense_branch);
 }
 
 void stmp3770_dma_complete_channel_command(STMP3770DMAState* s, int ch_idx) {
@@ -535,6 +620,10 @@ static void stmp3770_dma_kick_channel(STMP3770DMAState* s, int ch_idx) {
      * clock-gated or reset, finish it now.  If the WAIT4ENDCMD is still
      * pending but no completion has arrived yet, do nothing.
      */
+    if (ch->transfer_pending) {
+        stmp3770_dma_service_request(s, ch_idx);
+        return;
+    }
     if (ch->wait4endcmd_pending) {
         if (ch->wait4endcmd_completion) {
             stmp3770_dma_complete_channel_command(s, ch_idx);
@@ -854,6 +943,9 @@ static bool copy_dma_state(DeviceState* target, const DeviceState* source) {
         d->num_pio_words = s->num_pio_words;
         d->wait4endcmd_pending = s->wait4endcmd_pending;
         d->wait4endcmd_completion = s->wait4endcmd_completion;
+        d->transfer_count = s->transfer_count;
+        d->transfer_offset = s->transfer_offset;
+        d->transfer_pending = s->transfer_pending;
         memcpy(d->pio_words, s->pio_words, sizeof(d->pio_words));
         dst->ch_handler[i].sense_capable = src->ch_handler[i].sense_capable;
     }

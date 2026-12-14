@@ -1,7 +1,7 @@
 # Aspem integration roadmap
 
-Current integration baseline: Aspem `a6db0f9` plus the bounded instruction
-capture and RTC clock-source milestones below (2026-12-14). Historical Emu98 comparison:
+Current integration baseline: Aspem `b63dc7d` plus the CPU/MMU codec, I2C
+DMA and desktop layout milestones below (2026-12-14). Historical Emu98 comparison:
 `fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
@@ -19,8 +19,8 @@ until the desktop is complete.
 | Milestone | Current state | Completion target |
 | --- | --- | --- |
 | Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Exception/data trace events, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
-| Portable snapshots | Independent native forks, immutable in-memory checkpoints, canonical launch identity | Versioned field codecs for CPU/MMU, memory, event/clock state, devices, USB, NAND and session metadata. Validate imports before replacing a running session; demonstrate exact continuation across processes and independent forks. |
-| Desktop and Agent | Qt calculator/debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, persistent settings/layout, native HP-specific skin and responsive workbench. Structured automation, no frontend-specific emulator. |
+| Portable snapshots | Independent native forks, immutable in-memory checkpoints, canonical launch identity and CPU/MMU v1 component codec | Versioned field codecs for memory, event/clock state, devices, USB, NAND and session metadata. Validate imports before replacing a running session; demonstrate exact continuation across processes and independent forks. |
+| Desktop and Agent | Qt calculator/developer layout presets, debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, persistent settings/layout, native HP-specific skin and responsive workbench. Structured automation, no frontend-specific emulator. |
 | Guest storage | Stock HID catalog, exact Program read/export and verified new Program import via independent forks | Expand confirmed object formats and management operations through the guest protocol; verify data across normal OFF/ON and export. |
 | Release | Native core and Qt build/test infrastructure | Windows/Linux packages, localization, reproducible assets and original-firmware desktop acceptance; no proprietary images bundled. |
 
@@ -99,6 +99,25 @@ or a raw native-struct dump. Start with the architectural CPU/MMU and
 scheduler state, extend to each device and NAND/backend state, then
 qualify cross-process continuation before exposing a full-state file.
 Desktop and hardware work need not wait for this completion.
+
+## Parallel CPU component, I2C DMA and layout checkpoint
+
+The CPU/MMU portion of the portable state format has an explicit
+versioned little-endian codec with transactional decoding and an
+independent continuation regression. See STATE-FORMAT.md. The CPU
+component is not exposed as a complete calculator snapshot.
+I2C now services APBX DMA by actual FIFO requests and retains
+in-flight byte offsets through freeze, gate and fork. Other DMA
+peripherals still require separate work. Qt offers a compact
+calculator preset (debug docks hidden) and a developer workbench
+preset (CPU/memory on the left, instructions/trace tabbed on the
+right). A fork inherits the current native dock arrangement and can
+switch layouts independently. Presets do not alter guest state; disk
+persistence of window settings and skin/resource management remain
+future work.
+
+Next extend the state codec to the scheduler and devices; continue
+hardware request/timing research and desktop resources in parallel.
 
 ## First desktop checkpoint
 

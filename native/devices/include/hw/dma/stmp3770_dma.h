@@ -44,10 +44,14 @@ typedef int (*STMP3770DMAHandler)(struct STMP3770DMAState* dma, int channel, STM
                                   void* buf, size_t len, void* opaque);
 typedef void (*STMP3770DMACompletionFn)(struct STMP3770DMAState* dma, int channel, void* opaque);
 
+/* Number of bytes the peripheral can service at this request boundary. */
+typedef size_t (*STMP3770DMARequestFn)(void* opaque, bool to_memory);
+
 typedef struct STMP3770DMAChannelHandler {
     STMP3770DMAHandler handler;
     void* opaque;
     bool sense_capable;
+    STMP3770DMARequestFn request;
 } STMP3770DMAChannelHandler;
 
 /*
@@ -81,6 +85,9 @@ typedef struct STMP3770DMAChannel {
      */
     bool wait4endcmd_pending;
     bool wait4endcmd_completion;
+    /* Request-driven channel progress (no retained host buffer). */
+    uint32_t transfer_count, transfer_offset;
+    bool transfer_pending, transfer_busy;
 
     /* Pre-allocated transfer buffer reused for this channel to avoid
      * a g_malloc0/g_free cycle on every DMA command.
@@ -119,5 +126,10 @@ void stmp3770_dma_set_channel_sense_capable(STMP3770DMAState* s, int channel, bo
 void stmp3770_dma_set_channel_completion_callback(STMP3770DMAState* s, int channel,
                                                   STMP3770DMACompletionFn cb, void* opaque);
 void stmp3770_dma_complete_channel_command(STMP3770DMAState* s, int channel);
+void stmp3770_dma_set_channel_request(STMP3770DMAState* s, int channel,
+                                      STMP3770DMARequestFn request);
+bool stmp3770_dma_data_pending(const STMP3770DMAState* s, int channel);
+void stmp3770_dma_request_channel(STMP3770DMAState* s, int channel);
+void stmp3770_dma_abort_transfer(STMP3770DMAState* s, int channel);
 
 #endif /* STMP3770_DMA_H */
