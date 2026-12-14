@@ -22,7 +22,13 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def respond(calculator: Calculator, line: bytes) -> dict[str, Any]:
     request_id: int | str | None = None
     try:
-        request = json.loads(line, object_pairs_hook=_unique_object)
+
+        def reject_constant(value: str) -> None:
+            raise ValueError(f"Non-JSON numeric constant: {value}")
+
+        request = json.loads(
+            line.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=reject_constant
+        )
         if not isinstance(request, dict):
             raise AgentError("invalid_request", "Request must be an object")
         value = request.get("id")

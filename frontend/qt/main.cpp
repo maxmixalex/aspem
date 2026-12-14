@@ -3,6 +3,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
@@ -275,8 +276,33 @@ class Window final : public QMainWindow {
             pause();
             const auto path =
                 QFileDialog::getSaveFileName(this, "Save LCD image", {}, "PNG image (*.png)");
-            if (!path.isEmpty() && !lcd_->image().save(path))
-                QMessageBox::critical(this, "Capture failed", "Unable to save the PNG image.");
+            if (!path.isEmpty())
+                guarded([&] {
+                    QByteArray encoded;
+                    QBuffer buffer(&encoded);
+                    if (!buffer.open(QIODevice::WriteOnly) || !lcd_->image().save(&buffer, "PNG"))
+                        throw std::runtime_error("Unable to encode the PNG image");
+                    aspem::write_new_file(host_path(path),
+                                          {reinterpret_cast<const uint8_t*>(encoded.constData()),
+                                           static_cast<size_t>(encoded.size())});
+                });
+        });
+        fork_ = file->addAction("Fork running state...");
+        connect(fork_, &QAction::triggered, this, [this] {
+            if (!controls_)
+                return;
+            const bool was_running = timer_.isActive();
+            pause();
+            release_keys();
+            guarded([&] {
+                auto child = fork_window();
+                child->setAttribute(Qt::WA_DeleteOnClose);
+                child->show();
+                child.release();
+            });
+            if (was_running && controls_->fault().empty())
+                timer_.start();
+            refresh();
         });
         file->addSeparator();
         connect(file->addAction("Quit"), &QAction::triggered, this, &QWidget::close);
@@ -356,6 +382,10 @@ class Window final : public QMainWindow {
         resize(900, 730);
         refresh_checkpoints();
         refresh();
+        ++live_windows_;
+    }
+    ~Window() override {
+        --live_windows_;
     }
 
     // Exercise the real Qt window and the same native session code, without
@@ -421,6 +451,18 @@ class Window final : public QMainWindow {
         if (!controls_->checkpoints().empty())
             return false;
         const auto before = aspem_machine_slots(machine_.get());
+        auto child = fork_window();
+        if (aspem_machine_slots(child->machine_.get()) != before || child->timer_.isActive())
+            return false;
+        child->step_->trigger();
+        child->controls_->set_usb(true);
+        if (aspem_machine_slots(child->machine_.get()) != before + 1 ||
+            aspem_machine_slots(machine_.get()) != before || controls_->usb_connected())
+            return false;
+        child->restart_->trigger();
+        if (aspem_machine_slots(child->machine_.get()) != 0 || child->controls_->usb_connected())
+            return false;
+        child.reset();
         refresh();
         return aspem_machine_slots(machine_.get()) == before &&
                lcd_->image().size() == QSize(256, 128);
@@ -514,7 +556,7 @@ class Window final : public QMainWindow {
         guarded([&] { load(dialog.options(), true); });
     }
     void load(const aspem::LaunchOptions& options, bool start) {
-        auto boot = std::make_unique<aspem::BootInputs>(options);
+        auto boot = std::make_shared<aspem::BootInputs>(options);
         auto fresh = boot->open();
         // Preserve the current running image on a failed open.
         timer_.stop();
@@ -531,6 +573,19 @@ class Window final : public QMainWindow {
         if (start)
             timer_.start();
         refresh();
+    }
+    std::unique_ptr<Window> fork_window() {
+        if (!controls_ || !boot_ || live_windows_ >= 3)
+            throw std::runtime_error("Fork requires a loaded calculator; at most three windows");
+        auto child = std::make_unique<Window>();
+        child->boot_ = boot_;
+        child->controls_ = std::make_unique<aspem::SessionControls>(
+            child->machine_, [window = child.get()] { window->boot_->restart(window->machine_); });
+        controls_->fork_into(*child->controls_);
+        child->setWindowTitle(windowTitle() + " (fork)");
+        child->refresh_checkpoints();
+        child->refresh();
+        return child;
     }
     void refresh_checkpoints() {
         if (!checkpoint_create_)
@@ -629,6 +684,7 @@ class Window final : public QMainWindow {
         pause_->setEnabled(loaded && timer_.isActive());
         step_->setEnabled(ready && !timer_.isActive());
         restart_->setEnabled(loaded);
+        fork_->setEnabled(ready);
         usb_->setEnabled(ready);
         const QSignalBlocker block(usb_);
         usb_->setChecked(loaded && controls_->usb_connected());
@@ -661,7 +717,8 @@ class Window final : public QMainWindow {
                                  (controls_->usb_connected() ? " | Virtual USB" : ""));
     }
     aspem::Machine machine_{nullptr, &aspem_machine_destroy};
-    std::unique_ptr<aspem::BootInputs> boot_;
+    std::shared_ptr<const aspem::BootInputs> boot_;
+    inline static unsigned live_windows_ = 0;
     std::unique_ptr<aspem::SessionControls> controls_;
     std::array<bool, 81> host_keys_{}, mouse_keys_{};
     Lcd* lcd_{};
@@ -670,6 +727,7 @@ class Window final : public QMainWindow {
     QLineEdit* address_{};
     QAction *run_{}, *pause_{}, *step_{}, *restart_{}, *usb_{};
     QAction* checkpoint_create_{};
+    QAction* fork_{};
     QMenu *checkpoint_restore_{}, *checkpoint_drop_{};
     QTimer timer_;
 };
@@ -678,15 +736,17 @@ class Window final : public QMainWindow {
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setApplicationName("Aspem");
-    Window window;
-    window.show();
+    auto window = std::make_unique<Window>();
+    window->show();
     if (app.arguments().contains("--smoke-test")) {
         try {
-            return window.smoke_test() ? 0 : 1;
+            return window->smoke_test() ? 0 : 1;
         } catch (const std::exception& error) {
             qWarning("Qt smoke test failed: %s", error.what());
             return 1;
         }
     }
+    window->setAttribute(Qt::WA_DeleteOnClose);
+    window.release();
     return app.exec();
 }

@@ -268,3 +268,23 @@ def test_nand_ocrom_mmu_integration(cli: Path, tmp_path: Path) -> None:
     assert state["cpu"]["exceptions"] == 0
     assert nand.read_bytes() == original
     assert rom.read_bytes() == data
+
+
+def test_export_refuses_links_without_touching_target(cli: Path, tmp_path: Path) -> None:
+    image = tmp_path / "loop.bin"
+    image.write_bytes(bytes.fromhex("feffffea"))
+    missing = tmp_path / "missing.pgm"
+    alias = tmp_path / "alias.pgm"
+    try:
+        alias.symlink_to(missing)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symbolic links unavailable")
+    assert invoke(cli, "--sram", image, "1", "--frame", alias).returncode == 1
+    assert alias.is_symlink() and not missing.exists()
+    missing.write_bytes(b"keep me")
+    assert invoke(cli, "--sram", image, "1", "--frame", alias).returncode == 1
+    assert missing.read_bytes() == b"keep me"
+    frame = tmp_path / "frame.pgm"
+    assert invoke(cli, "--sram", image, "1", "--frame", frame).returncode == 0
+    if os.name == "posix":
+        assert frame.stat().st_mode & 0o077 == 0

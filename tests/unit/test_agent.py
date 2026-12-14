@@ -193,6 +193,8 @@ def test_jsonl_transport_ids_and_recovery(program: Path, executable: Path) -> No
         b'{"id":4,"method":"machine.run","params":{"slots":1,"slots":2}}',
         b'{"id":true,"method":"machine.step"}',
         b"[1,2]",
+        b'{"id":6,"method":"machine.run","params":{"slots":NaN}}',
+        '{"id":7,"method":"machine.step"}'.encode("utf-16"),
         b"{" + b" " * 33000,
         b'{"id":"last","method":"machine.status"}',
     ]
@@ -210,5 +212,65 @@ def test_jsonl_transport_ids_and_recovery(program: Path, executable: Path) -> No
     assert replies[0]["id"] == "first"
     assert replies[1]["id"] == 2 and replies[1]["result"]["state"]["cpu"]["registers"][2] == 56
     assert replies[2]["id"] == 3 and replies[2]["error"]["code"] == "invalid_params"
-    assert all("error" in r for r in replies[3:7])
-    assert replies[7]["id"] == "last" and replies[7]["result"]["slots"] == 3
+    assert all("error" in r for r in replies[3:-1])
+    assert replies[-1]["id"] == "last" and replies[-1]["result"]["slots"] == 3
+
+
+def test_bounded_sequence_and_conditional_run(program: Path, executable: Path) -> None:
+    with Calculator(program, executable=executable, kind="sram") as c:
+        c.call("keyboard.down", {"key": "shift"})
+        initial = c.call("machine.status")
+        tap = {"key": "home", "hold_slots": 10, "settle_slots": 10}
+        for taps in (
+            [],
+            [tap] * 33,
+            [tap, {**tap, "key": "unknown"}],
+            [tap, {**tap, "key": "shift"}],
+            [tap, {**tap, "hold_slots": True}],
+            [{**tap, "hold_slots": 50_000_000}],
+            [tap, {"key": "2", "unknown": 0}],
+            [tap, None],
+        ):
+            with pytest.raises(AgentError):
+                c.call("keyboard.sequence", {"taps": taps})
+            assert c.call("machine.status") == initial
+        for params in (
+            {"slots": 300, "condition": "unknown"},
+            {"slots": 300, "condition": "display_changed", "poll_slots": 1},
+            {"slots": 50_000_001, "condition": "powered_off"},
+        ):
+            with pytest.raises(AgentError):
+                c.call("machine.run_until", params)
+            assert c.call("machine.status") == initial
+        c.call("debug.breakpoint.add", {"address": 8})
+        result = c.call("keyboard.sequence", {"taps": [tap, tap]})
+        assert result["reason"] == "breakpoint" and result["completed_slots"] == 2
+        assert result["completed_taps"] == 0 and result["state"]["keys_down"] == ["shift"]
+        result = c.call("machine.run_until", {"slots": 30, "condition": "display_changed"})
+        assert result["reason"] == "breakpoint" and result["completed_slots"] == 0
+        c.call("machine.step")
+        c.call("debug.breakpoint.clear")
+        result = c.call("keyboard.sequence", {"taps": [tap, tap]})
+        assert result["completed_taps"] == 2 and result["completed_slots"] == 40
+        assert result["state"]["keys_down"] == ["shift"]
+        result = c.call("machine.run_until", {"slots": 123, "condition": "display_changed"})
+        assert result["completed_slots"] == 123 and result["reason"] == "budget"
+        assert (
+            c.call("machine.run_until", {"slots": 0, "condition": "powered_off"})["completed_slots"]
+            == 0
+        )
+
+
+def test_agent_output_refuses_existing_link(
+    program: Path, executable: Path, tmp_path: Path
+) -> None:
+    missing = tmp_path / "missing.bin"
+    alias = tmp_path / "alias.bin"
+    try:
+        alias.symlink_to(missing)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symbolic links unavailable")
+    with Calculator(program, executable=executable, kind="sram") as c:
+        with pytest.raises(AgentError):
+            c.call("storage.export_nand", {"path": str(alias)})
+    assert alias.is_symlink() and not missing.exists()

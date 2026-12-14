@@ -62,3 +62,24 @@ continuation across USB frame rollover and independent pending NAND program
 operations. The next milestone is a portable, versioned snapshot codec with
 validated import/export and independent live session management. Do not treat
 an in-memory checkpoint as a portable state file.
+
+## Bounded automation and independent desktop windows
+
+The shared execution layer supports a validated bounded key sequence and
+sampled display-change / PMU-off execution conditions, exposed via Agent v1.
+The Qt File menu can fork a paused independent live window from the current
+native state. Immutable boot inputs are shared; RAM, NAND, devices, execution
+controls and breakpoints are independent. Host-held input is released before
+forking, checkpoints are not recursively cloned, and the original window can
+resume. The desktop permits three live windows; each retains at most two
+in-process checkpoints. This is not a portable snapshot file or a multi-process
+Agent session manager.
+
+Security design references: Emu98 `fbaaa921` `docs/snapshot.md`,
+`core/snapshot.cpp`, `frontend/qt/skin_zip.hpp`. Keep external data bounded and
+explicitly decoded; validate it before replacing the running instance; refuse
+implicit overwrite or archive extraction. These are observed source-level
+practices, not results of Emu98's ongoing audit. Apply them before introducing
+Aspem's persistent state format or skin packages. Native output now uses
+exclusive creation, not a separate existence check and truncating stream.
+Do not present an in-process state copy as a validated disk decoder.

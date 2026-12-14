@@ -54,11 +54,13 @@ than leaving an ambiguously running request.
 | `machine.status` | none | Current CPU, slots, virtual time, inputs, power, LCD and fault state |
 | `machine.run` | `slots` (0–50000000) | Requested/completed slots, stop reason, current state |
 | `machine.step` | none | One functional slot, ignoring breakpoints |
+| `machine.run_until` | `slots`, `condition`, optional `poll_slots` | Bounded sampled LCD change / PMU shutdown or breakpoint |
 | `machine.restart` | none | Cold restart from retained inputs and current virtual NAND; reset transient state and breakpoints |
 | `keyboard.keys` | none | Canonical names and key codes |
 | `keyboard.down`, `keyboard.up` | `key` | Current state; held keys persist across requests |
 | `keyboard.tap` | `key`, optional `hold_slots`, `settle_slots` | Press, advance, release, settle; returns execution result |
 | `keyboard.release_all` | none | Release held keys |
+| `keyboard.sequence` | `taps` (1–32) | Validate and execute an entire bounded tap plan |
 | `display.capture` | optional `format` (`png` default, `pgm`, `raw`) | Base64 data, dimensions, format and SHA-256 of raw pixels |
 | `display.digest` | none | Dimensions and SHA-256 of raw LCD pixels without transferring the image |
 | `checkpoint.create` | none | Retain an immutable native running-state fork; return its ID and elapsed slots |
@@ -147,3 +149,30 @@ RAM and NAND, so a full-size NAND checkpoint consumes substantial host memory.
 The native allocator retains its existing allocation-failure policy. The Qt
 workbench exposes the same checkpoint operations, pausing execution and
 releasing physical input before saving. No proprietary image is bundled.
+
+### Bounded automation
+
+`keyboard.sequence` accepts `{"taps":[{"key":"2","hold_slots":100,"settle_slots":100}, ...]}`.
+The list contains 1–32 taps, using the ordinary tap defaults and key aliases.
+The sum of every hold and settle must fit one 50-million-slot request. Both
+layers validate the entire list; an invalid later tap does not execute earlier
+ones. The result includes `completed_taps`, `completed_slots`, `reason` and
+`state`. A breakpoint or fault releases the active synthetic tap and prevents
+later taps; it does not roll back earlier completed operations. For rollback,
+use a checkpoint. Held modifiers outside the sequence are preserved.
+
+`machine.run_until` accepts `slots`, `condition` (`display_changed` or
+`powered_off`) and optional `poll_slots` (50,000–50,000,000; default 1,000,000).
+It compares the visible LCD with the initial frame or checks PMU shutdown,
+without consuming guest time for observation. It stops on a matching sample,
+a PC breakpoint, or the exact total budget. A frame change that appears and
+disappears between samples may be missed. There is no expression evaluation,
+shell, wall-clock polling or implicit infinite run. The response uses the same
+run-result schema; `reason` is `display_changed`, `powered_off`, `breakpoint`
+or `budget`.
+
+JSONL is strictly UTF-8 JSON; nonstandard numeric constants and duplicate keys
+are rejected. The native response reader bounds each line to 262,144 characters.
+Native NAND and LCD exports create new files exclusively (including refusing an
+existing symlink); POSIX files are created with owner-only permissions. A failed
+write can leave an incomplete new output; no existing target is overwritten.

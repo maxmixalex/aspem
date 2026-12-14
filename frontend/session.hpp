@@ -5,13 +5,19 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace aspem {
 enum class ImageKind : std::uint8_t { Sram, Rom, Sb, Nand };
@@ -142,16 +148,36 @@ class BootInputs {
     }
 };
 
+// Exclusive create, not a check-then-truncate. Existing directory entries
+// (including dangling symbolic links) are never replaced by an export.
+inline void write_new_file(const std::filesystem::path& path, std::span<const uint8_t> bytes) {
+    if (path.empty() || path.native().find(std::filesystem::path::value_type{}) !=
+                            std::filesystem::path::string_type::npos)
+        throw std::invalid_argument("Invalid output path");
+#ifdef _WIN32
+    auto* output = _wfopen(path.c_str(), L"wbx");
+#else
+    const int descriptor = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (descriptor < 0)
+        throw std::runtime_error("Cannot create new output file (destination must not exist)");
+    auto* output = fdopen(descriptor, "wb");
+    if (!output)
+        ::close(descriptor);
+#endif
+    if (!output)
+        throw std::runtime_error("Cannot create new output file (destination must not exist)");
+    const bool written =
+        bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), output) == bytes.size();
+    const bool closed = std::fclose(output) == 0;
+    if (!written || !closed)
+        throw std::runtime_error("Output write failed; incomplete new file may remain");
+}
+
 inline void export_nand(AspemMachine* machine, const std::filesystem::path& path) {
-    if (std::filesystem::exists(path))
-        throw std::runtime_error("Output already exists");
     const auto size = aspem_machine_nand_size(machine);
     std::vector<uint8_t> bytes(size);
     if (!aspem_machine_copy_nand(machine, bytes.data(), bytes.size()))
         throw std::runtime_error("Cannot copy virtual NAND");
-    std::ofstream output(path, std::ios::binary);
-    if (!output || !output.write(reinterpret_cast<const char*>(bytes.data()),
-                                 static_cast<std::streamsize>(bytes.size())))
-        throw std::runtime_error("Cannot export NAND");
+    write_new_file(path, bytes);
 }
 } // namespace aspem

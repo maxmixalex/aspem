@@ -39,6 +39,7 @@ class SessionControls {
     };
     std::vector<CheckpointInfo> checkpoints() const {
         std::vector<CheckpointInfo> result;
+        result.reserve(checkpoints_.size());
         for (const auto& entry : checkpoints_)
             result.push_back({entry.id, aspem_machine_slots(entry.state.get())});
         return result;
@@ -74,6 +75,24 @@ class SessionControls {
         battery_adc_ = entry.battery_adc;
         battery_set_ = entry.battery_set;
         ++generation_;
+    }
+    // Create an independent live session; checkpoints are not recursively copied.
+    // The destination is a fresh, unloaded session with the same immutable boot inputs.
+    void fork_into(SessionControls& target) const {
+        if (!machine() || target.machine())
+            throw std::invalid_argument("Fork requires a loaded source and an empty destination");
+        Machine copy(aspem_machine_fork(machine()), &aspem_machine_destroy);
+        if (!copy)
+            throw std::runtime_error("Native machine fork failed");
+        auto breakpoints = breakpoints_;
+        auto fault = fault_;
+        target.machine_ = std::move(copy);
+        target.keys_ = keys_;
+        target.breakpoints_ = std::move(breakpoints);
+        target.fault_ = std::move(fault);
+        target.usb_connected_ = usb_connected_;
+        target.battery_adc_ = battery_adc_;
+        target.battery_set_ = battery_set_;
     }
     void checkpoint_drop(unsigned id) {
         const auto it = std::find_if(checkpoints_.begin(), checkpoints_.end(),
@@ -168,6 +187,92 @@ class SessionControls {
             }
         }
         return {aspem_machine_slots(machine()) - before, hit};
+    }
+    static constexpr size_t max_taps = 32;
+    struct Tap {
+        unsigned code;
+        uint64_t hold, settle;
+    };
+    struct SequenceResult {
+        uint64_t requested{}, used{};
+        size_t completed{};
+        bool hit{};
+    };
+    SequenceResult sequence(std::span<const Tap> taps) {
+        require_running();
+        if (taps.empty() || taps.size() > max_taps)
+            throw std::invalid_argument("Invalid tap sequence length");
+        SequenceResult result;
+        // Validate the entire plan before touching guest input or time.
+        for (const auto& tap : taps) {
+            if (tap.code >= keys_.size() || keys_[tap.code] ||
+                std::none_of(key_codes.begin(), key_codes.end(),
+                             [&](const auto& item) { return item.second == tap.code; }) ||
+                !tap.hold || tap.hold > max_run_slots - result.requested ||
+                tap.settle > max_run_slots - result.requested - tap.hold)
+                throw std::invalid_argument(
+                    "Tap requires a released key and a bounded positive hold");
+            result.requested += tap.hold + tap.settle;
+        }
+        for (const auto& tap : taps) {
+            key(tap.code, true);
+            try {
+                const auto held = run(tap.hold, true);
+                key(tap.code, false);
+                const auto settled = held.hit ? RunResult{} : run(tap.settle, true);
+                result.used += held.used + settled.used;
+                if (held.hit || settled.hit) {
+                    result.hit = true;
+                    break;
+                }
+                ++result.completed;
+            } catch (...) {
+                // A failed guest must not retain a synthetic tap.
+                aspem_machine_key(machine(), tap.code, false);
+                keys_[tap.code] = false;
+                throw;
+            }
+        }
+        return result;
+    }
+    enum class RunCondition : uint8_t { DisplayChanged, PoweredOff };
+    struct ConditionalResult {
+        uint64_t used{};
+        const char* reason = "budget";
+    };
+    ConditionalResult run_until(uint64_t budget, uint64_t poll, RunCondition condition) {
+        require_running();
+        if (budget > max_run_slots || poll < 50000 || poll > max_run_slots)
+            throw std::invalid_argument("Invalid conditional execution budget or polling interval");
+        using Frame = std::array<uint8_t, ASPEM_LCD_WIDTH * ASPEM_LCD_HEIGHT>;
+        Frame baseline{}, current{};
+        if (condition == RunCondition::DisplayChanged &&
+            !aspem_machine_frame(machine(), baseline.data(), baseline.size()))
+            throw std::runtime_error("Cannot capture initial display");
+        ConditionalResult result;
+        const auto matched = [&] {
+            if (condition == RunCondition::PoweredOff)
+                return aspem_machine_powered_off(machine());
+            if (!aspem_machine_frame(machine(), current.data(), current.size()))
+                throw std::runtime_error("Cannot observe display");
+            return current != baseline;
+        };
+        while (true) {
+            if (matched()) {
+                result.reason =
+                    condition == RunCondition::PoweredOff ? "powered_off" : "display_changed";
+                break;
+            }
+            if (result.used == budget)
+                break;
+            const auto part = run(std::min(poll, budget - result.used), true);
+            result.used += part.used;
+            if (part.hit) {
+                result.reason = "breakpoint";
+                break;
+            }
+        }
+        return result;
     }
     void key(unsigned code, bool down) {
         if (code >= keys_.size() ||

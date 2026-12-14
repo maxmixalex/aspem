@@ -344,13 +344,11 @@ void report(const Options& options, const Result& result) {
 
 using Frame = std::array<uint8_t, ASPEM_LCD_WIDTH * ASPEM_LCD_HEIGHT>;
 void write_frame(const std::filesystem::path& path, const Frame& pixels) {
-    if (std::filesystem::exists(path))
-        throw std::runtime_error("Frame output already exists");
-    std::ofstream out(path, std::ios::binary);
-    out << "P5\n" << ASPEM_LCD_WIDTH << ' ' << ASPEM_LCD_HEIGHT << "\n255\n";
-    if (!out.write(reinterpret_cast<const char*>(pixels.data()),
-                   static_cast<std::streamsize>(pixels.size())))
-        throw std::runtime_error("Cannot export LCD");
+    const auto header = "P5\n" + std::to_string(ASPEM_LCD_WIDTH) + " " +
+                        std::to_string(ASPEM_LCD_HEIGHT) + "\n255\n";
+    std::vector<uint8_t> bytes(header.begin(), header.end());
+    bytes.insert(bytes.end(), pixels.begin(), pixels.end());
+    aspem::write_new_file(path, bytes);
 }
 
 Result execute(const Options& options) {

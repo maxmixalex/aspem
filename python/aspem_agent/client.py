@@ -18,6 +18,8 @@ from typing import Any
 MAX_RUN_SLOTS = 50_000_000
 MAX_REQUEST_BYTES = 32_768
 MAX_NATIVE_BYTES = 8192
+MAX_TAPS = 32
+MAX_RESPONSE_CHARS = 262_144
 DEFAULT_HOLD = 5_000_000
 DEFAULT_SETTLE = 5_000_000
 
@@ -34,6 +36,11 @@ METHODS: dict[str, dict[str, Any]] = {
     "machine.info": {},
     "machine.status": {},
     "machine.run": {"slots": "uint:0..50000000"},
+    "machine.run_until": {
+        "slots": "uint:0..50000000",
+        "condition": "display_changed|powered_off",
+        "poll_slots?": "uint:50000..50000000",
+    },
     "machine.step": {},
     "machine.restart": {},
     "checkpoint.create": {},
@@ -45,6 +52,7 @@ METHODS: dict[str, dict[str, Any]] = {
     "keyboard.up": {"key": "string"},
     "keyboard.tap": {"key": "string", "hold_slots?": "uint", "settle_slots?": "uint"},
     "keyboard.release_all": {},
+    "keyboard.sequence": {"taps": "array:1..32 tap objects; total slots <= 50000000"},
     "display.capture": {"format?": "png|pgm|raw"},
     "display.digest": {},
     "memory.read": {"address": "uint32", "count": "uint:1..4096"},
@@ -84,6 +92,28 @@ def _text(value: object) -> str:
     if not isinstance(value, str) or not value or "\x00" in value:
         raise AgentError("invalid_params", "Expected a nonempty string without NUL")
     return value
+
+
+def _key(value: object) -> str:
+    key = _text(value).lower()
+    if key in {"exe", "return"}:
+        key = "enter"
+    elif key in {"on/c", "on_c"}:
+        key = "on"
+    if not key.isascii() or any(c.isspace() for c in key):
+        raise AgentError("invalid_params", "Invalid key name")
+    return key
+
+
+def _tap(params: dict[str, Any]) -> tuple[str, int, int]:
+    if not {"key"} <= params.keys() <= {"key", "hold_slots", "settle_slots"}:
+        raise AgentError("invalid_params", "Invalid tap parameters")
+    key = _key(params["key"])
+    hold = _uint(params.get("hold_slots", DEFAULT_HOLD), MAX_RUN_SLOTS, 1)
+    settle = _uint(params.get("settle_slots", DEFAULT_SETTLE), MAX_RUN_SLOTS)
+    if hold + settle > MAX_RUN_SLOTS:
+        raise AgentError("invalid_params", "Tap budget exceeds maximum run slots")
+    return key, hold, settle
 
 
 def _png(width: int, height: int, pixels: bytes) -> bytes:
@@ -155,7 +185,10 @@ class Calculator:
     def _read_lines(self) -> None:
         try:
             assert self._process.stdout is not None
-            for line in self._process.stdout:
+            while line := self._process.stdout.readline(MAX_RESPONSE_CHARS + 1):
+                if len(line) > MAX_RESPONSE_CHARS or not line.endswith("\n"):
+                    self._responses.put(None)
+                    return
                 self._responses.put(line)
         finally:
             self._responses.put(None)
@@ -230,6 +263,8 @@ class Calculator:
                 "parameters": {name: spec.copy() for name, spec in METHODS.items()},
                 "max_run_slots": MAX_RUN_SLOTS,
                 "max_checkpoints": 2,
+                "max_taps": MAX_TAPS,
+                "max_response_chars": MAX_RESPONSE_CHARS,
                 "max_request_bytes": MAX_REQUEST_BYTES,
                 "max_native_bytes": MAX_NATIVE_BYTES,
                 "slot_ns": 20,
@@ -238,21 +273,33 @@ class Calculator:
             return self._native(NO_ARGS[method])
         if method == "machine.run":
             return self._native(f"run {_uint(params['slots'], MAX_RUN_SLOTS)}")
-        if method in {"keyboard.down", "keyboard.up", "keyboard.tap"}:
-            key = _text(params["key"]).lower()
-            if key in {"exe", "return"}:
-                key = "enter"
-            elif key in {"on/c", "on_c"}:
-                key = "on"
-            if any(c.isspace() for c in key):
-                raise AgentError("invalid_params", "Invalid key name")
-            if method == "keyboard.tap":
-                hold = _uint(params.get("hold_slots", DEFAULT_HOLD), MAX_RUN_SLOTS, 1)
-                settle = _uint(params.get("settle_slots", DEFAULT_SETTLE), MAX_RUN_SLOTS)
-                if hold + settle > MAX_RUN_SLOTS:
-                    raise AgentError("invalid_params", "Tap budget exceeds maximum run slots")
-                return self._native(f"tap {key} {hold} {settle}")
-            return self._native(f"{method.split('.')[-1]} {key}")
+        if method == "machine.run_until":
+            condition = params["condition"]
+            if condition not in ("display_changed", "powered_off"):
+                raise AgentError("invalid_params", "Unknown run condition")
+            budget = _uint(params["slots"], MAX_RUN_SLOTS)
+            poll = _uint(params.get("poll_slots", 1_000_000), MAX_RUN_SLOTS, 50000)
+            return self._native(f"run-until {condition} {budget} {poll}")
+        if method in {"keyboard.down", "keyboard.up"}:
+            return self._native(f"{method.split('.')[-1]} {_key(params['key'])}")
+        if method == "keyboard.tap":
+            key, hold, settle = _tap(params)
+            return self._native(f"tap {key} {hold} {settle}")
+        if method == "keyboard.sequence":
+            taps = params["taps"]
+            if not isinstance(taps, list) or not 1 <= len(taps) <= MAX_TAPS:
+                raise AgentError("invalid_params", "Invalid tap sequence length")
+            parts = []
+            total = 0
+            for item in taps:
+                if not isinstance(item, dict):
+                    raise AgentError("invalid_params", "Tap must be an object")
+                key, hold, settle = _tap(item)
+                total += hold + settle
+                if total > MAX_RUN_SLOTS:
+                    raise AgentError("invalid_params", "Sequence budget exceeds maximum run slots")
+                parts.append(f"{key} {hold} {settle}")
+            return self._native("sequence " + " ".join(parts))
         if method in {"checkpoint.restore", "checkpoint.drop"}:
             return self._native(
                 f"checkpoint-{method.split('.')[-1]} {_uint(params['id'], 0xFFFFFFFF, 1)}"
@@ -263,6 +310,10 @@ class Calculator:
                 raise AgentError("invalid_params", "Display format must be png, pgm or raw")
             frame = self._native("frame")
             width, height = frame["width"], frame["height"]
+            if type(width) is not int or type(height) is not int or (width, height) != (256, 128):
+                raise AgentError("protocol_error", "Unexpected display dimensions")
+            if not isinstance(frame["data"], str) or len(frame["data"]) != width * height * 2:
+                raise AgentError("protocol_error", "Unexpected display encoding")
             pixels = bytes.fromhex(frame["data"])
             if len(pixels) != width * height:
                 raise AgentError("protocol_error", "Unexpected display extent")
@@ -297,7 +348,11 @@ class Calculator:
             return self._native(f"battery {_uint(params['adc'], 4095)}")
         if method == "storage.export_nand":
             path = _text(params["path"])
-            return self._native("nand-export " + str(Path(path).resolve()).encode("utf-8").hex())
+            try:
+                encoded = str(Path(path).absolute()).encode("utf-8").hex()
+            except UnicodeError as exc:
+                raise AgentError("invalid_params", "Invalid UTF-8 output path") from exc
+            return self._native("nand-export " + encoded)
         raise AssertionError("Method table and dispatcher disagree")
 
     def run(self, slots: int) -> dict[str, Any]:

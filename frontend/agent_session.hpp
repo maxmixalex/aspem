@@ -212,6 +212,21 @@ class AgentSession : private SessionControls {
             const uint64_t budget = op == "step" ? 1 : number(args[1], max_run_slots);
             return run_result(budget, run(budget, op == "run"));
         }
+        if (op == "run-until") {
+            arity(3);
+            RunCondition condition;
+            if (args[1] == "display_changed")
+                condition = RunCondition::DisplayChanged;
+            else if (args[1] == "powered_off")
+                condition = RunCondition::PoweredOff;
+            else
+                throw std::invalid_argument("Unknown run condition");
+            const auto budget = number(args[2], max_run_slots);
+            const auto result = run_until(budget, number(args[3], max_run_slots), condition);
+            return "{\"requested_slots\":" + std::to_string(budget) +
+                   ",\"completed_slots\":" + std::to_string(result.used) +
+                   ",\"reason\":" + quote(result.reason) + ",\"state\":" + status() + '}';
+        }
         if (op == "restart") {
             arity(0);
             restart();
@@ -262,27 +277,23 @@ class AgentSession : private SessionControls {
             release_all();
             return status();
         }
-        if (op == "tap") {
-            arity(3);
-            const auto code = key_code(args[1]);
-            const auto hold = number(args[2], max_run_slots);
-            const auto settle = number(args[3], max_run_slots);
-            if (!hold || hold + settle > max_run_slots || keys_[code])
-                throw std::invalid_argument(
-                    "Tap requires a released key and a bounded positive hold");
-            key(code, true);
-            try {
-                const auto first = run(hold, true);
-                key(code, false);
-                const auto second = first.hit ? RunResult{} : run(settle, true);
-                return run_result(hold + settle,
-                                  {first.used + second.used, first.hit || second.hit});
-            } catch (...) {
-                // Best effort release even when execution has stopped.
-                aspem_machine_key(machine(), code, false);
-                keys_[code] = false;
-                throw;
-            }
+        if (op == "tap" || op == "sequence") {
+            const auto count = (args.size() - 1) / 3;
+            if (!count || count > max_taps || (args.size() - 1) % 3 || (op == "tap" && count != 1))
+                throw std::invalid_argument("Invalid tap sequence");
+            std::vector<Tap> taps;
+            taps.reserve(count);
+            for (size_t i = 1; i < args.size(); i += 3)
+                taps.push_back({key_code(args[i]), number(args[i + 1], max_run_slots),
+                                number(args[i + 2], max_run_slots)});
+            const auto result = sequence(taps);
+            if (op == "tap")
+                return run_result(result.requested, {result.used, result.hit});
+            return "{\"requested_slots\":" + std::to_string(result.requested) +
+                   ",\"completed_slots\":" + std::to_string(result.used) +
+                   ",\"completed_taps\":" + std::to_string(result.completed) +
+                   ",\"reason\":" + quote(result.hit ? "breakpoint" : "budget") +
+                   ",\"state\":" + status() + '}';
         }
         if (op == "frame") {
             arity(0);
