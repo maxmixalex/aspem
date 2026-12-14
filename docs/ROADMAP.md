@@ -18,8 +18,8 @@ until the desktop is complete.
 
 | Milestone | Current state | Completion target |
 | --- | --- | --- |
-| Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Exception/data trace events, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
-| Portable snapshots | Native forks, immutable in-memory checkpoints and launch-bound full-machine disk states shared by CLI, Agent and Qt; synthetic and Rev 17818 cross-process continuation | File size and load/save performance, and optional session metadata. Preserve transactional restore. |
+| Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction/exception capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Data trace events, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
+| Portable snapshots | Native forks, immutable in-memory checkpoints and launch-bound full-machine disk states shared by CLI, Agent and Qt; synthetic and Rev 17818 cross-process continuation, exact media deduplication | Further load/save performance, and optional session metadata. Preserve transactional restore. |
 | Desktop and Agent | Qt persistent per-preset calculator/developer layouts, recent calculator configurations, native keypad feedback, debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, one built-in HP 39gII panel and responsive workbench. Structured automation, no frontend-specific emulator. |
 | Guest storage | Stock HID catalog, exact Program read/export and verified new Program import via independent forks | Expand confirmed object formats and management operations through the guest protocol; verify data across normal OFF/ON and export. |
 | Release | Native core and Qt build/test infrastructure | Windows/Linux packages, localization, reproducible assets and original-firmware desktop acceptance; no proprietary images bundled. |
@@ -423,3 +423,17 @@ Descriptor-fetch failures now latch AHB_ERROR_IRQ, without claiming a
 completed transfer. The silicon manual documents aggregated bus errors
 but does not identify a separate ICOLL vector in Table 38; the existing
 per-channel wiring is not changed pending corroborating evidence.
+
+
+## Exception capture and compact portable state
+
+Agent and Qt now observe actual architectural exception entries, including
+IRQ/FIQ-only slots, synchronous software exceptions and both abort vectors.
+Mixed mode preserves instruction/exception ordering on the slot timeline;
+capture is not guest state. ASPSNAP v2 eliminates exact duplicate NAND
+media and implicit erased media without changing the SoC model epoch.
+The old Rev 17818 v1 file restores and resaves with 138,412,032 fewer
+bytes; independent old/new continuations agree on CPU state, LCD and
+the complete captured exception sequence. Focus next on passive register
+and peripheral inspection, data-access tracing and desktop resource
+management, alongside actual hardware fidelity.

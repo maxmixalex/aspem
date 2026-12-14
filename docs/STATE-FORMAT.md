@@ -253,8 +253,8 @@ The CLI ASPFILE1 envelope prefixes the native container with the
 64-character immutable launch-identity digest. The same boot image,
 NAND/OCROM inputs and launch settings are required on restore. The
 machine state itself includes private RAM, NAND and OCROM contents.
-Files are uncompressed; in particular controller storage and its
-block backend are both retained. State output is an exclusive new
+Files are uncompressed. In v1, controller storage and its
+block backend are both retained (see the v2 compact encoding below). State output is an exclusive new
 file and never overwrites an existing image. A failed restore does
 not replace a running machine. Session/Qt debugger metadata and
 portable state compatibility across incompatible model revisions
@@ -279,3 +279,26 @@ registers and lock deadline; a new realized scheduler timer completes
 PLL acquisition without register polling. Model epoch 2 rejects older
 full-machine snapshots whose timer topology does not include this event.
 The callback bindings are reconstructed, not serialized.
+
+
+## Full machine snapshot v2: exact NAND blob references
+
+The ASPSNAP container version is now 2; model epoch stays 2. Its 80-byte
+header, digest coverage, section order and ASPFILE1 launch-identity
+envelope are unchanged. Same-epoch v1 files remain readable.
+Only the GPMI section can use the compact device-record encodings.
+Its first blob length is still explicit, but encoding 2 omits the first
+blob payload and references the corresponding prefix of the authenticated
+machine NAND backend. Encoding 3 omits an entirely erased (0xff) first
+blob in a machine without a NAND backend. Save checks exact byte equality
+before either omission; if data differs, ordinary encoding 1 retains both
+copies. The page buffer, registers, pending NAND operation and scheduler
+are still serialized independently. Restore checks geometry, record lengths
+and encoding, then copies or fills the independently allocated controller
+storage. The standalone ASPDEV codec and device schema versions are not
+changed; no pointer or host file reference is serialized.
+
+The previous real Rev 17818 state (277,462,362 bytes including its
+ASPFILE1 envelope) resaves to 139,050,330 bytes without changing guest state.
+A synthetic erased-NAND state is less than 1 MiB. Nonidentical copies
+are deliberately not deduplicated.

@@ -203,16 +203,39 @@ class AgentSession : private SessionControls {
         return "{\"active\":" + std::string(info.active ? "true" : "false") +
                ",\"capacity\":" + std::to_string(info.capacity) +
                ",\"count\":" + std::to_string(info.count) +
-               ",\"dropped\":" + std::to_string(info.dropped) + '}';
+               ",\"dropped\":" + std::to_string(info.dropped) +
+               (info.mode == TraceMode::Instruction
+                    ? std::string{}
+                    : ",\"mode\":" + quote(trace_mode_name(info.mode))) +
+               '}';
     }
     std::string trace_json(size_t limit) const {
         std::string result = "{\"info\":" + trace_info_json() + ",\"rows\":[";
         bool first = true;
-        for (const auto& row : trace_read(limit)) {
+        for (const auto& entry : trace_read(limit)) {
             if (!first)
                 result += ',';
             first = false;
-            result += "{\"slot\":" + std::to_string(row.slot) +
+            if (entry.is_exception) {
+                const auto& row = entry.exception;
+                result += "{\"kind\":\"exception\",\"exception\":" +
+                          quote(exception_name(row.vector_offset)) +
+                          ",\"slot\":" + std::to_string(row.slot) +
+                          ",\"time_ns\":" + std::to_string(row.time_ns) +
+                          ",\"pc\":" + std::to_string(row.pc) +
+                          ",\"vector\":" + std::to_string(row.vector) +
+                          ",\"link\":" + std::to_string(row.link) +
+                          ",\"cpsr\":" + std::to_string(row.cpsr) +
+                          ",\"next_cpsr\":" + std::to_string(row.next_cpsr);
+                if (row.vector_offset == 0xc || row.vector_offset == 0x10)
+                    result += ",\"fault_status\":" + std::to_string(row.fault_status) +
+                              ",\"fault_address\":" + std::to_string(row.fault_address);
+                result += '}';
+                continue;
+            }
+            const auto& row = entry.instruction;
+            result += trace_info().mode == TraceMode::Mixed ? "{\"kind\":\"instruction\"," : "{";
+            result += "\"slot\":" + std::to_string(row.slot) +
                       ",\"time_ns\":" + std::to_string(row.time_ns) +
                       ",\"pc\":" + std::to_string(row.pc) +
                       ",\"physical\":" + std::to_string(row.physical) +
@@ -415,8 +438,10 @@ class AgentSession : private SessionControls {
                    hex(bytes.data(), bytes.size()) + "\"}";
         }
         if (op == "trace-start") {
-            arity(1);
-            trace_start(number(args[1], max_trace_capacity));
+            if (args.size() != 2 && args.size() != 3)
+                throw std::invalid_argument("Wrong number of arguments");
+            trace_start(number(args[1], max_trace_capacity),
+                        args.size() == 3 ? parse_trace_mode(args[2]) : TraceMode::Instruction);
             return trace_info_json();
         }
         if (op == "trace-read") {

@@ -761,7 +761,28 @@ class Window final : public QMainWindow {
             !trace_label_->text().contains("3/8") || watched_child->controls_->trace_info().active)
             return false;
         controls_->trace_stop();
-        return controls_->trace_info().count == 3;
+        if (controls_->trace_info().count != 3)
+            return false;
+        watched_child.reset();
+        options.image = host_path(temporary.filePath("exception.bin"));
+        const std::array<uint8_t, 12> exception_program{0x12, 0, 0,    0xef, 0,    0,
+                                                        0,    0, 0xfe, 0xff, 0xff, 0xea};
+        {
+            std::ofstream file(options.image, std::ios::binary);
+            file.write(reinterpret_cast<const char*>(exception_program.data()),
+                       exception_program.size());
+        }
+        load(options, false);
+        trace_dock_->show();
+        trace_mode_->setCurrentIndex(1);
+        trace_start_->click();
+        step_->trigger();
+        refresh();
+        if (!trace_text_->toPlainText().contains("[svc]") || trace_mode_->isEnabled() ||
+            controls_->trace_info().count != 1)
+            return false;
+        trace_stop_->click();
+        return trace_mode_->isEnabled();
     }
 
   protected:
@@ -1369,11 +1390,14 @@ class Window final : public QMainWindow {
                 refresh_code();
         });
         addDockWidget(Qt::RightDockWidgetArea, debug_dock_);
-        trace_dock_ = new QDockWidget("Instruction trace", this);
+        trace_dock_ = new QDockWidget("Execution trace", this);
         trace_dock_->setObjectName("TraceDock");
         auto* trace_panel = new QWidget(trace_dock_);
         auto* trace_layout = new QVBoxLayout(trace_panel);
         auto* actions = new QHBoxLayout;
+        trace_mode_ = new QComboBox(trace_panel);
+        trace_mode_->addItems({"Instructions", "Exceptions", "Mixed"});
+        actions->addWidget(trace_mode_);
         trace_start_ = new QPushButton("Start capture", trace_panel);
         trace_stop_ = new QPushButton("Stop", trace_panel);
         trace_clear_ = new QPushButton("Clear", trace_panel);
@@ -1389,7 +1413,10 @@ class Window final : public QMainWindow {
         trace_layout->addWidget(trace_text_);
         connect(trace_start_, &QPushButton::clicked, this, [this] {
             if (controls_)
-                guarded([&] { controls_->trace_start(1024); });
+                guarded([&] {
+                    controls_->trace_start(1024, static_cast<aspem::SessionControls::TraceMode>(
+                                                     trace_mode_->currentIndex()));
+                });
         });
         connect(trace_stop_, &QPushButton::clicked, this, [this] {
             if (controls_)
@@ -1413,6 +1440,7 @@ class Window final : public QMainWindow {
         const bool loaded = bool(controls_);
         const auto info = loaded ? controls_->trace_info() : aspem::SessionControls::TraceInfo{};
         trace_start_->setEnabled(loaded && controls_->fault().empty() && !info.active);
+        trace_mode_->setEnabled(!info.active);
         trace_stop_->setEnabled(info.active);
         trace_clear_->setEnabled(info.count != 0);
         trace_label_->setText(QStringLiteral("%1 — %2/%3 retained, %4 overwritten")
@@ -1429,7 +1457,23 @@ class Window final : public QMainWindow {
         if (info.active && timer_.isActive())
             return;
         QString output;
-        for (const auto& row : controls_->trace_read(128)) {
+        for (const auto& entry : controls_->trace_read(128)) {
+            if (entry.is_exception) {
+                const auto& row = entry.exception;
+                output += QStringLiteral("%1  %2  [%3] → %4  LR=%5")
+                              .arg(row.slot)
+                              .arg(hex32(row.pc))
+                              .arg(aspem::SessionControls::exception_name(row.vector_offset))
+                              .arg(hex32(row.vector))
+                              .arg(hex32(row.link));
+                if (row.vector_offset == 0xc || row.vector_offset == 0x10)
+                    output += QStringLiteral("  FSR=%1  Address=%2")
+                                  .arg(hex32(row.fault_status))
+                                  .arg(hex32(row.fault_address));
+                output += '\n';
+                continue;
+            }
+            const auto& row = entry.instruction;
             output += QStringLiteral("%1  %2  %3  %4  → %5%6\n")
                           .arg(row.slot)
                           .arg(hex32(row.pc))
@@ -1576,6 +1620,7 @@ class Window final : public QMainWindow {
     QLabel* trace_label_{};
     QPlainTextEdit* trace_text_{};
     QPushButton *trace_start_{}, *trace_stop_{}, *trace_clear_{};
+    QComboBox* trace_mode_{};
     QPlainTextEdit *registers_{}, *memory_{};
     QLineEdit* address_{};
     QLineEdit* code_address_{};

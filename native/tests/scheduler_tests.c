@@ -628,6 +628,8 @@ static void test_full_machine_snapshot(void) {
     size_t size = aspem_machine_snapshot_size(a);
     uint8_t* saved = malloc(size);
     check(saved && size > a->nand.length, "full snapshot allocation");
+    check(size < a->nand.length + 2 * 1024 * 1024,
+          "identical NAND backend and controller data stored once");
     check(!aspem_machine_snapshot_save(a, saved, size - 1), "snapshot refuses short destination");
     check(aspem_machine_snapshot_save(a, saved, size), "encode all machine components");
     check(aspem_machine_snapshot_restore(saved, size - 1) == NULL, "reject truncated machine");
@@ -667,7 +669,109 @@ static void test_full_machine_snapshot(void) {
     check(seed[100] == 0x42 && seed[0] == 0xff, "caller NAND input unchanged");
     b->dram[12345] = 0;
     check(a->dram[12345] == 0xa7, "independent machine state");
+    /* Force a divergent controller copy to qualify the lossless fallback.
+     * The machine backend remains independent and must not be overwritten. */
+    STMP3770GPMIState* gpmi = STMP3770_GPMI(a->gpmi);
+    const size_t compact_size = aspem_machine_snapshot_size(a);
+    gpmi->storage[123] ^= 1u;
+    const size_t full_size = aspem_machine_snapshot_size(a);
+    check(full_size == compact_size + gpmi->storage_size, "divergent media not deduplicated");
+    uint8_t* full_bytes = malloc(full_size);
+    check(full_bytes && aspem_machine_snapshot_save(a, full_bytes, full_size),
+          "save divergent media");
     aspem_machine_destroy(b);
+    b = aspem_machine_snapshot_restore(full_bytes, full_size);
+    check(b && STMP3770_GPMI(b->gpmi)->storage[123] == gpmi->storage[123] &&
+              b->nand.data[123] == a->nand.data[123] && b->nand.data[123] != gpmi->storage[123],
+          "restore both divergent NAND copies exactly");
+    free(full_bytes);
+    aspem_machine_destroy(b);
+    aspem_machine_destroy(a);
+}
+typedef struct {
+    AspemExceptionTraceEntry exceptions[4];
+    AspemTraceEntry instructions[4];
+    unsigned n, fetched;
+    bool fetch_preceded;
+} ExceptionCapture;
+static void record_exception(void* opaque, const AspemExceptionTraceEntry* event) {
+    ExceptionCapture* capture = opaque;
+    check(capture->n < ARRAY_SIZE(capture->exceptions), "bounded exception capture");
+    capture->exceptions[capture->n++] = *event;
+    capture->fetch_preceded =
+        capture->fetched && capture->instructions[capture->fetched - 1].slot == event->slot;
+}
+static void record_instruction(void* opaque, const AspemTraceEntry* event) {
+    ExceptionCapture* capture = opaque;
+    check(capture->fetched < ARRAY_SIZE(capture->instructions), "bounded instruction capture");
+    capture->instructions[capture->fetched++] = *event;
+}
+static void test_architectural_exception_trace(void) {
+    NativeMachine* m = aspem_machine_create(NULL);
+    check(m != NULL, "exception capture machine");
+    uint8_t program[64] = {0};
+    const uint32_t opcodes[] = {0xef000012, 0xee100010, 0xe5901000, 0xe12fff10};
+    const uint32_t vectors[] = {8, 4, 0x10, 0xc};
+    for (unsigned i = 0; i < ARRAY_SIZE(opcodes); ++i) {
+        stl_le_p(program + 0x20, 0xe3a00206); /* MOV R0, #0x60000000 */
+        stl_le_p(program + 0x24, opcodes[i]);
+        check(aspem_machine_load_sram(m, program, sizeof(program), 0x20), "exception test boot");
+        ExceptionCapture capture = {0};
+        check(aspem_machine_run_event_trace(m, i == 3 ? 3 : 2, NULL, 0, NULL, NULL, 0, NULL,
+                                            record_instruction, record_exception, &capture),
+              "trace instruction and actual exception");
+        check(capture.n == 1 && capture.fetched == 2 && capture.fetch_preceded == (i != 3),
+              "exception ordering and no fabricated failed fetch");
+        const AspemExceptionTraceEntry* e = &capture.exceptions[0];
+        check(e->vector == vectors[i] && e->vector_offset == vectors[i] &&
+                  e->pc == (i == 3 ? 0x60000000u : 0x24u),
+              "exact architectural exception vector and PC");
+        if (i >= 2)
+            check(e->fault_address == 0x60000000u && e->fault_status == 8,
+                  "abort address and CP15 fault status");
+        else
+            check(!e->fault_address && !e->fault_status, "non-abort has no stale fault");
+    }
+    for (unsigned fiq = 0; fiq < 2; ++fiq) {
+        stl_le_p(program + 0x20, 0xe321f013); /* MSR CPSR_c, #0x13: unmask IRQ/FIQ */
+        check(aspem_machine_load_sram(m, program, sizeof(program), 0x20), "interrupt test boot");
+        aspem_arm_reset(m->cpu, 0x20, false, true);
+        check(aspem_machine_run(m, 1), "unmask interrupts");
+        aspem_arm_set_irq(m->cpu, true, fiq != 0);
+        ExceptionCapture capture = {0};
+        check(aspem_machine_run_event_trace(m, 1, NULL, 0, NULL, NULL, 0, NULL, record_instruction,
+                                            record_exception, &capture),
+              "trace interrupt-only slot");
+        check(capture.n == 1 && !capture.fetched &&
+                  capture.exceptions[0].vector == (fiq ? 0xffff001cu : 0xffff0018u) &&
+                  capture.exceptions[0].pc == 0x24 && capture.exceptions[0].link == 0x28 &&
+                  (capture.exceptions[0].next_cpsr & 31u) == (fiq ? 0x11 : 0x12),
+              "high-vector IRQ/FIQ with exact link and no instruction fetch");
+    }
+    aspem_machine_destroy(m);
+}
+static void test_snapshot_blob_references(void) {
+    NativeMachine* a = aspem_machine_create(NULL);
+    check(a != NULL, "erased NAND fixture");
+    STMP3770GPMIState* gpmi = STMP3770_GPMI(a->gpmi);
+    size_t compact = aspem_machine_snapshot_size(a);
+    check(compact < 1024 * 1024 && gpmi->storage_size > compact, "erased NAND omitted");
+    uint8_t* bytes = malloc(compact);
+    check(bytes && aspem_machine_snapshot_save(a, bytes, compact), "erased snapshot");
+    NativeMachine* restored = aspem_machine_snapshot_restore(bytes, compact);
+    check(restored && aspem_machine_snapshot_size(restored) == compact, "erased fill roundtrip");
+    aspem_machine_destroy(restored);
+    free(bytes);
+    gpmi->storage[123] = 0x42;
+    size_t full = aspem_machine_snapshot_size(a);
+    check(full == compact + gpmi->storage_size, "non-erased controller uses literal storage");
+    bytes = malloc(full);
+    check(bytes && aspem_machine_snapshot_save(a, bytes, full), "literal fallback snapshot");
+    restored = aspem_machine_snapshot_restore(bytes, full);
+    check(restored && STMP3770_GPMI(restored->gpmi)->storage[123] == 0x42,
+          "literal fallback retains exact non-erased data");
+    aspem_machine_destroy(restored);
+    free(bytes);
     aspem_machine_destroy(a);
 }
 int main(void) {
@@ -769,6 +873,8 @@ int main(void) {
     test_dma_usb_lcd_continuation();
     test_audio_dma_fork();
     test_full_machine_snapshot();
+    test_architectural_exception_trace();
+    test_snapshot_blob_references();
     puts("PASS: scheduler codec, rational phase, tie ordering, gate and powered-off deadlines");
     return 0;
 }

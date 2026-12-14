@@ -1297,3 +1297,24 @@ The original-firmware runs used the native Agent/CLI, not a manual Qt
 acceptance session or a physical calculator. The oscillator/PLL timing
 remains functional and nominal; real electrical timing and other
 firmware revisions are not established by these results.
+
+
+## Architectural exception capture and lossless compact snapshot acceptance
+
+The private previous Rev 17818 ASPFILE1/ASPSNAP v1 snapshot was loaded with
+the new implementation and saved as v2. File size decreased from
+277,462,362 to 139,050,330 bytes (one identical 138,412,032-byte NAND
+copy removed); save consumed 0.298 host seconds in the native container.
+No original ROM or NAND bytes were modified. A fresh Agent process
+restored the compact snapshot with the same status and LCD digest.
+The stock HID catalog still had 59 objects and PLLTEST readback exactly
+matched the synthetic 16,384-byte Program (SHA-256
+0a34688d99ebe176ab57b4c5a53f9665a981577693b9473a61849749b0d6153a).
+Independent old/new snapshot continuations of 10,000,000 slots had
+identical CPU/session status, LCD digest and all 56 exception records
+(IRQ, data abort, prefetch abort), with no overwritten records.
+This checks continuation, not a claim that every recorded abort is
+unexpected or a complete validation of all original firmware behavior.
+Native regression tests separately cover six architectural exception
+vectors, ARM high vectors, interrupt-only and failed-fetch slots,
+breakpoint/step ordering, erased media and divergent storage fallback.

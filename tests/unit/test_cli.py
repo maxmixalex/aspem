@@ -304,6 +304,8 @@ def test_cli_portable_state_continuation(cli: Path, tmp_path: Path) -> None:
         header = f.read(152)
     assert header[:8] == b"ASPFILE1"
     assert header[72:80] == b"ASPSNAP\0"
+    assert int.from_bytes(header[80:84], "little") == 2
+    assert statefile.stat().st_size < 1024 * 1024  # no duplicate erased NAND
     resumed = invoke(cli, "--sram", image, "99", "--restore-state", statefile, "--json")
     direct = invoke(cli, "--sram", image, "200", "--usb", "50:on", "--json")
     assert resumed.returncode == direct.returncode == 0, resumed.stdout + resumed.stderr

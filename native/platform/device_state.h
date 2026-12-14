@@ -33,4 +33,20 @@ bool native_device_copy_fields(DeviceState* dst, const DeviceState* src);
 size_t native_device_state_size(const DeviceState* device);
 bool native_device_save_state(const DeviceState* device, uint8_t* bytes, size_t size);
 bool native_device_load_state(DeviceState* device, const uint8_t* bytes, size_t size);
+/* Machine-container-only encoding of a first blob that is already present
+ * elsewhere in the container (or is entirely erased NAND, 0xff).
+ * Ordinary standalone device records keep wire encoding 1. A reference
+ * changes only the wire encoding, never the device's schema or ownership. */
+typedef struct {
+    const uint8_t* data;
+    size_t size;
+    bool erased;
+} NativeBlobReference;
+bool native_device_blob_matches(const DeviceState* device, const NativeBlobReference* reference);
+size_t native_device_referenced_size(const DeviceState* device,
+                                     const NativeBlobReference* reference);
+bool native_device_save_referenced(const DeviceState* device, uint8_t* bytes, size_t size,
+                                   const NativeBlobReference* reference);
+bool native_device_load_referenced(DeviceState* device, const uint8_t* bytes, size_t size,
+                                   const NativeBlobReference* reference);
 #endif

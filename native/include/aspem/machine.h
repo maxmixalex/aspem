@@ -112,6 +112,23 @@ bool aspem_machine_run_traced(AspemMachine* machine, uint64_t steps,
                               const AspemBreakpoint* breakpoints, size_t count, bool* hit,
                               const AspemWatchpoint* watches, size_t watch_count,
                               AspemWatchHit* watch_hit, AspemTraceFn trace, void* opaque);
+/* An architectural exception actually entered by the CPU, not an IRQ
+ * line transition or emulator diagnostic stop. Offset identifies the
+ * ARM vector (0x04 UND, 0x08 SVC, 0x0c PABT, 0x10 DABT, 0x18 IRQ,
+ * 0x1c FIQ). For aborts, status is the raw CP15 fault status and address
+ * is the faulting PC (prefetch) or DFAR (data). Other fault fields are zero. */
+typedef struct {
+    uint64_t slot, time_ns;
+    uint32_t pc, vector_offset, vector, link, cpsr, next_cpsr, fault_status, fault_address;
+} AspemExceptionTraceEntry;
+typedef void (*AspemExceptionTraceFn)(void* opaque, const AspemExceptionTraceEntry* entry);
+/* Optional callbacks share one slot timeline. A fetched instruction is
+ * emitted before any exception entry from that instruction. */
+bool aspem_machine_run_event_trace(AspemMachine* machine, uint64_t steps,
+                                   const AspemBreakpoint* breakpoints, size_t count, bool* hit,
+                                   const AspemWatchpoint* watches, size_t watch_count,
+                                   AspemWatchHit* watch_hit, AspemTraceFn trace,
+                                   AspemExceptionTraceFn exception, void* opaque);
 /* Read one aligned ARM (4-byte) or Thumb (2-byte) instruction from guest
  * backing memory. Virtual inspection uses current fetch permissions and TLB,
  * but never mutates the live CPU, TLB, peripheral registers or scheduler. */

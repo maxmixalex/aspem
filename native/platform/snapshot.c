@@ -7,7 +7,7 @@
 
 #define SNAP_HEADER 80u
 #define SNAP_META 240u
-#define SNAP_VERSION 1u
+#define SNAP_VERSION 2u
 /* Bump this with incompatible machine wiring/timer topology changes. */
 #define SNAP_MODEL 2u
 #define SNAP_MAX (768u * 1024u * 1024u)
@@ -90,9 +90,25 @@ static bool add_size(size_t* total, size_t len) {
 static bool add_section(size_t* total, size_t len) {
     return len && add_size(total, 8) && add_size(total, len);
 }
-static size_t device_size(const NativeMachine* m, unsigned i) {
-    return m->devices[i] == m->rtc ? stmp3770_rtc_state_size()
-                                   : native_device_state_size(m->devices[i]);
+static bool gpmi_reference(const NativeMachine* m, NativeBlobReference* ref) {
+    const STMP3770GPMIState* gpmi = (const STMP3770GPMIState*)m->gpmi;
+    const size_t size = gpmi->storage_size;
+    if (m->nand.length) {
+        if (m->nand.length < size)
+            return false;
+        *ref = (NativeBlobReference){m->nand.data, size, false};
+    } else {
+        *ref = (NativeBlobReference){NULL, size, true};
+    }
+    return native_device_blob_matches(m->gpmi, ref);
+}
+static size_t snapshot_device_size(const NativeMachine* m, const DeviceState* d) {
+    if (d == m->rtc)
+        return stmp3770_rtc_state_size();
+    NativeBlobReference ref;
+    if (d == m->gpmi && gpmi_reference(m, &ref))
+        return native_device_referenced_size(d, &ref);
+    return native_device_state_size(d);
 }
 
 size_t aspem_machine_snapshot_size(const AspemMachine* m) {
@@ -111,7 +127,7 @@ size_t aspem_machine_snapshot_size(const AspemMachine* m) {
         !add_section(&size, native_scheduler_state_size(m)))
         return 0;
     for (unsigned i = 0; i < m->device_count; ++i)
-        if (!add_section(&size, device_size(m, i)))
+        if (!add_section(&size, snapshot_device_size(m, m->devices[i])))
             return 0;
     return size;
 }
@@ -238,10 +254,13 @@ bool aspem_machine_snapshot_save(const AspemMachine* m, uint8_t* bytes, size_t s
         return false;
     for (unsigned i = 0; i < m->device_count; ++i) {
         const DeviceState* d = m->devices[i];
-        len = device_size(m, i);
+        NativeBlobReference ref;
+        const NativeBlobReference* reference =
+            d == m->gpmi && gpmi_reference(m, &ref) ? &ref : NULL;
+        len = d == m->rtc ? stmp3770_rtc_state_size() : native_device_referenced_size(d, reference);
         out = section(&w, d->base, len);
         if (!out || !(d == m->rtc ? stmp3770_rtc_save_state((const STMP3770RTCState*)d, out, len)
-                                  : native_device_save_state(d, out, len)))
+                                  : native_device_save_referenced(d, out, len, reference)))
             return false;
     }
     return !w.left && digest(bytes, size, bytes + 48);
@@ -249,7 +268,8 @@ bool aspem_machine_snapshot_save(const AspemMachine* m, uint8_t* bytes, size_t s
 
 AspemMachine* aspem_machine_snapshot_restore(const uint8_t* bytes, size_t size) {
     if (!bytes || size < SNAP_HEADER + SNAP_META || size > SNAP_MAX ||
-        memcmp(bytes, snap_magic, sizeof(snap_magic)) || ldl_le_p(bytes + 8) != SNAP_VERSION ||
+        memcmp(bytes, snap_magic, sizeof(snap_magic)) ||
+        (ldl_le_p(bytes + 8) != 1 && ldl_le_p(bytes + 8) != SNAP_VERSION) ||
         ldl_le_p(bytes + 12) != size || ldl_le_p(bytes + 16) != SNAP_MODEL ||
         ldl_le_p(bytes + 44) != SNAP_META)
         return NULL;
@@ -307,10 +327,25 @@ AspemMachine* aspem_machine_snapshot_restore(const uint8_t* bytes, size_t size) 
         goto fail;
     for (unsigned i = 0; i < m->device_count; ++i) {
         DeviceState* d = m->devices[i];
-        len = device_size(m, i);
+        const NativeBlobReference* reference = NULL;
+        NativeBlobReference ref;
+        len = d == m->rtc ? stmp3770_rtc_state_size() : native_device_state_size(d);
+        /* v1 always carries the full independent controller record. v2 may
+         * reference the authenticated backend or erased fill. The reference
+         * never points into mutable target storage. */
+        if (d == m->gpmi && ldl_le_p(bytes + 8) == SNAP_VERSION && r.left >= 8 &&
+            ldl_le_p(r.p + 4) != len) {
+            const STMP3770GPMIState* gpmi = (const STMP3770GPMIState*)d;
+            size_t storage = gpmi->storage_size;
+            if (nand && storage > nand)
+                goto fail;
+            ref = (NativeBlobReference){nand ? backend : NULL, storage, !nand};
+            reference = &ref;
+            len = native_device_referenced_size(d, reference);
+        }
         in = read_section(&r, d->base, len);
         if (!in || !(d == m->rtc ? stmp3770_rtc_load_state(STMP3770_RTC(d), in, len)
-                                 : native_device_load_state(d, in, len)))
+                                 : native_device_load_referenced(d, in, len, reference)))
             goto fail;
     }
     if (r.left || STMP3770_GPMI(m->gpmi)->storage_file_size != m->nand.length)

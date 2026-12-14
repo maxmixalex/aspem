@@ -57,7 +57,7 @@ modeled reset configuration and executes bounded guest CALL/JUMP operations.
 It is not a hardware secure-boot implementation. Exact ARM926 cache/MMU corner cases,
 Jazelle, execution of the original mask ROM, arbitrary stock applications,
 ECC8 NAND, arbitrary USB object formats, sound/serial host transport,
-advanced trace/exception-event functionality
+full data-access trace functionality
 remain unqualified or unimplemented. Original Rev 17818 HOME, power-cycle
 persistence, physical ECC4 NAND, both cold and normal-OS USB enumeration,
 suspend/resume, sustained HID object transfer and exact 16 KiB Program
@@ -75,7 +75,7 @@ for discovery, input, display capture, memory observation, PC breakpoints,
 virtual USB cable control, and the precise execution-budget contract.
 Masked register conditions and CPU data watchpoints are available. Stock HID
 catalog and Program read/export/import use independent native forks.
-Bounded actual instruction capture is available in Agent and Qt. The native
+Bounded instruction, architectural exception and mixed capture is available in Agent and Qt. The native
 CPU/MMU, scheduler, RAM/DFLPT and all 27 peripheral instance codecs are
 implemented, including GPMI media and page-buffer state. The machine-level
 container supports portable full-state snapshots.
@@ -110,6 +110,8 @@ aspem-cli --sram program.bin 99 --restore-state run.aspstate --json
 ```
 
 The output is a new, uncompressed file containing RAM, NAND and OCROM.
+Identical NAND media is stored only once; fully erased unbacked NAND is implicit.
+The v2 container also reads v1 files with the same model epoch.
 Keep it private; a digest detects corruption, not authenticity. It is
 intended for the same compatible model build. The resumed step budget
 counts additional slots. In-process checkpoints also remain available.

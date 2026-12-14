@@ -681,3 +681,40 @@ def test_trace_thumb_watchpoint_and_restore(executable: Path, tmp_path: Path) ->
         c.call("machine.restart")
         assert not c.call("debug.trace.info")["active"]
         assert c.call("debug.trace.read")["rows"] == []
+
+
+def test_exception_and_mixed_trace(executable: Path, tmp_path: Path) -> None:
+    image = tmp_path / "exception.bin"
+    # MOV R0,#0x60000000; LDR R1,[R0] -> external data abort.
+    image.write_bytes(bytes(32) + struct.pack("<II", 0xE3A00206, 0xE5901000))
+    with Calculator(image, executable=executable, kind="sram", entry=32) as c:
+        initial = c.call("machine.status")
+        for mode in ("unknown", True, ["mixed"]):
+            with pytest.raises(AgentError):
+                c.call("debug.trace.start", {"mode": mode})
+        assert c.call("machine.status") == initial
+        c.call("debug.trace.start", {"capacity": 4, "mode": "mixed"})
+        c.call("debug.breakpoint.add", {"address": 36})
+        assert c.run(2)["completed_slots"] == 1
+        assert [r["kind"] for r in c.call("debug.trace.read")["rows"]] == ["instruction"]
+        c.call("machine.step")
+        trace = c.call("debug.trace.read")
+        assert trace["info"] == {
+            "active": True,
+            "capacity": 4,
+            "count": 3,
+            "dropped": 0,
+            "mode": "mixed",
+        }
+        rows = trace["rows"]
+        assert [r["kind"] for r in rows] == ["instruction", "instruction", "exception"]
+        assert rows[-1]["exception"] == "data_abort"
+        assert rows[-1]["slot"] == rows[-2]["slot"] == 1
+        assert rows[-1]["pc"] == 36 and rows[-1]["vector"] == 16
+        assert rows[-1]["link"] == 44 and rows[-1]["fault_address"] == 0x60000000
+        assert rows[-1]["fault_status"] == 8
+        assert rows[-1]["next_cpsr"] & 31 == 0x17
+        c.call("machine.restart")
+        c.call("debug.trace.start", {"capacity": 2, "mode": "exception"})
+        c.run(2)
+        assert c.call("debug.trace.read")["rows"] == [rows[-1]]

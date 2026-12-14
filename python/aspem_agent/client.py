@@ -78,7 +78,7 @@ METHODS: dict[str, dict[str, Any]] = {
     "debug.watchpoint.remove": {"address": "uint32", "space?": "virtual|physical"},
     "debug.watchpoint.list": {},
     "debug.watchpoint.clear": {},
-    "debug.trace.start": {"capacity?": "uint:1..1024"},
+    "debug.trace.start": {"capacity?": "uint:1..1024", "mode?": "instruction|exception|mixed"},
     "debug.trace.stop": {},
     "debug.trace.clear": {},
     "debug.trace.info": {},
@@ -424,7 +424,12 @@ class Calculator:
                 raise AgentError("invalid_params", "Invalid watchpoint range or access")
             return self._native(f"wp-add {address} {space} {length} {access}")
         if method == "debug.trace.start":
-            return self._native(f"trace-start {_uint(params.get('capacity', 1024), 1024, 1)}")
+            mode = params.get("mode", "instruction")
+            if mode not in ("instruction", "exception", "mixed"):
+                raise AgentError("invalid_params", "Unknown trace mode")
+            return self._native(
+                f"trace-start {_uint(params.get('capacity', 1024), 1024, 1)} {mode}"
+            )
         if method == "debug.trace.read":
             return self._native(f"trace-read {_uint(params.get('limit', 128), 512, 1)}")
         if method == "power.battery":

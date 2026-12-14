@@ -76,18 +76,63 @@ class SessionControls {
     }
     static constexpr size_t max_trace_capacity = 1024;
     static constexpr size_t max_trace_read = 512;
+    enum class TraceMode : uint8_t { Instruction, Exception, Mixed };
+    static const char* trace_mode_name(TraceMode mode) {
+        switch (mode) {
+        case TraceMode::Exception:
+            return "exception";
+        case TraceMode::Mixed:
+            return "mixed";
+        default:
+            return "instruction";
+        }
+    }
+    static TraceMode parse_trace_mode(std::string_view mode) {
+        if (mode == "instruction")
+            return TraceMode::Instruction;
+        if (mode == "exception")
+            return TraceMode::Exception;
+        if (mode == "mixed")
+            return TraceMode::Mixed;
+        throw std::invalid_argument("Unknown trace mode");
+    }
+    static const char* exception_name(uint32_t offset) {
+        switch (offset) {
+        case 4:
+            return "undefined";
+        case 8:
+            return "svc";
+        case 0xc:
+            return "prefetch_abort";
+        case 0x10:
+            return "data_abort";
+        case 0x18:
+            return "irq";
+        case 0x1c:
+            return "fiq";
+        default:
+            return "unknown";
+        }
+    }
+    struct TraceRow {
+        bool is_exception{};
+        AspemTraceEntry instruction{};
+        AspemExceptionTraceEntry exception{};
+    };
     struct TraceInfo {
         bool active;
         size_t capacity, count;
         uint64_t dropped;
+        TraceMode mode;
     };
     TraceInfo trace_info() const {
-        return {trace_active_, trace_buffer_.size(), trace_count_, trace_dropped_};
+        return {trace_active_, trace_buffer_.size(), trace_count_, trace_dropped_, trace_mode_};
     }
-    void trace_start(size_t capacity) {
+    void trace_start(size_t capacity, TraceMode mode = TraceMode::Instruction) {
         if (!capacity || capacity > max_trace_capacity)
             throw std::invalid_argument("Trace capacity must be between 1 and 1024");
         trace_buffer_.assign(capacity, {});
+        trace_mode_ = mode;
         trace_clear();
         trace_active_ = true;
     }
@@ -98,11 +143,11 @@ class SessionControls {
         trace_next_ = trace_count_ = 0;
         trace_dropped_ = 0;
     }
-    std::vector<AspemTraceEntry> trace_read(size_t limit) const {
+    std::vector<TraceRow> trace_read(size_t limit) const {
         if (!limit || limit > max_trace_read)
             throw std::invalid_argument("Trace read limit must be between 1 and 512");
         const size_t count = std::min(limit, trace_count_);
-        std::vector<AspemTraceEntry> rows;
+        std::vector<TraceRow> rows;
         rows.reserve(count);
         if (count) {
             const size_t capacity = trace_buffer_.size();
@@ -348,10 +393,11 @@ class SessionControls {
                 honor_breakpoints && (!breakpoints_.empty() || !watchpoints_.empty());
             const bool ok =
                 trace_active_
-                    ? aspem_machine_run_traced(machine(), budget, breakpoints_.data(),
-                                               debug ? breakpoints_.size() : 0, &pc_hit,
-                                               watchpoints_.data(), debug ? watchpoints_.size() : 0,
-                                               &last_watch_, trace_sink, this)
+                    ? aspem_machine_run_event_trace(
+                          machine(), budget, breakpoints_.data(), debug ? breakpoints_.size() : 0,
+                          &pc_hit, watchpoints_.data(), debug ? watchpoints_.size() : 0,
+                          &last_watch_, trace_mode_ == TraceMode::Exception ? nullptr : trace_sink,
+                          trace_mode_ == TraceMode::Instruction ? nullptr : exception_sink, this)
                 : debug ? aspem_machine_run_debug(machine(), budget, breakpoints_.data(),
                                                   breakpoints_.size(), &pc_hit, watchpoints_.data(),
                                                   watchpoints_.size(), &last_watch_)
@@ -484,18 +530,24 @@ class SessionControls {
         battery_adc_ = inputs.battery_adc;
         battery_set_ = true; // A restored ADC is known, even if it equals the default.
     }
-    std::vector<AspemTraceEntry> trace_buffer_;
+    std::vector<TraceRow> trace_buffer_;
+    TraceMode trace_mode_ = TraceMode::Instruction;
     size_t trace_next_{}, trace_count_{};
     uint64_t trace_dropped_{};
     bool trace_active_{};
+    void append_trace(const TraceRow& row) {
+        trace_buffer_[trace_next_] = row;
+        trace_next_ = (trace_next_ + 1) % trace_buffer_.size();
+        if (trace_count_ < trace_buffer_.size())
+            ++trace_count_;
+        else if (trace_dropped_ != UINT64_MAX)
+            ++trace_dropped_;
+    }
     static void trace_sink(void* opaque, const AspemTraceEntry* entry) {
-        auto* self = static_cast<SessionControls*>(opaque);
-        self->trace_buffer_[self->trace_next_] = *entry;
-        self->trace_next_ = (self->trace_next_ + 1) % self->trace_buffer_.size();
-        if (self->trace_count_ < self->trace_buffer_.size())
-            ++self->trace_count_;
-        else if (self->trace_dropped_ != UINT64_MAX)
-            ++self->trace_dropped_;
+        static_cast<SessionControls*>(opaque)->append_trace({false, *entry, {}});
+    }
+    static void exception_sink(void* opaque, const AspemExceptionTraceEntry* entry) {
+        static_cast<SessionControls*>(opaque)->append_trace({true, {}, *entry});
     }
     struct Checkpoint {
         unsigned id;

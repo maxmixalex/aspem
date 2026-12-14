@@ -638,10 +638,11 @@ static void observe_instruction_fetch(void* opaque, uint32_t pc, uint32_t physic
     entry->cpsr = cpsr;
 }
 
-bool aspem_machine_run_traced(AspemMachine* m, uint64_t steps, const AspemBreakpoint* breakpoints,
-                              size_t count, bool* hit, const AspemWatchpoint* watches,
-                              size_t watch_count, AspemWatchHit* watch_hit, AspemTraceFn trace,
-                              void* opaque) {
+bool aspem_machine_run_event_trace(AspemMachine* m, uint64_t steps,
+                                   const AspemBreakpoint* breakpoints, size_t count, bool* hit,
+                                   const AspemWatchpoint* watches, size_t watch_count,
+                                   AspemWatchHit* watch_hit, AspemTraceFn trace,
+                                   AspemExceptionTraceFn exception, void* opaque) {
     if (hit)
         *hit = false;
     if (watch_hit)
@@ -720,6 +721,17 @@ bool aspem_machine_run_traced(AspemMachine* m, uint64_t steps, const AspemBreakp
                 m->cpu->observe_fetch = observe_instruction_fetch;
                 m->cpu->fetch_opaque = &entry;
             }
+            /* A CPU step enters at most one architectural exception. Only
+             * observe the committed result, so rolled-back diagnostics never
+             * appear as exceptions and no register/MMIO read is introduced. */
+            const o_cpu* cpu = &m->cpu->cpu;
+            uint64_t exceptions_before = 0;
+            AspemExceptionTraceEntry event;
+            if (exception) {
+                exceptions_before = cpu->exceptions;
+                event = (AspemExceptionTraceEntry){
+                    .slot = m->ticks, .time_ns = m->now, .pc = cpu->r[15], .cpsr = cpu->cpsr};
+            }
             bool step_ok = aspem_arm_step(m->cpu);
             if (trace) {
                 m->cpu->observe_fetch = NULL;
@@ -729,6 +741,21 @@ bool aspem_machine_run_traced(AspemMachine* m, uint64_t steps, const AspemBreakp
                     entry.step_ok = step_ok;
                     trace(opaque, &entry);
                 }
+            }
+            if (exception && step_ok && cpu->exceptions != exceptions_before) {
+                event.vector = cpu->r[15];
+                event.vector_offset =
+                    event.vector - ((cpu->control & (1u << 13)) ? 0xffff0000u : 0);
+                event.link = cpu->r[14];
+                event.next_cpsr = cpu->cpsr;
+                if (event.vector_offset == 0xc) {
+                    event.fault_status = cpu->ifsr;
+                    event.fault_address = event.pc;
+                } else if (event.vector_offset == 0x10) {
+                    event.fault_status = cpu->dfsr;
+                    event.fault_address = cpu->far;
+                }
+                exception(opaque, &event);
             }
             if (watch_count) {
                 m->cpu->observe_data = NULL;
@@ -757,6 +784,13 @@ bool aspem_machine_run_traced(AspemMachine* m, uint64_t steps, const AspemBreakp
             break;
     }
     return complete(m, ok);
+}
+bool aspem_machine_run_traced(AspemMachine* m, uint64_t steps, const AspemBreakpoint* breakpoints,
+                              size_t count, bool* hit, const AspemWatchpoint* watches,
+                              size_t watch_count, AspemWatchHit* watch_hit, AspemTraceFn trace,
+                              void* opaque) {
+    return aspem_machine_run_event_trace(m, steps, breakpoints, count, hit, watches, watch_count,
+                                         watch_hit, trace, NULL, opaque);
 }
 bool aspem_machine_run_debug(AspemMachine* m, uint64_t steps, const AspemBreakpoint* breakpoints,
                              size_t count, bool* hit, const AspemWatchpoint* watches,

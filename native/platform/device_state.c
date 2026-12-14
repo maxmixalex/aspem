@@ -134,14 +134,43 @@ size_t native_device_state_size(const DeviceState* d) {
     return size;
 }
 
-bool native_device_save_state(const DeviceState* d, uint8_t* bytes, size_t size) {
-    if (!d || !d->type || !bytes)
+static unsigned reference_encoding(const NativeBlobReference* ref) {
+    return !ref ? 1 : ref->erased ? 3 : 2;
+}
+size_t native_device_referenced_size(const DeviceState* d, const NativeBlobReference* ref) {
+    size_t full = native_device_state_size(d);
+    if (!full || !ref)
+        return full;
+    if (!d->type->state_blob_count || !ref->size || (!ref->erased && !ref->data) ||
+        ref->size != d->type->state_blobs[0].length(d) || ref->size > full)
+        return 0;
+    return full - ref->size;
+}
+bool native_device_blob_matches(const DeviceState* d, const NativeBlobReference* ref) {
+    if (!ref || !native_device_referenced_size(d, ref))
         return false;
-    size_t expected = native_device_state_size(d);
+    const uint8_t* data = blob_data(d, &d->type->state_blobs[0]);
+    if (!ref->erased)
+        return memcmp(data, ref->data, ref->size) == 0;
+    uint8_t erased[4096];
+    memset(erased, 0xff, sizeof(erased));
+    for (size_t offset = 0; offset < ref->size;) {
+        size_t chunk = MIN(sizeof(erased), ref->size - offset);
+        if (memcmp(data + offset, erased, chunk))
+            return false;
+        offset += chunk;
+    }
+    return true;
+}
+bool native_device_save_referenced(const DeviceState* d, uint8_t* bytes, size_t size,
+                                   const NativeBlobReference* ref) {
+    if (!d || !d->type || !bytes || (ref && !native_device_blob_matches(d, ref)))
+        return false;
+    size_t expected = native_device_referenced_size(d, ref);
     if (!expected || size != expected || size > UINT32_MAX)
         return false;
     memcpy(bytes, magic, sizeof(magic));
-    stl_le_p(bytes + 8, 1);
+    stl_le_p(bytes + 8, reference_encoding(ref));
     stl_le_p(bytes + 12, (uint32_t)size);
     stl_le_p(bytes + 16, d->base);
     stl_le_p(bytes + 20, d->type->state_version);
@@ -169,6 +198,8 @@ bool native_device_save_state(const DeviceState* d, uint8_t* bytes, size_t size)
         size_t len = b->length(d);
         stl_le_p(out, (uint32_t)len);
         out += 4;
+        if (i == 0 && ref)
+            continue;
         if (len)
             memcpy(out, blob_data(d, b), len);
         out += len;
@@ -176,12 +207,16 @@ bool native_device_save_state(const DeviceState* d, uint8_t* bytes, size_t size)
     return out == bytes + size;
 }
 
-bool native_device_load_state(DeviceState* d, const uint8_t* bytes, size_t size) {
+bool native_device_save_state(const DeviceState* d, uint8_t* bytes, size_t size) {
+    return native_device_save_referenced(d, bytes, size, NULL);
+}
+bool native_device_load_referenced(DeviceState* d, const uint8_t* bytes, size_t size,
+                                   const NativeBlobReference* ref) {
     if (!d || !d->type || !bytes)
         return false;
-    size_t expected = native_device_state_size(d);
+    size_t expected = native_device_referenced_size(d, ref);
     if (!expected || size != expected || memcmp(bytes, magic, sizeof(magic)) ||
-        ldl_le_p(bytes + 8) != 1 || ldl_le_p(bytes + 12) != size ||
+        ldl_le_p(bytes + 8) != reference_encoding(ref) || ldl_le_p(bytes + 12) != size ||
         ldl_le_p(bytes + 16) != d->base || ldl_le_p(bytes + 20) != d->type->state_version ||
         ldl_le_p(bytes + 24) != d->type->state_field_count || ldl_le_p(bytes + 28) != d->bank_count)
         return false;
@@ -228,7 +263,7 @@ bool native_device_load_state(DeviceState* d, const uint8_t* bytes, size_t size)
             ok = false;
             break;
         }
-        in += 4 + len;
+        in += 4 + ((i == 0 && ref) ? 0 : len);
     }
     ok = ok && in == bytes + size &&
          (!d->type->validate_state || d->type->validate_state(scratch)) &&
@@ -245,6 +280,13 @@ bool native_device_load_state(DeviceState* d, const uint8_t* bytes, size_t size)
             const NativeStateBlob* b = &d->type->state_blobs[i];
             size_t len = b->length(d);
             in += 4;
+            if (i == 0 && ref) {
+                if (ref->erased)
+                    memset(blob_data(d, b), 0xff, len);
+                else
+                    memcpy(blob_data(d, b), ref->data, len);
+                continue;
+            }
             if (len)
                 memcpy(blob_data(d, b), in, len);
             in += len;
@@ -252,4 +294,8 @@ bool native_device_load_state(DeviceState* d, const uint8_t* bytes, size_t size)
     }
     free(scratch);
     return ok;
+}
+
+bool native_device_load_state(DeviceState* d, const uint8_t* bytes, size_t size) {
+    return native_device_load_referenced(d, bytes, size, NULL);
 }

@@ -78,9 +78,9 @@ than leaving an ambiguously running request.
 | `debug.watchpoint.add` | `address`, `length`, `access`, optional `space` | Add or replace CPU data range; returns range list |
 | `debug.watchpoint.remove` | `address`, optional `space` | Remove matching range; returns range list |
 | `debug.watchpoint.list`, `.clear` | none | Range list / empty list |
-| `debug.trace.start` | optional `capacity` (1..1024) | Enable and reset trace ring; return info |
+| `debug.trace.start` | optional `capacity` (1..1024), `mode` (instruction/exception/mixed) | Enable and reset trace ring; return info |
 | `debug.trace.stop`, `.clear`, `.info` | none | Stop, clear, or inspect bounded trace |
-| `debug.trace.read` | optional `limit` (1..512) | Latest actual instruction records |
+| `debug.trace.read` | optional `limit` (1..512) | Latest captured instruction/exception records |
 | `usb.connect`, `usb.disconnect` | none | Virtual cable state only |
 | `power.battery` | `adc` (0–4095) | Raw virtual battery ADC input, not a percentage |
 | `storage.export_nand` | `path` | Export current virtual NAND to a new local file; byte count |
@@ -211,7 +211,7 @@ Checkpoints and live forks retain the watchpoint list, not stale last-hit
 display metadata. Cold restart clears the list. Watchpoint setup and
 inspection do not advance guest time.
 
-## Bounded instruction capture
+## Bounded instruction and exception capture
 
 The native debugger records actual successful ARM/Thumb instruction
 fetches and the corresponding CPU-step outcome. It does not re-read
@@ -219,7 +219,8 @@ instruction memory or rely on a sampled PC. The trace buffer is host
 debug metadata, not guest state.
 
 - `debug.trace.start`: optional capacity 1..1024 (default 1024); resets
-  the ring and enables capture.
+  the ring and enables capture. Optional mode is `instruction` (default),
+  `exception`, or `mixed`. The default mode retains the original response shape.
 - `debug.trace.stop`: stops capture while retaining rows.
 - `debug.trace.clear`: clears rows and overwrite count, keeping the
   current capture-enable state.
@@ -235,6 +236,19 @@ A successful step need not mean an instruction retired without a guest
 exception. An instruction whose fetch succeeds but CPU step fails is
 retained with step_ok false. IRQ-only, sleep, powered-off and failed-fetch
 slots produce no instruction row.
+
+Exception capture records committed architectural exception entries, not
+IRQ line transitions or host diagnostic failures. Each exception row has
+`kind: "exception"`, `exception` (undefined, svc, prefetch_abort,
+data_abort, irq or fiq), `slot`, `time_ns`, pre-entry `pc` and `cpsr`,
+the absolute `vector`, banked return `link`, and `next_cpsr`.
+Abort rows also contain the raw CP15 `fault_status` and `fault_address`
+(faulting PC for prefetch, DFAR for data). IRQ/FIQ-only and failed-fetch
+exception slots are represented without fictitious instruction records.
+Mixed capture tags instruction rows with `kind: "instruction"` and
+emits the instruction before its exception at the same slot. In
+non-default modes, info includes the mode; capacity counts both kinds.
+The Qt Execution trace dock offers the same three modes.
 
 Capture is independent of PC breakpoints and data watchpoints: it
 includes the instruction triggering an after-slot watchpoint but not
@@ -272,7 +286,9 @@ remain session-local, and trace capture/history and last watch hit clear.
 A new process starts with no debugger conditions or checkpoints.
 Faulted machines cannot be saved or restored by the interactive frontends.
 A rejected file leaves the active guest state and debugger untouched.
-The file is private, uncompressed, and created exclusively. Its digest is
+The file is private, uncompressed, and created exclusively. Identical media
+is deduplicated in native container v2; v1 remains readable within the same
+model epoch. Its digest is
 not authentication; only restore locally trusted files. For desktop use,
 open the matching calculator and use File → Restore machine state.
 Hardware → Release all guest keys clears held inputs restored from a file.
