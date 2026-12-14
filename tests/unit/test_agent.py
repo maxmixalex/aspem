@@ -63,6 +63,53 @@ def test_session_breakpoints_and_observation(program: Path, executable: Path) ->
         assert c.run(0)["completed_slots"] == 0
 
 
+def test_passive_system_inspector(program: Path, executable: Path, tmp_path: Path) -> None:
+    with Calculator(program, executable=executable, kind="sram") as c:
+        c.run(3)
+        before = c.call("machine.status")
+        cpu = c.call("debug.cpu")
+        assert cpu["mode"] == "svc" and cpu["registers"] == before["cpu"]["registers"]
+        assert {b["mode"] for b in cpu["banks"]} == {"usr", "fiq", "irq", "svc", "abt", "und"}
+        assert cpu["cp15"]["control"] == before["cpu"]["control"] and cpu["tlb"] == []
+        assert c.call("debug.translate", {"address": 0x80080000}) == {
+            "address": 0x80080000,
+            "mva": 0x80080000,
+            "access": "read",
+            "privilege": "privileged",
+            "status": "ok",
+            "source": "identity",
+            "physical_address": 0x80080000,
+            "fault_status": None,
+            "table_address": None,
+            "tlb_slot": None,
+        }
+        devices = c.call("debug.peripherals")
+        assert len(devices) == 27 and len({d["base"] for d in devices}) == 27
+        assert sum(d["field_count"] > 0 for d in devices) == 8
+        first = tmp_path / "before.aspstate"
+        second = tmp_path / "after.aspstate"
+        c.call("snapshot.save", {"path": str(first)})
+        for d in devices:
+            fields = c.call("debug.peripheral", {"base": d["base"]})
+            assert fields["name"] == d["name"] and len(fields["fields"]) == d["field_count"]
+        usb = c.call("debug.peripheral", {"base": 0x80080000})["fields"]
+        assert usb["CLOCK_GATED"] == 1 and usb["HOST_CONNECTED"] == 0
+        for params in (
+            {"address": -1},
+            {"address": 0, "access": "execute"},
+            {"address": 0, "privilege": "sys"},
+        ):
+            with pytest.raises(AgentError):
+                c.call("debug.translate", params)
+        with pytest.raises(AgentError):
+            c.call("debug.peripheral", {"base": 0x1234})
+        assert c.call("machine.status") == before
+        c.call("snapshot.save", {"path": str(second)})
+        assert first.read_bytes() == second.read_bytes()
+        c.call("usb.connect")
+        assert c.call("debug.peripheral", {"base": 0x80080000})["fields"]["HOST_CONNECTED"] == 1
+
+
 def test_checkpoint_branching_and_display_digest(program: Path, executable: Path) -> None:
     with Calculator(program, executable=executable, kind="sram") as c:
         assert c.call("checkpoint.list") == []

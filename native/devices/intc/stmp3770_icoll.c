@@ -140,6 +140,9 @@ struct STMP3770ICOLLState {
     ptimer_state* multicycle_timer;
 };
 
+uint64_t stmp3770_icoll_raw_status(const STMP3770ICOLLState* s) {
+    return s->raw_status;
+}
 void stmp3770_icoll_set_hclk_rate(void* opaque, uint32_t hclk_hz) {
     STMP3770ICOLLState* s = STMP3770_ICOLL(opaque);
 

@@ -175,6 +175,104 @@ class AgentSession : private SessionControls {
         out << "]}";
         return out.str();
     }
+    std::string cpu_inspection_json() const {
+        AspemDebugCpu view{};
+        if (!aspem_machine_inspect_cpu(machine(), &view))
+            throw std::runtime_error("CPU inspection unavailable");
+        const auto& c = view.cpu;
+        std::ostringstream out;
+        out << std::boolalpha << "{\"mode\":" << quote(cpu_mode_name(c.cpsr))
+            << ",\"cpsr\":" << c.cpsr << ",\"registers\":[";
+        for (unsigned i = 0; i < 16; ++i)
+            out << (i ? "," : "") << c.registers[i];
+        out << "],\"cp15\":{\"control\":" << c.control << ",\"ttb\":" << c.ttb
+            << ",\"dacr\":" << c.domain << ",\"dfsr\":" << c.dfsr << ",\"ifsr\":" << c.ifsr
+            << ",\"far\":" << c.far << ",\"pid\":" << c.pid << ",\"lockdown\":" << view.lockdown
+            << "},\"banks\":[";
+        for (size_t i = 0; i < ASPEM_DEBUG_BANK_COUNT; ++i) {
+            const auto& b = view.banks[i];
+            out << (i ? "," : "") << "{\"mode\":" << quote(cpu_mode_name(b.mode))
+                << ",\"r8_r14\":[";
+            for (size_t j = 0; j < 7; ++j)
+                out << (j ? "," : "") << b.r8_r14[j];
+            out << "],\"spsr\":" << (b.has_spsr ? std::to_string(b.spsr) : "null") << '}';
+        }
+        out << "],\"tlb\":[";
+        for (size_t i = 0; i < view.tlb_count; ++i) {
+            const auto& e = view.tlb[i];
+            out << (i ? "," : "") << "{\"slot\":" << e.slot
+                << ",\"virtual_base\":" << e.virtual_base
+                << ",\"physical_base\":" << e.physical_base << ",\"size\":" << e.mask + 1u
+                << ",\"ap\":" << e.ap << ",\"domain\":" << e.domain
+                << ",\"preserved\":" << e.preserved << '}';
+        }
+        out << "],\"next_victim\":" << view.next_victim << '}';
+        return out.str();
+    }
+    std::string translate_json(uint32_t address, std::string_view access,
+                               std::string_view privilege) const {
+        if (access != "read" && access != "write" && access != "fetch")
+            throw std::invalid_argument("Unknown translation access");
+        if (privilege != "current" && privilege != "user" && privilege != "privileged")
+            throw std::invalid_argument("Unknown translation privilege");
+        AspemArmState cpu{};
+        aspem_machine_state(machine(), &cpu);
+        bool user = privilege == "user" || (privilege == "current" && (cpu.cpsr & 31u) == 0x10);
+        AspemDebugTranslation t{};
+        if (!aspem_machine_inspect_translation(machine(), address,
+                                               access == "fetch"   ? 2u
+                                               : access == "write" ? 1u
+                                                                   : 0u,
+                                               user, &t))
+            throw std::runtime_error("Translation inspection unavailable");
+        std::ostringstream out;
+        out << "{\"address\":" << t.address << ",\"mva\":" << t.mva
+            << ",\"access\":" << quote(access)
+            << ",\"privilege\":" << quote(user ? "user" : "privileged")
+            << ",\"status\":" << quote(translation_status_name(t.status))
+            << ",\"source\":" << quote(translation_source_name(t.source))
+            << ",\"physical_address\":"
+            << (t.status == ASPEM_TRANSLATION_OK ? std::to_string(t.physical) : "null")
+            << ",\"fault_status\":"
+            << (t.status == ASPEM_TRANSLATION_FAULT ? std::to_string(t.fault_status) : "null")
+            << ",\"table_address\":"
+            << (t.status == ASPEM_TRANSLATION_TABLE_UNAVAILABLE ? std::to_string(t.table_address)
+                                                                : "null")
+            << ",\"tlb_slot\":" << (t.tlb_slot >= 0 ? std::to_string(t.tlb_slot) : "null") << '}';
+        return out.str();
+    }
+    std::string devices_json() const {
+        std::array<AspemDebugDevice, 40> devices{};
+        const auto n = aspem_machine_inspect_devices(machine(), devices.data(), devices.size());
+        std::ostringstream out;
+        out << '[';
+        for (size_t i = 0; i < std::min(n, devices.size()); ++i) {
+            const auto& d = devices[i];
+            out << (i ? "," : "") << "{\"base\":" << d.base << ",\"size\":" << d.size
+                << ",\"name\":" << quote(d.name) << ",\"field_count\":"
+                << aspem_machine_inspect_fields(machine(), d.base, nullptr, 0) << '}';
+        }
+        out << ']';
+        return out.str();
+    }
+    std::string device_fields_json(uint32_t base) const {
+        std::array<AspemDebugDevice, 40> devices{};
+        const auto n = aspem_machine_inspect_devices(machine(), devices.data(), devices.size());
+        const auto end = devices.begin() + std::min(n, devices.size());
+        const auto d =
+            std::find_if(devices.begin(), end, [base](const auto& v) { return v.base == base; });
+        if (d == end)
+            throw std::invalid_argument("Unknown peripheral base");
+        std::array<AspemDebugField, 64> fields{};
+        const auto count =
+            aspem_machine_inspect_fields(machine(), base, fields.data(), fields.size());
+        std::ostringstream out;
+        out << "{\"base\":" << base << ",\"name\":" << quote(d->name) << ",\"fields\":{";
+        for (size_t i = 0; i < std::min(count, fields.size()); ++i)
+            out << (i ? "," : "") << quote(fields[i].name) << ':' << fields[i].value;
+        out << "}}";
+        return out.str();
+    }
     static std::string watch_hit_json(const AspemWatchHit& hit) {
         if (!hit.hit)
             return {};
@@ -422,6 +520,23 @@ class AgentSession : private SessionControls {
                           ",\"breakpoint\":" + (row.breakpoint ? "true" : "false") + '}';
             }
             return result + "]}";
+        }
+        if (op == "inspect-cpu") {
+            arity(0);
+            return cpu_inspection_json();
+        }
+        if (op == "translate") {
+            arity(3);
+            return translate_json(static_cast<uint32_t>(number(args[1], UINT32_MAX)), args[2],
+                                  args[3]);
+        }
+        if (op == "devices") {
+            arity(0);
+            return devices_json();
+        }
+        if (op == "device-fields") {
+            arity(1);
+            return device_fields_json(static_cast<uint32_t>(number(args[1], UINT32_MAX)));
         }
         if (op == "peek") {
             arity(2);

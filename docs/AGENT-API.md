@@ -70,6 +70,10 @@ than leaving an ambiguously running request.
 | `snapshot.save` | `path` | Save private machine state to a new local ASPFILE1 file; return unchanged session state |
 | `snapshot.restore` | `path` | Restore compatible private state into the current session; return restored state |
 | `memory.read` | `address`, `count` (1–4096) | Hex physical backing bytes; no MMIO side effects |
+| `debug.cpu` | none | Inspect ARM register banks, CP15 and valid TLB entries |
+| `debug.translate` | `address`, optional `access` (read/write/fetch), `privilege` (current/user/privileged) | Preview one virtual-address translation |
+| `debug.peripherals` | none | Enumerate realized peripheral MMIO bases and available field counts |
+| `debug.peripheral` | `base` | Read named passive diagnostic fields of a realized peripheral |
 | `debug.disassemble` | optional `address` (default PC), `count` (1–128), `mode` (`auto`, `arm`, `thumb`), `space` (`virtual`, `physical`) | Read-only ARM/Thumb instruction preview with raw opcodes and address/PC/breakpoint markers |
 | `debug.breakpoint.add` | `address`, optional `condition` | Set or replace a PC breakpoint; returns sorted address list |
 | `debug.breakpoint.remove` | `address` | Remove PC breakpoint; returns sorted address list |
@@ -388,3 +392,37 @@ its directory entry being present, whereas normal OFF/ON preserved 16 KiB
 exactly. Runtime readback is not proof of durable storage. The desktop exposes
 the same new-Program transaction. Delete, other object import/export and
 direct physical USB are not implemented here.
+
+
+## Passive system inspection
+
+`debug.cpu` returns the current mode, CPSR, sixteen active registers,
+CP15 control/TTB/DACR/DFSR/IFSR/FAR/PID/lockdown, six effective register
+banks (USR/SYS share one bank), and valid TLB entries in model search
+order. Bank rows contain R8–R14 and SPSR (null for USR/SYS). TLB rows
+identify slot, virtual and physical bases, byte size, AP, domain and
+preserved flag. The normal replacement victim index is also reported.
+The active bank is observed rather than reading stale inactive storage.
+
+`debug.translate` accepts one 32-bit virtual address and defaults to
+read access in the current CPU privilege mode. It applies FCSE and
+current MMU permissions on a temporary CPU copy. Results include VA,
+MVA, effective privilege, status and source (identity, tlb or walk).
+A successful result has a physical_address; a protection or descriptor
+fault has raw fault_status. If a descriptor cannot be read passively,
+status is table_unavailable and table_address identifies the missing
+backing. Unsupported endian mode is explicitly rejected by status.
+A translation result is not a real memory access, alignment test or
+proof that a physical target responds.
+
+`debug.peripherals` lists every realized device by MMIO base, byte
+size, model name and field_count. `debug.peripheral` returns the
+selected device's named numeric fields (including 64-bit counters).
+The initial eight detailed views are ICOLL, CLKCTRL, APBH, APBX,
+GPMI, LCDIF, USB PHY and USBCTRL. Other realized devices return an
+empty field map rather than synthesized register values. Fields marked
+LATCH and internal progress/gate fields are model diagnostics, not
+architectural MMIO read values. The views do not perform MMIO reads,
+advance time, acknowledge interrupts, pop FIFOs or modify live TLBs.
+Qt exposes the same views under CPU and memory → System inspector,
+with explicit translation preview and refresh while paused.

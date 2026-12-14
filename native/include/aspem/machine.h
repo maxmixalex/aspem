@@ -129,6 +129,66 @@ bool aspem_machine_run_event_trace(AspemMachine* machine, uint64_t steps,
                                    const AspemWatchpoint* watches, size_t watch_count,
                                    AspemWatchHit* watch_hit, AspemTraceFn trace,
                                    AspemExceptionTraceFn exception, void* opaque);
+/* Passive CPU inspection. USR and SYS share one bank (mode 0x10).
+ * R8-R14 are the effective registers of each bank, including active values.
+ * Only valid TLB entries are returned, in hardware-model search order. */
+#define ASPEM_DEBUG_BANK_COUNT 6u
+#define ASPEM_DEBUG_TLB_COUNT 72u
+typedef struct {
+    uint32_t mode, r8_r14[7], spsr;
+    bool has_spsr;
+} AspemDebugBank;
+typedef struct {
+    uint32_t slot, virtual_base, physical_base, mask, ap, domain;
+    bool preserved;
+} AspemDebugTlb;
+typedef struct {
+    AspemArmState cpu;
+    AspemDebugBank banks[ASPEM_DEBUG_BANK_COUNT];
+    AspemDebugTlb tlb[ASPEM_DEBUG_TLB_COUNT];
+    size_t tlb_count;
+    uint32_t lockdown, next_victim;
+} AspemDebugCpu;
+bool aspem_machine_inspect_cpu(const AspemMachine* machine, AspemDebugCpu* state);
+/* Preview a single virtual-address translation without a real bus access.
+ * Fault is an MMU protection/descriptor fault, not a host inspection failure.
+ * TABLE_UNAVAILABLE means the passive walker could not inspect a descriptor.
+ * A successful translation does not imply the target physical bus responds. */
+typedef enum { // NOLINT(performance-enum-size)
+    ASPEM_TRANSLATION_OK,
+    ASPEM_TRANSLATION_FAULT,
+    ASPEM_TRANSLATION_TABLE_UNAVAILABLE,
+    ASPEM_TRANSLATION_UNSUPPORTED_ENDIAN
+} AspemTranslationStatus;
+typedef enum { // NOLINT(performance-enum-size)
+    ASPEM_TRANSLATION_IDENTITY,
+    ASPEM_TRANSLATION_TLB,
+    ASPEM_TRANSLATION_WALK
+} AspemTranslationSource;
+typedef struct {
+    AspemTranslationStatus status;
+    AspemTranslationSource source;
+    uint32_t address, mva, physical, fault_status, table_address;
+    int32_t tlb_slot; /* -1 when there was no cached match. */
+} AspemDebugTranslation;
+/* access: 0 read, 1 write, 2 instruction fetch. user selects privilege. */
+bool aspem_machine_inspect_translation(const AspemMachine* machine, uint32_t address,
+                                       unsigned access, bool user, AspemDebugTranslation* result);
+/* Device inventory and selected passive, named diagnostic fields (not MMIO
+ * reads). Names refer to static strings owned by the library. A return count
+ * larger than capacity indicates truncation; zero means no field view yet. */
+typedef struct {
+    uint32_t base, size;
+    const char* name;
+} AspemDebugDevice;
+typedef struct {
+    const char* name;
+    uint64_t value;
+} AspemDebugField;
+size_t aspem_machine_inspect_devices(const AspemMachine* machine, AspemDebugDevice* devices,
+                                     size_t capacity);
+size_t aspem_machine_inspect_fields(const AspemMachine* machine, uint32_t base,
+                                    AspemDebugField* fields, size_t capacity);
 /* Read one aligned ARM (4-byte) or Thumb (2-byte) instruction from guest
  * backing memory. Virtual inspection uses current fetch permissions and TLB,
  * but never mutates the live CPU, TLB, peripheral registers or scheduler. */

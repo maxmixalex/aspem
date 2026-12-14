@@ -74,6 +74,48 @@ class SessionControls {
         watchpoints_.clear();
         last_watch_ = {};
     }
+    static const char* cpu_mode_name(uint32_t mode) {
+        switch (mode & 31u) {
+        case 0x10:
+            return "usr";
+        case 0x11:
+            return "fiq";
+        case 0x12:
+            return "irq";
+        case 0x13:
+            return "svc";
+        case 0x17:
+            return "abt";
+        case 0x1b:
+            return "und";
+        case 0x1f:
+            return "sys";
+        default:
+            return "unknown";
+        }
+    }
+    static const char* translation_status_name(AspemTranslationStatus status) {
+        switch (status) {
+        case ASPEM_TRANSLATION_OK:
+            return "ok";
+        case ASPEM_TRANSLATION_FAULT:
+            return "fault";
+        case ASPEM_TRANSLATION_TABLE_UNAVAILABLE:
+            return "table_unavailable";
+        default:
+            return "unsupported_endian";
+        }
+    }
+    static const char* translation_source_name(AspemTranslationSource source) {
+        switch (source) {
+        case ASPEM_TRANSLATION_IDENTITY:
+            return "identity";
+        case ASPEM_TRANSLATION_TLB:
+            return "tlb";
+        default:
+            return "walk";
+        }
+    }
     static constexpr size_t max_trace_capacity = 1024;
     static constexpr size_t max_trace_read = 512;
     enum class TraceMode : uint8_t { Instruction, Exception, Mixed };

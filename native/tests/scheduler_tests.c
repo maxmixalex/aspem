@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "machine_internal.h"
+#include "../arm/internal.h"
 #include "device_state.h"
 #include "hw/audio/stmp3770_audio.h"
 #include "hw/block/stmp3770_gpmi.h"
@@ -63,6 +64,84 @@ static void destroy(Fixture* f) {
         timer_free(f->m->timers);
     native_leave(f->m);
     free(f->m);
+}
+static void test_passive_system_inspector(void) {
+    NativeMachine* m = aspem_machine_create(NULL);
+    check(m != NULL, "inspection fixture");
+    o_cpu* cpu = &m->cpu->cpu;
+    cpu->r[8] = 0x88;
+    cpu->r[13] = 0x1300;
+    cpu->r[14] = 0x1400;
+    *o_spsr(cpu) = 0x60000010;
+    o_set_cpsr(cpu, O_FIQ | O_I | O_F);
+    cpu->r[8] = 0xf8;
+    cpu->r[13] = 0xf13;
+    cpu->r[14] = 0xf14;
+    *o_spsr(cpu) = 0x10;
+    AspemDebugCpu view;
+    check(aspem_machine_inspect_cpu(m, &view), "inspect all CPU banks");
+    check(view.banks[1].r8_r14[0] == 0xf8 && view.banks[1].r8_r14[5] == 0xf13 &&
+              view.banks[1].spsr == 0x10 && view.banks[3].r8_r14[0] == 0x88 &&
+              view.banks[3].r8_r14[5] == 0x1300 && view.banks[3].spsr == 0x60000010 &&
+              !view.banks[0].has_spsr,
+          "live FIQ and inactive SVC banks plus shared USR register semantics");
+    cpu->control |= 1u;
+    cpu->ttb = 0x4000;
+    cpu->domain = 1; // domain 0 client
+    cpu->pid = 0x04000000;
+    check(aspem_machine_write(m, 0x4000 + 0x40 * 4, 4, 0x00100412), "FCSE/AP1 section");
+    AspemDebugTranslation t;
+    check(aspem_machine_inspect_translation(m, 0x123, 0, false, &t) &&
+              t.status == ASPEM_TRANSLATION_OK && t.source == ASPEM_TRANSLATION_WALK &&
+              t.mva == 0x04000123 && t.physical == 0x00100123,
+          "FCSE-aware passive privileged translation");
+    check(aspem_machine_inspect_translation(m, 0x123, 1, true, &t) &&
+              t.status == ASPEM_TRANSLATION_FAULT && t.fault_status == 13,
+          "user protection fault reported without entry");
+    check(aspem_machine_inspect_cpu(m, &view) && view.tlb_count == 0,
+          "inspection did not fill TLB");
+    uint32_t pa = 0;
+    check(o_translate(m->cpu, 0x123, false, false, false, &pa), "populate real cached translation");
+    check(aspem_machine_write(m, 0x4000 + 0x40 * 4, 4, 0x00200412), "change backing descriptor");
+    check(aspem_machine_inspect_translation(m, 0x123, 0, false, &t) &&
+              t.source == ASPEM_TRANSLATION_TLB && t.physical == 0x00100123 && t.tlb_slot >= 0,
+          "live cached mapping wins over changed descriptor");
+    check(aspem_machine_inspect_cpu(m, &view) && view.tlb_count == 1 &&
+              view.tlb[0].physical_base == 0x00100000 && view.tlb[0].ap == 1,
+          "inspect exact valid TLB entry");
+    cpu->ttb = 0x80080000;
+    check(aspem_machine_inspect_translation(m, 0x10000123, 2, false, &t) &&
+              t.status == ASPEM_TRANSLATION_TABLE_UNAVAILABLE && t.table_address == 0x80080400,
+          "MMIO page table is unavailable, not a fabricated guest fault");
+    cpu->ttb = 0x4000;
+    check(aspem_machine_inspect_translation(m, 0x10000123, 2, false, &t) &&
+              t.status == ASPEM_TRANSLATION_FAULT && t.fault_status == 5,
+          "actual invalid descriptor reported as fault");
+    const size_t length = aspem_machine_snapshot_size(m);
+    uint8_t* before = malloc(length);
+    uint8_t* after = malloc(length);
+    check(before && after && aspem_machine_snapshot_save(m, before, length),
+          "save passive baseline");
+    AspemDebugDevice devices[40];
+    check(aspem_machine_inspect_devices(m, devices, ARRAY_SIZE(devices)) == 27,
+          "inventory of every realized peripheral");
+    unsigned supported = 0;
+    for (unsigned i = 0; i < 27; ++i) {
+        AspemDebugField fields[64];
+        size_t n = aspem_machine_inspect_fields(m, devices[i].base, fields, ARRAY_SIZE(fields));
+        check(n <= ARRAY_SIZE(fields), "bounded peripheral field count");
+        supported += n != 0;
+        for (size_t j = 0; j < n; ++j)
+            check(fields[j].name && fields[j].name[0], "named diagnostic field");
+    }
+    check(supported == 8, "eight passive peripheral views");
+    check(aspem_machine_inspect_cpu(m, &view) &&
+              aspem_machine_inspect_translation(m, 0x10000123, 2, false, &t) &&
+              aspem_machine_snapshot_save(m, after, length) && !memcmp(before, after, length),
+          "all inspector operations leave canonical machine state byte-identical");
+    free(before);
+    free(after);
+    aspem_machine_destroy(m);
 }
 static void test_soc_scheduler(void) {
     NativeMachine* a = aspem_machine_create(NULL);
@@ -866,6 +945,7 @@ int main(void) {
     free(bad);
     destroy(&a);
     destroy(&b);
+    test_passive_system_inspector();
     test_soc_scheduler();
     test_memory_and_rtc_components();
     test_portable_device_components();

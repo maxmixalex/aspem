@@ -18,7 +18,7 @@ until the desktop is complete.
 
 | Milestone | Current state | Completion target |
 | --- | --- | --- |
-| Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction/exception capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Data trace events, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
+| Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction/exception capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Data trace events, broader register/peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
 | Portable snapshots | Native forks, immutable in-memory checkpoints and launch-bound full-machine disk states shared by CLI, Agent and Qt; synthetic and Rev 17818 cross-process continuation, exact media deduplication | Further load/save performance, and optional session metadata. Preserve transactional restore. |
 | Desktop and Agent | Qt persistent per-preset calculator/developer layouts, recent calculator configurations, native keypad feedback, debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, one built-in HP 39gII panel and responsive workbench. Structured automation, no frontend-specific emulator. |
 | Guest storage | Stock HID catalog, exact Program read/export and verified new Program import via independent forks | Expand confirmed object formats and management operations through the guest protocol; verify data across normal OFF/ON and export. |
@@ -437,3 +437,19 @@ bytes; independent old/new continuations agree on CPU state, LCD and
 the complete captured exception sequence. Focus next on passive register
 and peripheral inspection, data-access tracing and desktop resource
 management, alongside actual hardware fidelity.
+
+
+## Passive CPU, MMU and peripheral inspection
+
+Agent and Qt share native read-only CPU banks, CP15, TLB, privilege-aware
+translation preview and realized-device inventory. Eight initial
+peripheral views provide 166 fields, including DMA channel progress,
+USB clock sources, NAND operation counters and LCD panel state. The
+remaining realized devices are listed without pretending to expose
+unimplemented fields. A native test compares complete canonical
+snapshots before and after inspecting all devices, CPU and translation.
+The private Rev 17818 compact state restored with 54 valid TLB entries;
+its PC translation matched instruction inspection, every device was
+enumerated without changing the state or LCD, and execution continued
+for a further million slots. Continue with full data-access capture,
+broader peripheral views and desktop resource/instance management.

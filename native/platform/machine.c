@@ -837,10 +837,181 @@ bool aspem_machine_peek(const AspemMachine* m, uint32_t address, uint8_t* data, 
     }
     return false;
 }
+bool aspem_machine_inspect_cpu(const AspemMachine* m, AspemDebugCpu* state) {
+    if (!m || !state)
+        return false;
+    memset(state, 0, sizeof(*state));
+    aspem_arm_state(m->cpu, &state->cpu);
+    const uint32_t modes[] = {O_USR, O_FIQ, O_IRQ, O_SVC, O_ABT, O_UND};
+    for (unsigned i = 0; i < ASPEM_DEBUG_BANK_COUNT; ++i) {
+        o_cpu view = m->cpu->cpu;
+        o_set_cpsr(&view, (view.cpsr & ~31u) | modes[i]);
+        AspemDebugBank* bank = &state->banks[i];
+        bank->mode = modes[i];
+        memcpy(bank->r8_r14, &view.r[8], sizeof(bank->r8_r14));
+        const uint32_t* spsr = o_spsr(&view);
+        bank->has_spsr = spsr != NULL;
+        bank->spsr = spsr ? *spsr : 0;
+    }
+    _Static_assert(O_TLB_ENTRIES == ASPEM_DEBUG_TLB_COUNT, "debug TLB capacity");
+    for (unsigned i = 0; i < O_TLB_ENTRIES; ++i) {
+        const o_tlb_entry* e = &m->cpu->tlb.entry[i];
+        if (e->valid)
+            state->tlb[state->tlb_count++] = (AspemDebugTlb){
+                i, e->virtual_base, e->physical_base, e->mask, e->ap, e->domain, e->preserved};
+    }
+    state->lockdown = m->cpu->tlb.lockdown;
+    state->next_victim = m->cpu->tlb.next_victim;
+    return true;
+}
+size_t aspem_machine_inspect_devices(const AspemMachine* m, AspemDebugDevice* devices,
+                                     size_t capacity) {
+    if (!m)
+        return 0;
+    for (size_t i = 0; devices && i < MIN(capacity, m->device_count); ++i) {
+        const DeviceState* d = m->devices[i];
+        devices[i] = (AspemDebugDevice){d->base, (uint32_t)d->region->size, d->type->name};
+    }
+    return m->device_count;
+}
+size_t aspem_machine_inspect_fields(const AspemMachine* m, uint32_t base, AspemDebugField* fields,
+                                    size_t capacity) {
+    const DeviceState* d = m ? device_at(m, base) : NULL;
+    if (!d)
+        return 0;
+    size_t n = 0;
+#define FIELD(name, val)                                                                           \
+    do {                                                                                           \
+        if (fields && n < capacity)                                                                \
+            fields[n] = (AspemDebugField){name, val};                                              \
+        ++n;                                                                                       \
+    } while (0)
+    switch (base) {
+    case STMP3770_CLKCTRL_ADDR:
+        FIELD("HCLK_HZ", stmp3770_clkctrl_get_hclk_rate((const STMP3770CLKCTRLState*)d));
+        FIELD("GPMI_HZ", stmp3770_clkctrl_get_gpmi_rate((const STMP3770CLKCTRLState*)d));
+        FIELD("SSP_HZ", stmp3770_clkctrl_get_ssp_rate((const STMP3770CLKCTRLState*)d));
+        FIELD("CPU_CLOCK_PERMITTED", m->clock_permitted);
+        break;
+    case STMP3770_ICOLL_ADDR: {
+        const uint64_t levels = stmp3770_icoll_raw_status((const STMP3770ICOLLState*)d);
+        FIELD("INPUT_LEVELS_0_31", (uint32_t)levels);
+        FIELD("INPUT_LEVELS_32_63", levels >> 32);
+        FIELD("CPU_IRQ", m->irq);
+        FIELD("CPU_FIQ", m->fiq);
+        FIELD("BUSY", m->icoll_busy);
+        break;
+    }
+    case STMP3770_USB_ADDR: {
+        const STMP3770USBState* s = (const STMP3770USBState*)d;
+        FIELD("USBCMD", s->usbcmd);
+        FIELD("USBSTS_LATCH", s->usbsts);
+        FIELD("USBINTR", s->usbintr);
+        FIELD("FRINDEX", s->frindex);
+        FIELD("PORTSC1_LATCH", s->portsc1);
+        FIELD("OTGSC", s->otgsc);
+        FIELD("USBMODE", s->usbmode);
+        FIELD("DEVICEADDR", s->device_addr);
+        FIELD("ENDPTLISTADDR", s->endptlistaddr);
+        FIELD("ENDPTSTAT", s->endptstat);
+        FIELD("ENDPTCOMPLETE", s->endptcomplete);
+        FIELD("ENDPTSETUPSTAT", s->endptsetupstat);
+        FIELD("DIGCTL_GATED", s->digctl_gated);
+        FIELD("PLL_GATED", s->pll_gated);
+        FIELD("PHY_GATED", s->phy_gated);
+        FIELD("CLOCK_GATED", s->clock_gated);
+        FIELD("HOST_CONNECTED", s->host_connected);
+        FIELD("HOST_IDLE", s->host_idle);
+        FIELD("HOST_RESUMING", s->host_resuming);
+        FIELD("BUS_TRANSITION_DUE", s->bus_transition_due);
+        break;
+    }
+    case STMP3770_USBPHY_ADDR: {
+        const STMP3770USBPHYState* s = (const STMP3770USBPHYState*)d;
+        FIELD("PWD", s->pwd);
+        FIELD("CTRL_LATCH", s->ctrl);
+        FIELD("TX", s->tx);
+        FIELD("RX", s->rx);
+        FIELD("HOST_CONNECTED", s->host_connected);
+        FIELD("PLUGIN_CONDITION", s->plugin_condition);
+        break;
+    }
+    case STMP3770_GPMI_ADDR: {
+        const STMP3770GPMIState* s = (const STMP3770GPMIState*)d;
+        FIELD("CTRL0", s->ctrl0);
+        FIELD("CTRL1", s->ctrl1);
+        FIELD("ECCCTRL", s->eccctrl);
+        FIELD("ECCCOUNT", s->ecccount);
+        FIELD("PAYLOAD", s->payload);
+        FIELD("AUXILIARY", s->auxiliary);
+        FIELD("STAT_LATCH", s->stat);
+        FIELD("NAND_CMD", s->nand_cmd);
+        FIELD("NAND_STATUS", s->nand_status);
+        FIELD("NAND_OPERATION", s->nand_operation);
+        FIELD("NAND_PAGE", s->nand_page);
+        FIELD("NAND_COLUMN", s->nand_column);
+        FIELD("GPMI_HZ", s->gpmi_clk_hz);
+        FIELD("PAGES_READ", s->page_read_cnt);
+        FIELD("PAGES_WRITTEN", s->page_write_cnt);
+        FIELD("BLOCKS_ERASED", s->block_erase_cnt);
+        break;
+    }
+    case STMP3770_APBH_ADDR:
+    case STMP3770_APBX_ADDR: {
+        const STMP3770DMAState* s = (const STMP3770DMAState*)d;
+        FIELD("CTRL0", s->ctrl0);
+        FIELD("CTRL1", s->ctrl1);
+        FIELD("DEVSEL", s->devsel);
+        FIELD("PENDING_CHANNELS", s->pending_channels);
+#define CH(i)                                                                                      \
+    FIELD("CH" #i "_CURCMDAR", s->ch[i].curcmdar);                                                 \
+    FIELD("CH" #i "_NXTCMDAR", s->ch[i].nxtcmdar);                                                 \
+    FIELD("CH" #i "_SEMA", s->ch[i].sema);                                                         \
+    FIELD("CH" #i "_TRANSFER_COUNT", s->ch[i].transfer_count);                                     \
+    FIELD("CH" #i "_TRANSFER_OFFSET", s->ch[i].transfer_offset);                                   \
+    FIELD("CH" #i "_WAIT_END", s->ch[i].wait4endcmd_pending)
+        CH(0);
+        CH(1);
+        CH(2);
+        CH(3);
+        CH(4);
+        CH(5);
+        CH(6);
+        CH(7);
+#undef CH
+        break;
+    }
+    case STMP3770_LCDIF_ADDR: {
+        const STMP3770LCDIFState* s = (const STMP3770LCDIFState*)d;
+        FIELD("CTRL0", s->ctrl0);
+        FIELD("CTRL1", s->ctrl1);
+        FIELD("CUR_BUF", s->cur_buf);
+        FIELD("NEXT_BUF", s->next_buf);
+        FIELD("IRQ", s->irq);
+        FIELD("IRQ_EN", s->irq_en);
+        FIELD("PANEL_CMD", s->panel_cmd);
+        FIELD("PANEL_X", s->panel_x);
+        FIELD("PANEL_Y", s->panel_y);
+        FIELD("DISPLAY_ON", s->display_on);
+        FIELD("PANEL_SLEEP", s->panel_sleep);
+        break;
+    }
+    default:
+        break;
+    }
+#undef FIELD
+    return n;
+}
 /* The temporary page-table walker may inspect RAM, supplied ROM and the
  * modeled DFLPT window. It must never dispatch a read to a peripheral. */
+typedef struct {
+    const NativeMachine* machine;
+    bool unavailable;
+    uint32_t address;
+} InspectTable;
 static bool inspect_table_read(void* opaque, uint32_t address, unsigned width, uint32_t* value) {
-    const NativeMachine* m = opaque;
+    InspectTable* table = opaque;
+    const NativeMachine* m = table->machine;
     uint8_t bytes[4];
     if (!width_ok(width) || !value)
         return false;
@@ -856,7 +1027,47 @@ static bool inspect_table_read(void* opaque, uint32_t address, unsigned width, u
                                   : (dflpt_index(m, offset, &index) ? m->dflpt_mpte[index] : 0);
         return true;
     }
+    table->unavailable = true;
+    table->address = address;
     return false;
+}
+bool aspem_machine_inspect_translation(const AspemMachine* m, uint32_t address, unsigned access,
+                                       bool user, AspemDebugTranslation* result) {
+    if (!m || !result || access > 2)
+        return false;
+    *result = (AspemDebugTranslation){.address = address, .mva = address, .tlb_slot = -1};
+    AspemArm view = *m->cpu;
+    if (view.cpu.control & (1u << 7)) {
+        result->status = ASPEM_TRANSLATION_UNSUPPORTED_ENDIAN;
+        return true;
+    }
+    if (!(view.cpu.control & 1u)) {
+        result->physical = address;
+        return true;
+    }
+    if (address < 0x02000000u)
+        result->mva |= view.cpu.pid & 0xfe000000u;
+    result->source = ASPEM_TRANSLATION_WALK;
+    for (unsigned i = 0; i < O_TLB_ENTRIES; ++i) {
+        const o_tlb_entry* e = &view.tlb.entry[i];
+        if (e->valid && (result->mva & ~e->mask) == e->virtual_base) {
+            result->source = ASPEM_TRANSLATION_TLB;
+            result->tlb_slot = (int32_t)i;
+            break;
+        }
+    }
+    InspectTable table = {.machine = m};
+    view.bus = (AspemArmBus){.context = &table, .read = inspect_table_read, .write = NULL};
+    if (!o_translate_reference(&view, address, access == 1, access == 2, user, &result->physical)) {
+        if (table.unavailable) {
+            result->status = ASPEM_TRANSLATION_TABLE_UNAVAILABLE;
+            result->table_address = table.address;
+        } else {
+            result->status = ASPEM_TRANSLATION_FAULT;
+            result->fault_status = access == 2 ? view.cpu.ifsr : view.cpu.dfsr;
+        }
+    }
+    return true;
 }
 bool aspem_machine_inspect_instruction(const AspemMachine* m, uint32_t address,
                                        bool virtual_address, bool thumb, uint32_t* physical,
@@ -868,12 +1079,12 @@ bool aspem_machine_inspect_instruction(const AspemMachine* m, uint32_t address,
     if (virtual_address) {
         /* Copy only the small CPU state. Any walk, TLB fill or translation
          * exception is local to this view, not the running guest. */
-        AspemArm view = *m->cpu;
-        view.bus = (AspemArmBus){.context = (void*)m, .read = inspect_table_read, .write = NULL};
-        if ((view.cpu.control & (1u << 7)) ||
-            !o_translate_reference(&view, address, false, true, (view.cpu.cpsr & 31u) == O_USR,
-                                   &pa))
+        AspemDebugTranslation translation;
+        if (!aspem_machine_inspect_translation(m, address, 2, (m->cpu->cpu.cpsr & 31u) == O_USR,
+                                               &translation) ||
+            translation.status != ASPEM_TRANSLATION_OK)
             return false;
+        pa = translation.physical;
     }
     uint8_t bytes[4];
     if (!aspem_machine_peek(m, pa, bytes, width))

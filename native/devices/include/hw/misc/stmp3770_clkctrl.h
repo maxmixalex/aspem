@@ -42,8 +42,8 @@ void stmp3770_clkctrl_set_digctl_gate_callback(STMP3770CLKCTRLState* s, STMP3770
                                                void* opaque);
 void stmp3770_clkctrl_set_usb_clock_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLGateFn cb,
                                              void* opaque);
-uint32_t stmp3770_clkctrl_get_hclk_rate(STMP3770CLKCTRLState* s);
-uint32_t stmp3770_clkctrl_get_gpmi_rate(STMP3770CLKCTRLState* s);
-uint32_t stmp3770_clkctrl_get_ssp_rate(STMP3770CLKCTRLState* s);
+uint32_t stmp3770_clkctrl_get_hclk_rate(const STMP3770CLKCTRLState* s);
+uint32_t stmp3770_clkctrl_get_gpmi_rate(const STMP3770CLKCTRLState* s);
+uint32_t stmp3770_clkctrl_get_ssp_rate(const STMP3770CLKCTRLState* s);
 
 #endif /* HW_MISC_STMP3770_CLKCTRL_H */

@@ -75,7 +75,9 @@ for discovery, input, display capture, memory observation, PC breakpoints,
 virtual USB cable control, and the precise execution-budget contract.
 Masked register conditions and CPU data watchpoints are available. Stock HID
 catalog and Program read/export/import use independent native forks.
-Bounded instruction, architectural exception and mixed capture is available in Agent and Qt. The native
+Bounded instruction, architectural exception and mixed capture is available in Agent and Qt.
+The shared system inspector exposes ARM register banks, CP15, cached TLB
+entries, permission-aware virtual translation and passive peripheral diagnostics. The native
 CPU/MMU, scheduler, RAM/DFLPT and all 27 peripheral instance codecs are
 implemented, including GPMI media and page-buffer state. The machine-level
 container supports portable full-state snapshots.

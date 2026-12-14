@@ -37,6 +37,7 @@
 #include <QStatusBar>
 #include <QStyleOptionButton>
 #include <QStylePainter>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolBar>
@@ -782,7 +783,27 @@ class Window final : public QMainWindow {
             controls_->trace_info().count != 1)
             return false;
         trace_stop_->click();
-        return trace_mode_->isEnabled();
+        if (!trace_mode_->isEnabled())
+            return false;
+        debug_dock_->show();
+        system_tabs_->setCurrentIndex(1);
+        const auto inspected_slots = aspem_machine_slots(machine_.get());
+        refresh_system();
+        if (!inspector_text_->toPlainText().contains("SCTLR") ||
+            !inspector_text_->toPlainText().contains("SVC") || inspector_target_->count() != 28)
+            return false;
+        inspector_target_->setCurrentIndex(
+            inspector_target_->findData(QVariant::fromValue(0x80080000u)));
+        refresh_system();
+        if (!inspector_text_->toPlainText().contains("CLOCK_GATED"))
+            return false;
+        translate_address_->setText("0x80080000");
+        inspect_translation();
+        if (!translation_text_->text().contains("PA 0x80080000") ||
+            aspem_machine_slots(machine_.get()) != inspected_slots)
+            return false;
+        system_tabs_->setCurrentIndex(0);
+        return true;
     }
 
   protected:
@@ -1210,10 +1231,157 @@ class Window final : public QMainWindow {
         checkpoint_restore_->setEnabled(!saved.empty());
         checkpoint_drop_->setEnabled(!saved.empty());
     }
+    void build_system_inspector() {
+        auto* panel = new QWidget(system_tabs_);
+        auto* layout = new QVBoxLayout(panel);
+        inspector_target_ = new QComboBox(panel);
+        inspector_target_->addItem("ARM banks / CP15 / TLB");
+        auto* inspect_row = new QHBoxLayout;
+        inspect_row->addWidget(inspector_target_, 1);
+        auto* update = new QPushButton("Refresh", panel);
+        inspect_row->addWidget(update);
+        layout->addLayout(inspect_row);
+        inspector_text_ = new QPlainTextEdit(panel);
+        inspector_text_->setReadOnly(true);
+        inspector_text_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        layout->addWidget(inspector_text_, 1);
+        auto* form = new QFormLayout;
+        translate_address_ = new QLineEdit("0x00000000", panel);
+        translate_access_ = new QComboBox(panel);
+        translate_access_->addItems({"Read", "Write", "Fetch"});
+        translate_privilege_ = new QComboBox(panel);
+        translate_privilege_->addItems({"Current mode", "User", "Privileged"});
+        form->addRow("Virtual address", translate_address_);
+        form->addRow("Access", translate_access_);
+        form->addRow("Privilege", translate_privilege_);
+        layout->addLayout(form);
+        auto* translate = new QPushButton("Preview translation", panel);
+        layout->addWidget(translate);
+        translation_text_ = new QLabel("No translation sampled.", panel);
+        translation_text_->setWordWrap(true);
+        translation_text_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        layout->addWidget(translation_text_);
+        system_tabs_->addTab(panel, "System inspector");
+        connect(system_tabs_, &QTabWidget::currentChanged, this, [this](int) { refresh_system(); });
+        connect(inspector_target_, &QComboBox::currentIndexChanged, this,
+                [this](int) { refresh_system(); });
+        connect(update, &QPushButton::clicked, this, [this] { refresh_system(); });
+        connect(translate, &QPushButton::clicked, this, [this] {
+            if (!machine_)
+                return;
+            guarded([&] { inspect_translation(); });
+        });
+    }
+    void refresh_system() {
+        if (!system_tabs_ || system_tabs_->currentIndex() != 1 || !inspector_text_)
+            return;
+        if (!machine_) {
+            inspector_text_->setPlainText("No calculator loaded.");
+            translation_text_->setText("No translation sampled.");
+            return;
+        }
+        if (inspector_target_->count() == 1) {
+            std::array<AspemDebugDevice, 40> devices{};
+            const auto n =
+                aspem_machine_inspect_devices(machine_.get(), devices.data(), devices.size());
+            const QSignalBlocker blocker(inspector_target_);
+            for (size_t i = 0; i < std::min(n, devices.size()); ++i) {
+                const auto& d = devices[i];
+                QString name = QString::fromLatin1(d.name);
+                name.remove(0, name.startsWith("stmp3770-") ? 9 : 0);
+                inspector_target_->addItem(name + "  " + hex32(d.base),
+                                           QVariant::fromValue(d.base));
+            }
+        }
+        QString output =
+            QStringLiteral("Sampled at slot %1\n\n").arg(aspem_machine_slots(machine_.get()));
+        if (inspector_target_->currentIndex() == 0) {
+            AspemDebugCpu state{};
+            if (!aspem_machine_inspect_cpu(machine_.get(), &state))
+                return;
+            const auto& c = state.cpu;
+            output += "Mode " +
+                      QString::fromLatin1(aspem::SessionControls::cpu_mode_name(c.cpsr)).toUpper() +
+                      "  CPSR " + hex32(c.cpsr) + '\n';
+            output += "SCTLR " + hex32(c.control) + "  TTB " + hex32(c.ttb) + '\n';
+            output += "DACR  " + hex32(c.domain) + "  PID " + hex32(c.pid) + '\n';
+            output += "DFSR  " + hex32(c.dfsr) + "  IFSR " + hex32(c.ifsr) + '\n';
+            output += "FAR   " + hex32(c.far) + "  LOCK " + hex32(state.lockdown) + "\n\n";
+            output += "Mode       SP           LR           SPSR\n";
+            for (const auto& bank : state.banks) {
+                const auto mode =
+                    QString::fromLatin1(aspem::SessionControls::cpu_mode_name(bank.mode)).toUpper();
+                output += QStringLiteral("%1  %2  %3  %4\n")
+                              .arg(mode, -4)
+                              .arg(hex32(bank.r8_r14[5]), hex32(bank.r8_r14[6]),
+                                   bank.has_spsr ? hex32(bank.spsr) : "—");
+            }
+            for (unsigned i : {0u, 1u}) {
+                output += i ? "\nFIQ R8–R12\n" : "\nShared R8–R12\n";
+                for (unsigned j = 0; j < 5; ++j)
+                    output +=
+                        QStringLiteral("R%1  %2\n").arg(j + 8).arg(hex32(state.banks[i].r8_r14[j]));
+            }
+            output += QStringLiteral("\nTLB: %1 valid entries; normal victim %2\n")
+                          .arg(state.tlb_count)
+                          .arg(state.next_victim);
+            for (size_t i = 0; i < state.tlb_count; ++i) {
+                const auto& e = state.tlb[i];
+                output += QStringLiteral("%1 %2 → %3\n   %4 B  AP=%5 D=%6%7\n")
+                              .arg(e.slot, 2)
+                              .arg(hex32(e.virtual_base), hex32(e.physical_base))
+                              .arg(e.mask + 1u)
+                              .arg(e.ap)
+                              .arg(e.domain)
+                              .arg(e.preserved ? "  locked" : "");
+            }
+        } else {
+            const auto base = inspector_target_->currentData().toUInt();
+            std::array<AspemDebugField, 64> fields{};
+            const auto count =
+                aspem_machine_inspect_fields(machine_.get(), base, fields.data(), fields.size());
+            output += inspector_target_->currentText() + "\n\n";
+            if (!count)
+                output += "No passive field view yet. MMIO is not read by this inspector.\n";
+            for (size_t i = 0; i < std::min(count, fields.size()); ++i)
+                output +=
+                    QStringLiteral("%1  0x%2\n")
+                        .arg(QString::fromLatin1(fields[i].name), -22)
+                        .arg(static_cast<qulonglong>(fields[i].value), 8, 16, QLatin1Char('0'));
+        }
+        if (inspector_text_->toPlainText() != output)
+            inspector_text_->setPlainText(output);
+    }
+    void inspect_translation() {
+        AspemArmState cpu{};
+        aspem_machine_state(machine_.get(), &cpu);
+        const auto privilege = translate_privilege_->currentIndex();
+        const bool user = privilege == 1 || (privilege == 0 && (cpu.cpsr & 31u) == 0x10);
+        AspemDebugTranslation t{};
+        if (!aspem_machine_inspect_translation(
+                machine_.get(), parse_address(translate_address_->text()),
+                static_cast<unsigned>(translate_access_->currentIndex()), user, &t))
+            throw std::runtime_error("Translation inspection unavailable");
+        QString result = QStringLiteral("Slot %1 · %2 · %3\nVA %4 · MVA %5\n")
+                             .arg(aspem_machine_slots(machine_.get()))
+                             .arg(user ? "User" : "Privileged",
+                                  aspem::SessionControls::translation_source_name(t.source),
+                                  hex32(t.address), hex32(t.mva));
+        if (t.status == ASPEM_TRANSLATION_OK)
+            result += "PA " + hex32(t.physical);
+        else if (t.status == ASPEM_TRANSLATION_FAULT)
+            result += "MMU fault " + hex32(t.fault_status);
+        else if (t.status == ASPEM_TRANSLATION_TABLE_UNAVAILABLE)
+            result += "Table unavailable at " + hex32(t.table_address);
+        else
+            result += "Unsupported endian mode";
+        translation_text_->setText(result);
+    }
     void build_debugger() {
         debug_dock_ = new QDockWidget("CPU and memory", this);
         debug_dock_->setObjectName("CpuMemoryDock");
-        auto* panel = new QWidget(debug_dock_);
+        system_tabs_ = new QTabWidget(debug_dock_);
+        auto* panel = new QWidget(system_tabs_);
         auto* layout = new QVBoxLayout(panel);
         registers_ = new QPlainTextEdit(panel);
         registers_->setReadOnly(true);
@@ -1356,7 +1524,9 @@ class Window final : public QMainWindow {
                 refresh();
             }
         });
-        debug_dock_->setWidget(panel);
+        system_tabs_->addTab(panel, "CPU / memory");
+        build_system_inspector();
+        debug_dock_->setWidget(system_tabs_);
         code_dock_ = new QDockWidget("Instructions", this);
         auto* code_dock = code_dock_;
         code_dock->setObjectName("InstructionDock");
@@ -1554,6 +1724,8 @@ class Window final : public QMainWindow {
         const QSignalBlocker block(usb_);
         usb_->setChecked(loaded && controls_->usb_connected());
         refresh_trace();
+        if (!timer_.isActive() && debug_dock_->isVisible())
+            refresh_system();
         if (!loaded) {
             statusBar()->showMessage("Open a virtual calculator to begin. Inputs are read-only.");
             registers_->setPlainText("No calculator loaded.");
@@ -1621,6 +1793,11 @@ class Window final : public QMainWindow {
     QPlainTextEdit* trace_text_{};
     QPushButton *trace_start_{}, *trace_stop_{}, *trace_clear_{};
     QComboBox* trace_mode_{};
+    QTabWidget* system_tabs_{};
+    QComboBox *inspector_target_{}, *translate_access_{}, *translate_privilege_{};
+    QPlainTextEdit* inspector_text_{};
+    QLineEdit* translate_address_{};
+    QLabel* translation_text_{};
     QPlainTextEdit *registers_{}, *memory_{};
     QLineEdit* address_{};
     QLineEdit* code_address_{};

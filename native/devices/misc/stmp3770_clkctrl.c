@@ -197,7 +197,7 @@ static uint32_t stmp3770_clkctrl_scale_fractional(uint32_t input_hz, uint32_t di
     return (uint64_t)input_hz * divider / (1U << width);
 }
 
-uint32_t stmp3770_clkctrl_get_hclk_rate(STMP3770CLKCTRLState* s) {
+uint32_t stmp3770_clkctrl_get_hclk_rate(const STMP3770CLKCTRLState* s) {
     uint32_t cpu_div;
     uint32_t hbus_div = s->hbus & HBUS_DIV_MASK;
     uint32_t cpu_hz;
@@ -240,7 +240,7 @@ uint32_t stmp3770_clkctrl_get_hclk_rate(STMP3770CLKCTRLState* s) {
     return hclk_hz;
 }
 
-uint32_t stmp3770_clkctrl_get_gpmi_rate(STMP3770CLKCTRLState* s) {
+uint32_t stmp3770_clkctrl_get_gpmi_rate(const STMP3770CLKCTRLState* s) {
     uint32_t io_frac;
     uint32_t ref_hz;
     uint32_t div;
@@ -271,7 +271,7 @@ uint32_t stmp3770_clkctrl_get_gpmi_rate(STMP3770CLKCTRLState* s) {
     return ref_hz / div;
 }
 
-uint32_t stmp3770_clkctrl_get_ssp_rate(STMP3770CLKCTRLState* s) {
+uint32_t stmp3770_clkctrl_get_ssp_rate(const STMP3770CLKCTRLState* s) {
     uint32_t io_frac;
     uint32_t ref_hz;
     uint32_t div;

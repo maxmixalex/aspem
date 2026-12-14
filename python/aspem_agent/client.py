@@ -58,6 +58,14 @@ METHODS: dict[str, dict[str, Any]] = {
     "display.capture": {"format?": "png|pgm|raw"},
     "display.digest": {},
     "memory.read": {"address": "uint32", "count": "uint:1..4096"},
+    "debug.cpu": {},
+    "debug.translate": {
+        "address": "uint32",
+        "access?": "read|write|fetch",
+        "privilege?": "current|user|privileged",
+    },
+    "debug.peripherals": {},
+    "debug.peripheral": {"base": "uint32"},
     "debug.disassemble": {
         "address?": "uint32 (default PC)",
         "count?": "uint:1..128",
@@ -99,6 +107,8 @@ METHODS: dict[str, dict[str, Any]] = {
 NO_ARGS = {
     "machine.info": "info",
     "machine.status": "status",
+    "debug.cpu": "inspect-cpu",
+    "debug.peripherals": "devices",
     "machine.step": "step",
     "machine.restart": "restart",
     "checkpoint.create": "checkpoint-create",
@@ -371,6 +381,18 @@ class Calculator:
                 "encoding": "base64",
                 "data": base64.b64encode(pixels).decode("ascii"),
             }
+        if method == "debug.translate":
+            address = _uint(params["address"], 0xFFFFFFFF)
+            access, privilege = params.get("access", "read"), params.get("privilege", "current")
+            if access not in ("read", "write", "fetch") or privilege not in (
+                "current",
+                "user",
+                "privileged",
+            ):
+                raise AgentError("invalid_params", "Unknown translation access or privilege")
+            return self._native(f"translate {address} {access} {privilege}")
+        if method == "debug.peripheral":
+            return self._native(f"device-fields {_uint(params['base'], 0xFFFFFFFF)}")
         if method == "debug.disassemble":
             mode, space = params.get("mode", "auto"), params.get("space", "virtual")
             if mode not in ("auto", "arm", "thumb") or space not in ("virtual", "physical"):
