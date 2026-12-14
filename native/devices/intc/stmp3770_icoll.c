@@ -91,9 +91,6 @@ enum {
 /* APBH is synchronous with HCLK; cold reset leaves HCLK at 24 MHz. */
 #define ICOLL_RESET_CLOCK_HZ 24000000ULL
 #define ICOLL_SFTRST_CLOCKS 4ULL
-#define ICOLL_SFTRST_DELAY_NS                                                                      \
-    ((ICOLL_SFTRST_CLOCKS * NANOSECONDS_PER_SECOND + ICOLL_RESET_CLOCK_HZ - 1) /                   \
-     ICOLL_RESET_CLOCK_HZ)
 
 /* STAT register bits */
 #define STAT_VECTOR_NUMBER_MASK 0x3F
@@ -134,25 +131,23 @@ struct STMP3770ICOLLState {
     /* Normal IRQ FSM state and pending vector during the two HCLK delay */
     uint32_t fsm_state;
     uint32_t selected_vector;
-    uint32_t saved_vector;
+    uint32_t selected_level;
 
     /* APBH/HCLK rate for soft-reset and multicycle FSM delays */
     uint32_t hclk_hz;
 
-    QEMUTimer* sftrst_timer;
-    QEMUTimer* multicycle_timer;
+    ptimer_state* sftrst_timer;
+    ptimer_state* multicycle_timer;
 };
-
-static uint64_t stmp3770_icoll_sftrst_delay_ns(const STMP3770ICOLLState* s) {
-    uint32_t hz = s->hclk_hz ? s->hclk_hz : ICOLL_RESET_CLOCK_HZ;
-
-    return (ICOLL_SFTRST_CLOCKS * NANOSECONDS_PER_SECOND + hz - 1) / hz;
-}
 
 void stmp3770_icoll_set_hclk_rate(void* opaque, uint32_t hclk_hz) {
     STMP3770ICOLLState* s = STMP3770_ICOLL(opaque);
 
-    s->hclk_hz = hclk_hz ? hclk_hz : ICOLL_RESET_CLOCK_HZ;
+    if (s->hclk_hz == hclk_hz)
+        return;
+    s->hclk_hz = hclk_hz;
+    ptimer_set_freq(s->sftrst_timer, hclk_hz);
+    ptimer_set_freq(s->multicycle_timer, hclk_hz);
 }
 
 static void stmp3770_icoll_multicycle_tick(void* opaque);
@@ -169,7 +164,10 @@ static void stmp3770_icoll_update(STMP3770ICOLLState* s);
 static void stmp3770_icoll_finish_soft_reset(void* opaque) {
     STMP3770ICOLLState* s = STMP3770_ICOLL(opaque);
 
+    /* Reset the collector, not the external peripheral request wires. */
+    uint64_t raw = s->raw_status;
     stmp3770_icoll_reset(DEVICE(s));
+    s->raw_status = raw;
     stmp3770_icoll_update(s);
 }
 
@@ -186,18 +184,15 @@ static int stmp3770_icoll_highest_active_level(const STMP3770ICOLLState* s) {
 }
 
 static uint64_t stmp3770_icoll_live_requests(const STMP3770ICOLLState* s) {
-    uint64_t requests = s->raw_status;
-    int source;
-
-    for (source = 0; source < 64; source++) {
-        uint32_t priority = s->priority[source / 4];
-        uint32_t field = (source % 4) * 8;
-
-        if ((priority >> (field + 3)) & 1) {
-            requests |= 1ULL << source;
-        }
+    uint64_t requests = 0;
+    for (int source = 0; source < 64; ++source) {
+        uint32_t field = (s->priority[source / 4] >> ((source % 4) * 8)) & 0xf;
+        bool raw_enabled =
+            (field & 4) || (source >= 28 && source <= 35 && ((s->fiq_enable >> (source - 28)) & 1));
+        /* Figures 12, 13 and 15: SOFTIRQ is ORed after the raw-input gate. */
+        if ((field & 8) || (raw_enabled && (s->raw_status & (UINT64_C(1) << source))))
+            requests |= UINT64_C(1) << source;
     }
-
     return requests;
 }
 
@@ -240,13 +235,12 @@ static void stmp3770_icoll_find_candidate(const STMP3770ICOLLState* s, uint64_t 
         int pri_reg = i / 4;
         int pri_bit = (i % 4) * 8;
         uint32_t pri_val = s->priority[pri_reg];
-        bool enabled = (pri_val >> (pri_bit + 2)) & 1;
         int level = (pri_val >> pri_bit) & 0x3;
 
         if (stmp3770_icoll_source_routes_to_fiq(s, i)) {
             continue;
         }
-        if (!active || !enabled) {
+        if (!active) {
             continue;
         }
         if (active_level >= 0 && ((s->ctrl & CTRL_NO_NESTING) || level <= active_level)) {
@@ -268,6 +262,9 @@ static uint32_t stmp3770_icoll_debug(const STMP3770ICOLLState* s) {
     uint32_t requests_by_level = 0;
     uint32_t level_requests = 0;
     uint32_t vector_fsm = s->fsm_state;
+    if (vector_fsm == ICOLL_FSM_MULTICYCLE1 && ptimer_get_count(s->multicycle_timer) <= 1)
+        vector_fsm = ICOLL_FSM_MULTICYCLE2;
+    bool blocked = (s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) != 0;
     int source;
 
     for (int level = 0; level < 4; level++) {
@@ -280,38 +277,40 @@ static uint32_t stmp3770_icoll_debug(const STMP3770ICOLLState* s) {
         uint32_t priority = s->priority[source / 4];
         uint32_t field = (source % 4) * 8;
         uint32_t level = (priority >> field) & 0x3;
-        bool enabled = (priority >> (field + 2)) & 1;
 
-        if ((requests & (1ULL << source)) && enabled &&
-            !stmp3770_icoll_source_routes_to_fiq(s, source)) {
+        if ((requests & (1ULL << source)) && !stmp3770_icoll_source_routes_to_fiq(s, source)) {
             requests_by_level |= 1U << level;
         }
     }
 
-    if (s->fsm_state == ICOLL_FSM_PENDING || s->fsm_state == ICOLL_FSM_ISR_RUNNING) {
-        uint32_t priority = s->priority[s->vector / 4];
-        uint32_t field = (s->vector % 4) * 8;
-
-        level_requests = 1U << ((priority >> field) & 0x3);
+    if (s->fsm_state == ICOLL_FSM_PENDING) {
+        level_requests = 1U << s->selected_level;
+    } else if (s->fsm_state == ICOLL_FSM_ISR_RUNNING) {
+        int level = stmp3770_icoll_highest_active_level(s);
+        if (level >= 0)
+            level_requests = 1U << level;
     }
 
     return (inservice << 28) | (level_requests << 24) | (requests_by_level << 20) |
-           ((s->ctrl & CTRL_FIQ_FINAL_ENABLE && stmp3770_icoll_fiq_pending(s)) ? (1U << 17) : 0) |
-           ((s->ctrl & CTRL_IRQ_FINAL_ENABLE && s->vector_pending) ? (1U << 16) : 0) | vector_fsm;
+           ((!blocked && (s->ctrl & CTRL_FIQ_FINAL_ENABLE) && stmp3770_icoll_fiq_pending(s))
+                ? (1U << 17)
+                : 0) |
+           ((!blocked && (s->ctrl & CTRL_IRQ_FINAL_ENABLE) && s->vector_pending) ? (1U << 16) : 0) |
+           vector_fsm;
 }
 
 static void stmp3770_icoll_enter_service(STMP3770ICOLLState* s) {
     uint32_t source = s->vector;
-    uint32_t priority = s->priority[source / 4];
-    uint32_t level = (priority >> ((source % 4) * 8)) & 0x3;
+    uint32_t level = s->selected_level;
 
-    if (!s->vector_pending) {
+    if (!s->vector_pending || (s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE))) {
         return;
     }
 
     s->level_active[level] = source + 1;
     s->current_level = level;
     s->vector_pending = false;
+    s->fsm_state = ICOLL_FSM_ISR_RUNNING;
 }
 
 static void stmp3770_icoll_write_ctrl(STMP3770ICOLLState* s, uint32_t val, bool is_set, bool is_clr,
@@ -337,45 +336,34 @@ static void stmp3770_icoll_write_ctrl(STMP3770ICOLLState* s, uint32_t val, bool 
     s->ctrl = next_ctrl;
     s->fiq_enable = s->ctrl & CTRL_FIQ_ENABLE_MASK;
 
+    bool was_blocked = (old_ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) != 0;
+    bool blocked = (s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) != 0;
     if (!(old_ctrl & CTRL_BYPASS_FSM) && (s->ctrl & CTRL_BYPASS_FSM)) {
+        ptimer_stop(s->multicycle_timer);
         s->vector_pending = false;
+        s->fsm_state = ICOLL_FSM_IDLE;
+    } else if (was_blocked != blocked && s->fsm_state == ICOLL_FSM_MULTICYCLE1) {
+        if (blocked)
+            ptimer_stop(s->multicycle_timer);
+        else
+            ptimer_run(s->multicycle_timer, 1);
     }
 
     if (!next_sftrst) {
-        timer_del(s->sftrst_timer);
+        ptimer_stop(s->sftrst_timer);
         return;
     }
 
     /* The manual specifies that a simultaneous gate makes SFTRST ineffective. */
     if (s->ctrl & CTRL_CLKGATE) {
-        timer_del(s->sftrst_timer);
+        ptimer_stop(s->sftrst_timer);
         return;
     }
 
     if (!old_sftrst) {
-        timer_mod(s->sftrst_timer,
-                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + stmp3770_icoll_sftrst_delay_ns(s));
+        ptimer_set_limit(s->sftrst_timer, ICOLL_SFTRST_CLOCKS, 1);
+        ptimer_run(s->sftrst_timer, 1);
     }
-}
-
-static bool stmp3770_icoll_busy_from(const STMP3770ICOLLState* s, uint64_t requests) {
-    int i;
-
-    for (i = 0; i < 64; i++) {
-        if (!(requests & (1ULL << i))) {
-            continue;
-        }
-        if (stmp3770_icoll_source_routes_to_fiq(s, i)) {
-            return true;
-        }
-        int pri_reg = i / 4;
-        int pri_bit = (i % 4) * 8;
-        if ((s->priority[pri_reg] >> (pri_bit + 2)) & 1) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 static void stmp3770_icoll_update(STMP3770ICOLLState* s) {
@@ -386,28 +374,21 @@ static void stmp3770_icoll_update(STMP3770ICOLLState* s) {
     bool irq_enabled = s->ctrl & CTRL_IRQ_FINAL_ENABLE;
     bool fiq_enabled = s->ctrl & CTRL_FIQ_FINAL_ENABLE;
     uint64_t live = stmp3770_icoll_live_requests(s);
-    bool busy = stmp3770_icoll_busy_from(s, live) && !(s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE));
+    bool busy = live != 0 && !(s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE));
 
     qemu_set_irq(s->icoll_busy, busy);
 
     if (s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) {
-        timer_del(s->multicycle_timer);
-        s->fsm_state = ICOLL_FSM_IDLE;
-        s->selected_vector = 0;
-        s->saved_vector = 0;
-        s->vector = 0;
-        s->vector_pending = false;
-        s->request_holding = 0;
         qemu_set_irq(s->irq, 0);
         qemu_set_irq(s->fiq, 0);
         return;
     }
 
     if (s->ctrl & CTRL_BYPASS_FSM) {
-        timer_del(s->multicycle_timer);
+        ptimer_stop(s->multicycle_timer);
         s->fsm_state = ICOLL_FSM_IDLE;
         s->selected_vector = 0;
-        s->saved_vector = 0;
+        s->selected_level = 0;
         s->vector_pending = false;
         s->request_holding = live;
         s->vector = 0;
@@ -425,28 +406,8 @@ static void stmp3770_icoll_update(STMP3770ICOLLState* s) {
     active_level = stmp3770_icoll_highest_active_level(s);
     s->current_level = active_level >= 0 ? active_level : 0;
 
-    /*
-     * During the two HCLK delay, the request holding register is closed.
-     * Re-evaluate the closed snapshot in case the priority of a captured
-     * source changes, but do not reopen the holding register.
-     */
-    if (s->fsm_state == ICOLL_FSM_MULTICYCLE1 || s->fsm_state == ICOLL_FSM_MULTICYCLE2) {
-        stmp3770_icoll_find_candidate(s, s->request_holding, active_level, &selected_vector,
-                                      &selected_level, &has_candidate);
-        if (has_candidate) {
-            s->selected_vector = selected_vector;
-            /* Complete the vector generation synchronously instead of
-             * scheduling two 1-HCLK timers that thrash the main loop. */
-            timer_del(s->multicycle_timer);
-            stmp3770_icoll_set_pending(s);
-            qemu_set_irq(s->fiq, fiq_enabled && stmp3770_icoll_fiq_pending(s));
-            qemu_set_irq(s->irq, irq_enabled && s->vector_pending);
-            return;
-        }
-
-        timer_del(s->multicycle_timer);
-        s->fsm_state = active_level >= 0 ? ICOLL_FSM_ISR_RUNNING : ICOLL_FSM_IDLE;
-        s->vector = active_level >= 0 ? s->saved_vector : 0;
+    /* The selected request remains closed until the two input clocks elapse. */
+    if (s->fsm_state == ICOLL_FSM_MULTICYCLE1) {
         qemu_set_irq(s->fiq, fiq_enabled && stmp3770_icoll_fiq_pending(s));
         qemu_set_irq(s->irq, 0);
         return;
@@ -466,9 +427,11 @@ static void stmp3770_icoll_update(STMP3770ICOLLState* s) {
                                   &selected_level, &has_candidate);
 
     if (has_candidate) {
-        s->saved_vector = s->vector;
         s->selected_vector = selected_vector;
-        stmp3770_icoll_set_pending(s);
+        s->selected_level = selected_level;
+        s->fsm_state = ICOLL_FSM_MULTICYCLE1;
+        ptimer_set_limit(s->multicycle_timer, 2, 1);
+        ptimer_run(s->multicycle_timer, 1);
         qemu_set_irq(s->fiq, fiq_enabled && stmp3770_icoll_fiq_pending(s));
         qemu_set_irq(s->irq, irq_enabled && s->vector_pending);
         return;
@@ -503,17 +466,10 @@ static void stmp3770_icoll_multicycle_tick(void* opaque) {
     STMP3770ICOLLState* s = STMP3770_ICOLL(opaque);
     int64_t t0 = EMU_PROF_TIME_START();
 
-    /*
-     * The real hardware inserts a two-HCLK delay before the vector is
-     * visible.  In QEMU modeling this with sub-TB timers causes one timer
-     * fire per HCLK, which dominates the main loop.  Complete the FSM
-     * step immediately; the delay is below the CPU exception latency
-     * visible to guest software.
-     */
-    if (s->fsm_state == ICOLL_FSM_MULTICYCLE1 || s->fsm_state == ICOLL_FSM_MULTICYCLE2) {
-        timer_del(s->multicycle_timer);
+    if (s->fsm_state == ICOLL_FSM_MULTICYCLE1 &&
+        !(s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE | CTRL_BYPASS_FSM))) {
         stmp3770_icoll_set_pending(s);
-        qemu_set_irq(s->irq, (s->ctrl & CTRL_IRQ_FINAL_ENABLE) && s->vector_pending);
+        stmp3770_icoll_update(s);
     }
 
     EMU_PROF_INC(EMU_PROF_ICOLL_TICK);
@@ -779,16 +735,14 @@ static void stmp3770_icoll_reset(DeviceState* dev) {
     s->vector_pending = false;
     s->fsm_state = ICOLL_FSM_IDLE;
     s->selected_vector = 0;
-    s->saved_vector = 0;
+    s->selected_level = 0;
     s->raw_status = 0;
     s->request_holding = 0;
     s->current_level = 0;
     s->fiq_enable = 0;
     s->debugflag = 0;
-    s->hclk_hz = ICOLL_RESET_CLOCK_HZ;
-
-    timer_del(s->sftrst_timer);
-    timer_del(s->multicycle_timer);
+    ptimer_stop(s->sftrst_timer);
+    ptimer_stop(s->multicycle_timer);
 
     for (i = 0; i < 16; i++) {
         s->priority[i] = 0;
@@ -812,8 +766,9 @@ static void stmp3770_icoll_init(Object* obj) {
     /* ICOLL_BUSY output to clock control for WFI/INTERRUPT_WAIT gating */
     sysbus_init_irq(sbd, &s->icoll_busy);
 
-    s->sftrst_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stmp3770_icoll_finish_soft_reset, s);
-    s->multicycle_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stmp3770_icoll_multicycle_tick, s);
+    s->sftrst_timer = ptimer_init(stmp3770_icoll_finish_soft_reset, s, 0);
+    s->multicycle_timer = ptimer_init(stmp3770_icoll_multicycle_tick, s, 0);
+    stmp3770_icoll_set_hclk_rate(s, ICOLL_RESET_CLOCK_HZ);
 
     /* 64 IRQ inputs from peripherals */
     qdev_init_gpio_in(DEVICE(obj), stmp3770_icoll_set_irq, 64);
@@ -822,8 +777,8 @@ static void stmp3770_icoll_init(Object* obj) {
 static void stmp3770_icoll_finalize(Object* obj) {
     STMP3770ICOLLState* s = STMP3770_ICOLL(obj);
 
-    timer_free(s->sftrst_timer);
-    timer_free(s->multicycle_timer);
+    ptimer_free(s->sftrst_timer);
+    ptimer_free(s->multicycle_timer);
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
@@ -843,7 +798,7 @@ static bool copy_icoll_state(DeviceState* target, const DeviceState* source) {
     dst->vector_pending = src->vector_pending;
     dst->fsm_state = src->fsm_state;
     dst->selected_vector = src->selected_vector;
-    dst->saved_vector = src->saved_vector;
+    dst->selected_level = src->selected_level;
     dst->hclk_hz = src->hclk_hz;
     return true;
 }

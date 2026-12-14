@@ -797,3 +797,34 @@ retunes, and independent fork deadlines. The TIMROT contract passes
 contracts, not physical clock measurements. This change deliberately
 leaves XBUS BUSY behavior and other peripheral clock paths unchanged.
 No new private-stock or physical-hardware acceptance is claimed here.
+
+## ICOLL arbitration and acknowledgement (2026-12-14)
+
+STMP3770 data sheet v1.04, sections 5.2–5.4 and Figures 12–15:
+https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+
+The prior model bypassed the two-HCLK vector calculation. The native
+collector now schedules a two-tick one-shot and exposes the two observable
+multicycle states without scheduling a separate event for every HCLK.
+The holding register remains closed through arbitration and until VECTOR
+acknowledgement. SOFTIRQ is ORed after the per-source hardware IRQ enable;
+FIQ routing retains its independent input path. The selected priority is
+latched when the request closes, rather than reread at service entry.
+Level acknowledgements release the corresponding in-service bit; a higher
+level can preempt a lower level, and an equal level remains pending.
+The module gate pauses an in-flight vector calculation and suppresses
+output delivery. The shared HCLK callback retunes both arbitration and
+the existing four-clock soft-reset interval without restarting them.
+Local reset retains external raw input levels and the actual HCLK rate.
+
+The directed model checks cover the two 24 MHz boundaries (42 and 84 ns),
+software-only requests, priority changes during a closed request,
+nested level acknowledgement, gating, an HCLK divider change during
+arbitration, and reset at 12 MHz. Native fork checks preserve the partial
+clock phase and independently retune/acknowledge the two branches.
+All 16 ICOLL contracts, all 261 Python tests and both native CTests pass
+with Clang 18 Release. Existing same-level tie order is retained; the
+manual does not specify all effects of priority reprogramming or module
+gating during arbitration, so the documented captured-state behavior is
+a model choice rather than a physical timing measurement. No new
+private-stock or physical-hardware acceptance is claimed for this change.

@@ -266,6 +266,44 @@ static void test_xbus_phase_fork() {
     check((read(m, clk + 0x40) & 0x3ff) == 7 && (read(branch.get(), clk + 0x40) & 0x3ff) == 4,
           "independent XBUS divisors after fork");
 }
+static void test_icoll_arbitration_fork() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "ICOLL fork fixture");
+    constexpr uint32_t icoll = 0x80000000, clk = 0x80040000;
+    const auto write = [](AspemMachine* m, uint32_t address, uint32_t value) {
+        check(aspem_machine_write(m, address, 4, value), "ICOLL register write");
+    };
+    const auto debug = [](AspemMachine* m) {
+        uint32_t value = 0;
+        check(aspem_machine_read(m, icoll + 0x170, 4, &value), "ICOLL debug read");
+        return value;
+    };
+    auto* m = original.get();
+    write(m, icoll + 0x28, 0xc0000000);
+    write(m, icoll + 0x60, 0x900);
+    check(aspem_machine_advance(m, 25), "ICOLL partial first HCLK");
+    write(m, icoll + 0x24, 1U << 30);
+    Machine branch(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(branch), "fork in-flight gated ICOLL");
+    write(branch.get(), clk + 0x30, 2);
+    for (auto* machine : {m, branch.get()}) {
+        check(aspem_machine_advance(machine, 10000) && (debug(machine) & 0x3ff) == 1,
+              "gated ICOLL retains first arbitration stage");
+        write(machine, icoll + 0x28, 1U << 30);
+        const uint64_t delay = machine == m ? 59 : 117;
+        check(aspem_machine_advance(machine, delay - 1) && !(debug(machine) & 0x10000),
+              "no early interrupt after fork");
+        check(aspem_machine_advance(machine, 1) && (debug(machine) & 0x10000),
+              "independent arbitration deadline after fork");
+        write(machine, icoll, 0);
+        check((debug(machine) >> 28) == 2, "captured in-service priority");
+    }
+    write(branch.get(), icoll + 0x68, 0x800);
+    write(branch.get(), icoll + 0x10, 2);
+    check((debug(branch.get()) >> 28) == 0 && (debug(m) >> 28) == 2,
+          "fork acknowledge remains local");
+}
 static void test_pwm_phase_fork() {
     using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
     Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -1099,6 +1137,7 @@ int main() {
     test_timer_phase_fork();
     test_fixed_xtal_gates_fork();
     test_xbus_phase_fork();
+    test_icoll_arbitration_fork();
     test_pwm_phase_fork();
     test_ocrom_backing();
     test_ecc4_codec();

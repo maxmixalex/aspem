@@ -1,5 +1,5 @@
 import pytest
-from framework.constants import ICOLL_BASE
+from framework.constants import CLKCTRL_BASE, ICOLL_BASE
 
 
 @pytest.mark.asyncio
@@ -28,6 +28,7 @@ async def test_icoll_core_contract(machine):
     )
 
     await machine.writel(ICOLL_BASE + 0x060, 0)
+    await machine.clock_step(84)
     await machine.writel(ICOLL_BASE + 0x000, 0)
     await machine.writel(ICOLL_BASE + 0x010, 0x00000008)
 
@@ -316,3 +317,118 @@ async def test_icoll_request_holding_contract(machine):
     assert await machine.readl(ICOLL_BASE + 0x000) == 0x00006004, (
         "ICOLL must service the newly sampled request after LEVELACK releases the prior level"
     )
+
+
+@pytest.mark.asyncio
+async def test_icoll_two_clock_pipeline_and_latched_request(machine):
+    """A request closes the holding register for two HCLK periods."""
+    ctrl = ICOLL_BASE + 0x020
+    pri = ICOLL_BASE + 0x060
+    debug = ICOLL_BASE + 0x170
+    await machine.writel(ctrl + 8, 0xC0000000)
+    await machine.writel(ICOLL_BASE + 0x160, 0x1000)
+    # SOFTIRQ with ENABLE clear still reaches IRQ priority logic.
+    await machine.writel(pri, 0x00000900)
+    assert (await machine.readl(debug)) & 0x3FF == 1
+    assert not (await machine.readl(debug)) & (1 << 16)
+    await machine.clock_step(41)
+    assert (await machine.readl(debug)) & 0x3FF == 1
+    await machine.clock_step(1)
+    assert (await machine.readl(debug)) & 0x3FF == 2
+    await machine.writel(pri, 0x00000B00)
+    await machine.clock_step(41)
+    assert not (await machine.readl(debug)) & (1 << 16)
+    await machine.clock_step(1)
+    assert (await machine.readl(debug)) & 0x3FF == 4
+    assert (await machine.readl(debug)) & (1 << 16)
+    assert await machine.readl(ICOLL_BASE) == 0x1004
+    await machine.writel(ICOLL_BASE, 0)
+    assert ((await machine.readl(debug)) >> 28) & 15 == 2
+    # Priority retuning does not change the in-service level already captured.
+    await machine.writel(pri, 0)
+    await machine.writel(ICOLL_BASE + 0x010, 2)
+    assert ((await machine.readl(debug)) >> 28) & 15 == 0
+
+
+@pytest.mark.asyncio
+async def test_icoll_multicycle_gate_preserves_phase(machine):
+    ctrl = ICOLL_BASE + 0x020
+    debug = ICOLL_BASE + 0x170
+    await machine.writel(ctrl + 8, 0xC0000000)
+    await machine.writel(ICOLL_BASE + 0x060, 0x8)
+    await machine.clock_step(50)
+    await machine.writel(ctrl + 4, 1 << 30)
+    await machine.clock_step(10000)
+    assert not (await machine.readl(debug)) & (1 << 16)
+    assert (await machine.readl(debug)) & 0x3FF == 2
+    await machine.writel(ctrl + 8, 1 << 30)
+    await machine.clock_step(33)
+    assert not (await machine.readl(debug)) & (1 << 16)
+    await machine.clock_step(1)
+    assert (await machine.readl(debug)) & (1 << 16)
+
+
+@pytest.mark.asyncio
+async def test_icoll_nested_ack_levels_and_pending_vector(machine):
+    ctrl = ICOLL_BASE + 0x020
+    pri = ICOLL_BASE + 0x060
+    debug = ICOLL_BASE + 0x170
+    ack = ICOLL_BASE + 0x010
+    await machine.writel(ctrl + 8, 0xC0000000)
+    await machine.writel(ICOLL_BASE + 0x160, 0x1000)
+    await machine.writel(pri, 0x8)
+    await machine.clock_step(84)
+    await machine.writel(ICOLL_BASE, 0)
+    assert (await machine.readl(debug)) >> 28 == 1
+    # Higher source preempts; an equal-level source must wait.
+    await machine.writel(pri, 0x00080B00)
+    await machine.clock_step(84)
+    assert await machine.readl(ICOLL_BASE) == 0x1004
+    await machine.writel(ICOLL_BASE, 0)
+    assert (await machine.readl(debug)) >> 28 == 9
+    await machine.writel(pri + 8, 0x800)
+    await machine.writel(ack, 2)
+    assert (await machine.readl(debug)) >> 28 == 9
+    await machine.writel(ack, 8)
+    assert (await machine.readl(debug)) >> 28 == 1
+    assert not (await machine.readl(debug)) & (1 << 16)
+    await machine.writel(ack, 1)
+    await machine.clock_step(84)
+    assert await machine.readl(ICOLL_BASE) == 0x1008
+
+
+@pytest.mark.asyncio
+async def test_icoll_hclk_retune_preserves_arbitration_progress(machine):
+    ctrl = ICOLL_BASE + 0x020
+    debug = ICOLL_BASE + 0x170
+    await machine.writel(ctrl + 8, 0xC0000000)
+    await machine.writel(ICOLL_BASE + 0x060, 8)
+    await machine.clock_step(25)  # 0.6 HCLK periods at 24 MHz
+    await machine.writel(CLKCTRL_BASE + 0x030, 2)
+    await machine.clock_step(33)
+    assert (await machine.readl(debug)) & 0x3FF == 1
+    await machine.clock_step(1)
+    assert (await machine.readl(debug)) & 0x3FF == 2
+    await machine.clock_step(82)
+    assert not (await machine.readl(debug)) & (1 << 16)
+    await machine.clock_step(1)
+    assert (await machine.readl(debug)) & (1 << 16)
+
+
+@pytest.mark.asyncio
+async def test_icoll_soft_reset_retains_actual_hclk(machine):
+    ctrl = ICOLL_BASE + 0x020
+    debug = ICOLL_BASE + 0x170
+    await machine.writel(CLKCTRL_BASE + 0x030, 2)
+    await machine.writel(ctrl + 8, 0xC0000000)
+    await machine.writel(ctrl + 4, 1 << 31)
+    await machine.clock_step(333)
+    assert not (await machine.readl(ctrl)) & (1 << 30)
+    await machine.clock_step(1)
+    assert (await machine.readl(ctrl)) & (1 << 30)
+    await machine.writel(ctrl + 8, 0xC0000000)
+    await machine.writel(ICOLL_BASE + 0x060, 8)
+    await machine.clock_step(166)
+    assert not (await machine.readl(debug)) & (1 << 16)
+    await machine.clock_step(1)
+    assert (await machine.readl(debug)) & (1 << 16)

@@ -150,3 +150,12 @@ independent forks. The 32-kHz and external edge sources remain independent.
 Clock-domain crossing latency, other APBX consumers and the XBUS BUSY
 handshake still need separate qualification. Next prioritize ICOLL interrupt
 arbitration/acknowledgement and DMA completion lifetimes.
+
+ICOLL now advances vector arbitration by two HCLK periods on the native
+event scheduler rather than publishing the selected vector immediately.
+The holding register samples qualified raw inputs and software-forced
+requests; the selected priority is retained until service entry. The
+collector preserves partial arbitration and soft-reset timing under HCLK
+changes, and its gated in-flight state is copied by native forks.
+Next review APBH/APBX DMA WAIT4ENDCMD, freeze/ungate, semaphore and
+completion IRQ sequencing against the same STMP3770 reference.
