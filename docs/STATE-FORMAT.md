@@ -114,3 +114,38 @@ memory sizes. It restores RAM, DFLPT, RTC and scheduler state in the
 second one, rejects malformed headers and invalid RTC indices, and
 compares the continued in-flight RTC copy at its original deadline.
 This is a component continuation test, not full machine restore.
+
+## Shared portable device component v1
+
+Seven device types (eight realized instances) now declare their mutable
+guest fields once: ICOLL, CLKCTRL, TIMROT, PWM, PINCTRL, UARTAPP and SSP1/2.
+The same field lists implement native fork and portable encoding. Callback
+registration counts, timer objects, device links, DMA channel wiring and
+host pointers are realization state rather than serialized guest data.
+
+The component starts with a 32-byte little-endian header: eight-byte
+ASPDEV magic, uint32 container version (1), total size, MMIO base,
+device schema version (1), field declaration count, and input bank count.
+The payload encodes fields in their declared order, arrays in element
+order, with explicit 8/16/32/64-bit little-endian integers and single-byte
+Boolean flags. Each input bank is then encoded as its uint32 input count
+and one byte per latched input level. The schema and declaration order
+are defined in the corresponding device source. There is no struct
+padding, allocation address, or host callback in the format.
+
+The decoder requires a compatible realized destination, validates the
+header, sizes, Boolean/input-bank values and device-specific bounds
+before committing, and does not dispatch edge-sensitive callbacks.
+Clock-divider, FIFO cursor/count, ICOLL level/vector and rotary fields
+receive additional validation. Device deadlines remain in the scheduler
+component. The enclosing future snapshot must also restore the machine
+IRQ latches, remaining devices and CPU/memory/NAND state together.
+
+The independent SoC regression loads the eight device components plus
+RTC and scheduler state into a separately realized machine. It checks
+canonical roundtrip, corrupt-header rejection, input-level validation,
+the shared fork field set, and actual continuation of a gated ICOLL
+arbitration, TIMROT expiry, a staged PWM period/edge and an in-flight
+UART byte, with both SSP instances independently preserved.
+The component API is internal; no whole-machine snapshot file is
+exposed yet.

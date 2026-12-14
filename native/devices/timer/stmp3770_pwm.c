@@ -1,5 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
-#include "aspem_platform.h"
+#include "device_state.h"
 /*
  * STMP3770 PWM controller emulation
  *
@@ -402,28 +402,55 @@ void stmp3770_pwm_set_timer(STMP3770PWMState* s, STMP3770TimerState* timer) {
     }
 }
 
-/* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_pwm_state(DeviceState* target, const DeviceState* source) {
-    STMP3770PWMState* dst = (STMP3770PWMState*)target;
-    const STMP3770PWMState* src = (const STMP3770PWMState*)source;
-    dst->ctrl0 = src->ctrl0;
-    memcpy(dst->period, src->period, sizeof(dst->period));
-    memcpy(dst->duty, src->duty, sizeof(dst->duty));
-    memcpy(dst->active, src->active, sizeof(dst->active));
-    dst->pwm2_analog_enable = src->pwm2_analog_enable;
-    dst->xtal_gated = src->xtal_gated;
-    for (unsigned i = 0; i < STMP3770_PWM_NUM_CHANNELS; ++i) {
-        dst->channel[i].latched_active = src->channel[i].latched_active;
-        dst->channel[i].latched_period = src->channel[i].latched_period;
-        dst->channel[i].pending_active = src->channel[i].pending_active;
-        dst->channel[i].pending_period = src->channel[i].pending_period;
-        dst->channel[i].counter = src->channel[i].counter;
-        dst->channel[i].pending = src->channel[i].pending;
-        dst->channel[i].latched = src->channel[i].latched;
-        dst->channel[i].running = src->channel[i].running;
-    }
-    return true;
-}
+/* Canonical guest fields shared by native fork and portable device state. */
+static const NativeStateField pwm_state_fields[] = {
+    NS_WORD(STMP3770PWMState, ctrl0),
+    NS_WORD(STMP3770PWMState, period),
+    NS_WORD(STMP3770PWMState, duty),
+    NS_WORD(STMP3770PWMState, active),
+    NS_WORD(STMP3770PWMState, channel[0].latched_active),
+    NS_WORD(STMP3770PWMState, channel[0].latched_period),
+    NS_WORD(STMP3770PWMState, channel[0].pending_active),
+    NS_WORD(STMP3770PWMState, channel[0].pending_period),
+    NS_WORD(STMP3770PWMState, channel[1].latched_active),
+    NS_WORD(STMP3770PWMState, channel[1].latched_period),
+    NS_WORD(STMP3770PWMState, channel[1].pending_active),
+    NS_WORD(STMP3770PWMState, channel[1].pending_period),
+    NS_WORD(STMP3770PWMState, channel[2].latched_active),
+    NS_WORD(STMP3770PWMState, channel[2].latched_period),
+    NS_WORD(STMP3770PWMState, channel[2].pending_active),
+    NS_WORD(STMP3770PWMState, channel[2].pending_period),
+    NS_WORD(STMP3770PWMState, channel[3].latched_active),
+    NS_WORD(STMP3770PWMState, channel[3].latched_period),
+    NS_WORD(STMP3770PWMState, channel[3].pending_active),
+    NS_WORD(STMP3770PWMState, channel[3].pending_period),
+    NS_WORD(STMP3770PWMState, channel[4].latched_active),
+    NS_WORD(STMP3770PWMState, channel[4].latched_period),
+    NS_WORD(STMP3770PWMState, channel[4].pending_active),
+    NS_WORD(STMP3770PWMState, channel[4].pending_period),
+    NS_HALF(STMP3770PWMState, channel[0].counter),
+    NS_HALF(STMP3770PWMState, channel[1].counter),
+    NS_HALF(STMP3770PWMState, channel[2].counter),
+    NS_HALF(STMP3770PWMState, channel[3].counter),
+    NS_HALF(STMP3770PWMState, channel[4].counter),
+    NS_FLAG(STMP3770PWMState, pwm2_analog_enable),
+    NS_FLAG(STMP3770PWMState, xtal_gated),
+    NS_FLAG(STMP3770PWMState, channel[0].pending),
+    NS_FLAG(STMP3770PWMState, channel[0].latched),
+    NS_FLAG(STMP3770PWMState, channel[0].running),
+    NS_FLAG(STMP3770PWMState, channel[1].pending),
+    NS_FLAG(STMP3770PWMState, channel[1].latched),
+    NS_FLAG(STMP3770PWMState, channel[1].running),
+    NS_FLAG(STMP3770PWMState, channel[2].pending),
+    NS_FLAG(STMP3770PWMState, channel[2].latched),
+    NS_FLAG(STMP3770PWMState, channel[2].running),
+    NS_FLAG(STMP3770PWMState, channel[3].pending),
+    NS_FLAG(STMP3770PWMState, channel[3].latched),
+    NS_FLAG(STMP3770PWMState, channel[3].running),
+    NS_FLAG(STMP3770PWMState, channel[4].pending),
+    NS_FLAG(STMP3770PWMState, channel[4].latched),
+    NS_FLAG(STMP3770PWMState, channel[4].running),
+};
 
 const NativeDeviceType native_type_stmp3770_pwm = {
     .name = TYPE_STMP3770_PWM,
@@ -434,5 +461,8 @@ const NativeDeviceType native_type_stmp3770_pwm = {
     .reset = pwm_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_pwm_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = pwm_state_fields,
+    .state_field_count = ARRAY_SIZE(pwm_state_fields),
+    .state_version = 1,
 };

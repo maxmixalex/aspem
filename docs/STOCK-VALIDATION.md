@@ -1002,3 +1002,26 @@ intermediate residue, both channel completions and exact readback across
 multiple 16-byte FIFO capacities. This does not implement UART receive
 timeout dummy-data/status semantics or physical serial input transport;
 the preexisting UART timing model is nominal, not cycle accurate.
+
+## SSP DMA request admission and word residue (2026-12-14)
+
+STMP3770 v1.04, Chapter 16, Tables 751 and 763 (pp. 545–546,
+553–554):
+https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+
+The SSP request callback now admits complete words only with DMA_ENABLE,
+RUN, DATA_XFER, nonzero source clock and an ungated local block. The
+descriptor direction must match READ. The word-length field encodes
+bits minus one: field 7 uses one byte, fields 8 and 15 use two bytes.
+The status request reflects those admission conditions. CPU configuration
+and clock changes reevaluate a previously queued DMA descriptor.
+
+Existing SSP DMA contracts now explicitly enable the data phase and
+correct direction/width rather than relying on a disabled controller
+moving bytes. Six parameterized cases cover the two SSP instances and
+8/9/16-bit words, local and source gates, wrong direction, and the
+residue of a three-word descriptor after the peripheral has accepted
+only two. The unmatched suffix and completion credit remain unchanged
+until software resets the channel. The existing serial DATA abstraction
+is retained; real external device responses, serial bit timing and
+full DMA termination semantics are not established by these tests.

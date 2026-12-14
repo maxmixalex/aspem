@@ -35,6 +35,8 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStatusBar>
+#include <QStyleOptionButton>
+#include <QStylePainter>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolBar>
@@ -156,6 +158,37 @@ class Lcd final : public QWidget {
 
   private:
     std::array<uint8_t, ASPEM_LCD_WIDTH * ASPEM_LCD_HEIGHT> frame_{};
+};
+
+/* Use the platform's own button style. A guest key can be held by either
+ * the mouse or host keyboard without changing Qt's mouse-grab state. */
+class CalculatorKey final : public QPushButton {
+  public:
+    explicit CalculatorKey(const QString& label) : QPushButton(label) {}
+    void set_guest_pressed(bool pressed) {
+        if (guest_pressed_ != pressed) {
+            guest_pressed_ = pressed;
+            update();
+        }
+    }
+    bool guest_pressed() const {
+        return guest_pressed_;
+    }
+
+  protected:
+    void paintEvent(QPaintEvent*) override {
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        if (guest_pressed_) {
+            option.state |= QStyle::State_Sunken;
+            option.state &= ~QStyle::State_Raised;
+        }
+        QStylePainter painter(this);
+        painter.drawControl(QStyle::CE_PushButton, option);
+    }
+
+  private:
+    bool guest_pressed_{};
 };
 
 class LaunchDialog final : public QDialog {
@@ -439,6 +472,10 @@ class Window final : public QMainWindow {
             });
         });
         setFocusPolicy(Qt::StrongFocus);
+        connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* next) {
+            if (next && next->window() == this && is_editor(next))
+                release_host_keys();
+        });
         resize(900, 730);
         if (persist_layout_) {
             QSettings settings;
@@ -561,14 +598,40 @@ class Window final : public QMainWindow {
             readback != program)
             return false;
         const auto home = aspem::key_code("home");
-        input(home, true, false);
+        const auto del = aspem::key_code("del");
+        if (!key_buttons_[home] || !key_buttons_[del] ||
+            !key_buttons_[del]->toolTip().contains("Delete"))
+            return false;
+        setFocus();
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_Home, Qt::NoModifier);
+        QKeyEvent release(QEvent::KeyRelease, Qt::Key_Home, Qt::NoModifier);
+        keyPressEvent(&press);
+        if (!controls_->key_pressed(home) || !key_buttons_[home]->guest_pressed())
+            return false;
         input(home, true, true);
-        input(home, false, false);
-        if (!controls_->key_pressed(home))
+        keyReleaseEvent(&release);
+        if (!controls_->key_pressed(home) || !key_buttons_[home]->guest_pressed())
             return false;
         release_keys();
-        if (controls_->key_pressed(home))
+        if (controls_->key_pressed(home) || key_buttons_[home]->guest_pressed())
             return false;
+        QKeyEvent del_press(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+        QKeyEvent del_release(QEvent::KeyRelease, Qt::Key_Delete, Qt::NoModifier);
+        keyPressEvent(&del_press);
+        if (!controls_->key_pressed(del) || !key_buttons_[del]->guest_pressed())
+            return false;
+        debug_dock_->show();
+        address_->setFocus();
+        QApplication::processEvents();
+        if (!is_editor(focusWidget()) || controls_->key_pressed(del) ||
+            key_buttons_[del]->guest_pressed())
+            return false;
+        keyPressEvent(&del_press);
+        if (controls_->key_pressed(del))
+            return false;
+        keyReleaseEvent(&del_release);
+        debug_dock_->hide();
+        setFocus();
         usb_->trigger();
         if (!controls_->usb_connected())
             return false;
@@ -659,6 +722,11 @@ class Window final : public QMainWindow {
 
   protected:
     void keyPressEvent(QKeyEvent* event) override {
+        if (is_editor(focusWidget()) ||
+            (event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier))) {
+            QMainWindow::keyPressEvent(event);
+            return;
+        }
         if (auto code = lookup(event->key())) {
             if (!event->isAutoRepeat())
                 input(*code, true, false);
@@ -668,7 +736,7 @@ class Window final : public QMainWindow {
         }
     }
     void keyReleaseEvent(QKeyEvent* event) override {
-        if (auto code = lookup(event->key())) {
+        if (auto code = lookup(event->key()); code && host_keys_[*code]) {
             if (!event->isAutoRepeat())
                 input(*code, false, false);
             event->accept();
@@ -693,9 +761,21 @@ class Window final : public QMainWindow {
     }
 
   private:
+    static bool is_editor(const QWidget* widget) {
+        for (auto* w = widget; w; w = w->parentWidget()) {
+            if (qobject_cast<const QLineEdit*>(w) || qobject_cast<const QPlainTextEdit*>(w) ||
+                qobject_cast<const QComboBox*>(w))
+                return true;
+            if (w->isWindow())
+                break;
+        }
+        return false;
+    }
     static std::optional<unsigned> lookup(int host) {
         if (host == Qt::Key_Enter)
             host = Qt::Key_Return;
+        if (host == Qt::Key_Delete)
+            host = Qt::Key_Backspace;
         for (const auto& k : softkeys)
             if (k.shortcut == host)
                 return aspem::key_code(k.id);
@@ -705,11 +785,21 @@ class Window final : public QMainWindow {
         return std::nullopt;
     }
     void button(QGridLayout* grid, const Key& k, int row, int column) {
-        auto* item = new QPushButton(QString::fromUtf8(k.name));
+        auto* item = new CalculatorKey(QString::fromUtf8(k.name));
         item->setFocusPolicy(Qt::NoFocus);
         item->setMinimumHeight(34);
         grid->addWidget(item, row, column);
         const auto code = aspem::key_code(k.id);
+        key_buttons_[code] = item;
+        item->setAccessibleName(QString::fromUtf8(k.name));
+        if (k.shortcut) {
+            QString shortcut = QKeySequence(k.shortcut).toString(QKeySequence::NativeText);
+            if (k.shortcut == Qt::Key_Backspace)
+                shortcut += " / Delete";
+            if (k.shortcut == Qt::Key_Return)
+                shortcut += " / Enter";
+            item->setToolTip(QString::fromUtf8(k.name) + " — " + shortcut);
+        }
         connect(item, &QPushButton::pressed, this, [this, code] { input(code, true, true); });
         connect(item, &QPushButton::released, this, [this, code] { input(code, false, true); });
     }
@@ -719,6 +809,22 @@ class Window final : public QMainWindow {
         auto& source = mouse ? mouse_keys_ : host_keys_;
         source[code] = pressed;
         guarded([&] { controls_->key(code, mouse_keys_[code] || host_keys_[code]); });
+    }
+    void release_host_keys() {
+        if (std::none_of(host_keys_.begin(), host_keys_.end(), [](bool held) { return held; }))
+            return;
+        if (!controls_ || !controls_->fault().empty()) {
+            host_keys_.fill(false);
+            return;
+        }
+        guarded([&] {
+            for (unsigned code = 0; code < host_keys_.size(); ++code) {
+                if (!host_keys_[code])
+                    continue;
+                host_keys_[code] = false;
+                controls_->key(code, mouse_keys_[code]);
+            }
+        });
     }
     void release_keys() {
         host_keys_.fill(false);
@@ -1330,6 +1436,12 @@ class Window final : public QMainWindow {
         lcd_->capture(machine_.get());
         const bool loaded = bool(controls_);
         const bool ready = loaded && controls_->fault().empty();
+        for (unsigned code = 0; code < key_buttons_.size(); ++code) {
+            if (auto* button = key_buttons_[code]) {
+                button->setEnabled(ready);
+                button->set_guest_pressed(loaded && controls_->key_pressed(code));
+            }
+        }
         run_->setEnabled(ready && !timer_.isActive());
         pause_->setEnabled(loaded && timer_.isActive());
         step_->setEnabled(ready && !timer_.isActive());
@@ -1404,6 +1516,7 @@ class Window final : public QMainWindow {
     inline static unsigned live_windows_ = 0;
     std::unique_ptr<aspem::SessionControls> controls_;
     std::array<bool, 81> host_keys_{}, mouse_keys_{};
+    std::array<CalculatorKey*, 81> key_buttons_{};
     Lcd* lcd_{};
     QDockWidget *debug_dock_{}, *code_dock_{}, *trace_dock_{};
     QLabel* trace_label_{};

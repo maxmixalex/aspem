@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "machine_internal.h"
+#include "device_state.h"
 #include "hw/rtc/stmp3770_rtc.h"
 
 typedef struct {
@@ -160,6 +161,158 @@ static void test_memory_and_rtc_components(void) {
     aspem_machine_destroy(b);
     aspem_machine_destroy(a);
 }
+static void wr(NativeMachine* m, uint32_t address, uint32_t value) {
+    check(aspem_machine_write(m, address, 4, value), "device fixture write");
+}
+static uint32_t rd(NativeMachine* m, uint32_t address) {
+    uint32_t value = 0;
+    check(aspem_machine_read(m, address, 4, &value), "device fixture read");
+    return value;
+}
+static void compare_device_components(NativeMachine* a, NativeMachine* b) {
+    check(a->device_count == b->device_count, "same realized device topology");
+    for (unsigned i = 0; i < a->device_count; ++i) {
+        DeviceState* src = a->devices[i];
+        DeviceState* dst = b->devices[i];
+        size_t size = native_device_state_size(src);
+        if (!size)
+            continue;
+        uint8_t* one = malloc(size);
+        uint8_t* two = malloc(size);
+        check(one && two, "device comparison buffers");
+        check(native_device_save_state(src, one, size) &&
+                  native_device_save_state(dst, two, size) && !memcmp(one, two, size),
+              src->type->name);
+        free(one);
+        free(two);
+    }
+}
+static void test_portable_device_components(void) {
+    NativeMachine* a = aspem_machine_create(NULL);
+    NativeMachine* b = aspem_machine_create(NULL);
+    check(a && b, "independent device topology");
+    const uint32_t tim = 0x80068000, clk = 0x80040000, pwm = 0x80064000;
+    const uint32_t icoll = 0x80000000;
+    /* Freeze partially elapsed TIMROT and PWM periods with pending
+     * PWM divisor update, and ICOLL in its first arbitration stage. */
+    wr(a, tim + 8, 0xc0000000);
+    wr(a, tim + 0x20, 0x88);
+    wr(a, tim + 0x30, 4);
+    check(aspem_machine_advance(a, 50000), "partial TIMROT");
+    wr(a, tim + 4, 0x40000000);
+    wr(a, 0x80018140, 0);
+    wr(a, clk + 0x58, 1u << 29);
+    wr(a, pwm + 8, 0xc0000000);
+    wr(a, pwm + 0x10, 0x00010000);
+    wr(a, pwm + 0x20, 0x004b0003);
+    wr(a, pwm + 4, 1);
+    check(aspem_machine_advance(a, 500), "partial PWM");
+    wr(a, pwm + 0x20, 0x000b0003);
+    wr(a, clk + 0x54, 1u << 29);
+    wr(a, icoll + 0x28, 0xc0000000);
+    wr(a, icoll + 0x60, 0x900);
+    check(aspem_machine_advance(a, 25), "partial ICOLL");
+    wr(a, icoll + 0x24, 1u << 30);
+    /* Non-default serial configuration and a pending UART byte. */
+    wr(a, 0x8006c008, 0xc0000000);
+    wr(a, 0x8006c030, 0x00032c70);
+    wr(a, 0x8006c020, 0x00000381);
+    check(aspem_machine_write(a, 0x8006c060, 1, 0x53), "pending UART byte");
+    wr(a, 0x80010008, 0xc0000000);
+    wr(a, 0x80010070, 0x13572468);
+    wr(a, 0x80034008, 0xc0000000);
+    wr(a, 0x80034070, 0xaabbccdd);
+
+    unsigned supported = 0;
+    for (unsigned i = 0; i < a->device_count; ++i) {
+        DeviceState* src = a->devices[i];
+        DeviceState* dst = b->devices[i];
+        size_t size = native_device_state_size(src);
+        if (!size)
+            continue;
+        ++supported;
+        uint8_t* state = malloc(size);
+        uint8_t* readback = malloc(size);
+        check(state && readback, "device component buffers");
+        check(native_device_save_state(src, state, size) &&
+                  native_device_load_state(dst, state, size),
+              src->type->name);
+        check(native_device_save_state(dst, readback, size) && !memcmp(state, readback, size),
+              "device canonical roundtrip");
+        check(dst->owner == b && dst->type == src->type && dst->region != src->region,
+              "destination topology preserved");
+        const size_t bad[] = {0, 8, 12, 16, 20, 24, 28};
+        for (unsigned j = 0; j < ARRAY_SIZE(bad); ++j) {
+            state[bad[j]] ^= 1;
+            check(!native_device_load_state(dst, state, size), "reject incompatible device header");
+            state[bad[j]] ^= 1;
+        }
+        check(!native_device_load_state(dst, state, size - 1), "reject truncated component");
+        size_t field_offset = 32;
+        for (size_t j = 0; j < src->type->state_field_count; ++j) {
+            const NativeStateField* f = &src->type->state_fields[j];
+            if (f->kind == NS_BOOL) {
+                uint8_t original = state[field_offset];
+                state[field_offset] = 2;
+                check(!native_device_load_state(dst, state, size), "reject invalid guest Boolean");
+                state[field_offset] = original;
+                break;
+            }
+            size_t width = f->kind == NS_U64   ? 8
+                           : f->kind == NS_U32 ? 4
+                           : f->kind == NS_U16 ? 2
+                                               : 1;
+            field_offset += f->count * width;
+        }
+        if (dst->bank_count && dst->banks[dst->bank_count - 1].count) {
+            uint8_t last = state[size - 1];
+            state[size - 1] = 2;
+            check(!native_device_load_state(dst, state, size), "reject nonboolean input level");
+            state[size - 1] = last;
+        }
+        check(native_device_save_state(dst, readback, size) && !memcmp(state, readback, size),
+              "rejected decode leaves fields unchanged");
+        free(state);
+        free(readback);
+    }
+    check(supported == 8, "seven device types / eight instances");
+    size_t size = native_scheduler_state_size(a);
+    uint8_t* state = malloc(size);
+    uint8_t rtc[128];
+    check(state && native_scheduler_save(a, state, size) && native_scheduler_load(b, state, size) &&
+              stmp3770_rtc_save_state(STMP3770_RTC(a->rtc), rtc, sizeof(rtc)) &&
+              stmp3770_rtc_load_state(STMP3770_RTC(b->rtc), rtc, sizeof(rtc)),
+          "coordinate device and scheduler components");
+    free(state);
+    compare_device_components(a, b);
+    NativeMachine* branch = aspem_machine_fork(a);
+    check(branch != NULL, "fork using the same field declarations");
+    compare_device_components(a, branch);
+    aspem_machine_destroy(branch);
+    /* Resume each independent machine from its restored event state. */
+    for (unsigned i = 0; i < 2; ++i) {
+        NativeMachine* m = i == 0 ? a : b;
+        wr(m, icoll + 0x28, 1u << 30);
+        check(aspem_machine_advance(m, 58), "before ICOLL arbitration");
+        check(!(rd(m, icoll + 0x170) & 0x10000), "no early ICOLL pending");
+        check(aspem_machine_advance(m, 1), "ICOLL deadline");
+        check(rd(m, icoll + 0x170) & 0x10000, "restored ICOLL pending");
+        wr(m, tim + 8, 0x40000000);
+        wr(m, clk + 0x58, 1u << 29);
+        check(aspem_machine_advance(m, 833), "before PWM edge");
+        check(rd(m, 0x80018520) & 1, "preserved PWM output before edge");
+        check(aspem_machine_advance(m, 1), "PWM edge");
+        check(!(rd(m, 0x80018520) & 1), "restored PWM falling edge");
+        check(aspem_machine_advance(m, 74166), "TIMROT deadline");
+        check(rd(m, tim + 0x20) & 0x8000, "restored TIMROT interrupt");
+        check(rd(m, 0x8006c060) == 0x53, "restored UART event");
+        check(rd(m, 0x80010070) == 0x13572468 && rd(m, 0x80034070) == 0xaabbccdd,
+              "both SSP instances preserved independently");
+    }
+    compare_device_components(a, b);
+    aspem_machine_destroy(b);
+    aspem_machine_destroy(a);
+}
 int main(void) {
     Fixture a, b;
     init(&a);
@@ -254,6 +407,7 @@ int main(void) {
     destroy(&b);
     test_soc_scheduler();
     test_memory_and_rtc_components();
+    test_portable_device_components();
     puts("PASS: scheduler codec, rational phase, tie ordering, gate and powered-off deadlines");
     return 0;
 }

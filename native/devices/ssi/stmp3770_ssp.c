@@ -1,5 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
-#include "aspem_platform.h"
+#include "device_state.h"
 /*
  * STMP3770 SSP (Synchronous Serial Port) controller
  *
@@ -79,10 +79,9 @@ static void stmp3770_ssp_update_dma_status(STMP3770SSPState* s);
 static void stmp3770_ssp_update_status(STMP3770SSPState* s, uint32_t old_ctrl1);
 
 static unsigned int stmp3770_ssp_bytes_per_word(STMP3770SSPState* s) {
-    unsigned int word_length = (s->ctrl1 >> 4) & 0xFU;
-    unsigned int bytes_per_word = (word_length + 7U) / 8U;
-
-    return bytes_per_word ? bytes_per_word : 1;
+    /* WORD_LENGTH encodes bits minus one (Table 763). */
+    unsigned int word_length = ((s->ctrl1 >> 4) & 0xFU) + 1;
+    return (word_length + 7U) / 8U;
 }
 
 static void stmp3770_ssp_cancel_recv_timeout(STMP3770SSPState* s) {
@@ -271,13 +270,15 @@ static void stmp3770_ssp_update_debug(STMP3770SSPState* s) {
 static void stmp3770_ssp_update_dma_status(STMP3770SSPState* s) {
     uint32_t dma_bits = 0;
     bool run = s->ctrl0 & SSP_CTRL0_RUN;
-    bool dma_enable = s->ctrl1 & SSP_CTRL1_DMA_ENABLE;
+    bool dma_enable =
+        (s->ctrl1 & SSP_CTRL1_DMA_ENABLE) && stmp3770_ssp_enabled(s) && s->sspclk_rate != 0;
     uint32_t dma_err = SSP_STATUS_TIMEOUT | SSP_STATUS_DATA_CRC_ERR | SSP_STATUS_CEATA_CCS_ERR;
 
     if (dma_enable) {
-        if (run) {
+        if (run && (s->ctrl0 & SSP_CTRL0_DATA_XFER) && s->words_remaining &&
+            ((s->ctrl1 >> 4) & 0xfu) >= 3) {
             dma_bits |= SSP_STATUS_DMAREQ;
-        } else {
+        } else if (!run) {
             dma_bits |= (SSP_STATUS_DMAEND | SSP_STATUS_DMATERM);
         }
         if (s->status & dma_err) {
@@ -509,6 +510,7 @@ static void stmp3770_ssp_write(void* opaque, hwaddr offset, uint64_t value, unsi
         stmp3770_ssp_update_status(s, old_ctrl1);
         stmp3770_ssp_update_debug(s);
         stmp3770_ssp_update_dma_status(s);
+        stmp3770_dma_request_channel(s->dma, s->dma_channel);
         break;
     }
     case SSP_CTRL1: {
@@ -522,6 +524,7 @@ static void stmp3770_ssp_write(void* opaque, hwaddr offset, uint64_t value, unsi
         stmp3770_ssp_update_irq(s);
         stmp3770_ssp_update_debug(s);
         stmp3770_ssp_update_dma_status(s);
+        stmp3770_dma_request_channel(s->dma, s->dma_channel);
         break;
     }
     case SSP_CMD0:
@@ -672,6 +675,17 @@ static int stmp3770_ssp_dma_handler(STMP3770DMAState* dma, int channel, STMP3770
     return 0;
 }
 
+/* Table 751: DATA_XFER and READ select the serial data direction;
+ * Table 763: DMA_ENABLE gates the request/end signals. Retain the
+ * existing transaction-level serial DATA model; admit one whole word
+ * per request so a short descriptor cannot silently pad or retire. */
+static size_t stmp3770_ssp_dma_request(void* opaque, bool to_memory) {
+    STMP3770SSPState* s = STMP3770_SSP(opaque);
+    if (!(s->status & SSP_STATUS_DMAREQ) || to_memory != ((s->ctrl0 & SSP_CTRL0_READ) != 0))
+        return 0;
+    return stmp3770_ssp_bytes_per_word(s);
+}
+
 void stmp3770_ssp_set_clk_rate(STMP3770SSPState* s, uint32_t sspclk_hz) {
     s->sspclk_rate = sspclk_hz;
 
@@ -679,6 +693,8 @@ void stmp3770_ssp_set_clk_rate(STMP3770SSPState* s, uint32_t sspclk_hz) {
     stmp3770_ssp_cancel_data_timeout(s);
     stmp3770_ssp_start_resp_timeout(s);
     stmp3770_ssp_start_data_timeout(s);
+    stmp3770_ssp_update_dma_status(s);
+    stmp3770_dma_request_channel(s->dma, s->dma_channel);
 }
 
 void stmp3770_ssp_set_hclk_rate(STMP3770SSPState* s, uint32_t hclk_hz) {
@@ -696,29 +712,30 @@ void stmp3770_ssp_set_dma(STMP3770SSPState* s, STMP3770DMAState* dma, int channe
     }
 
     stmp3770_dma_set_channel_handler(dma, channel, stmp3770_ssp_dma_handler, s);
+    stmp3770_dma_set_channel_request(dma, channel, stmp3770_ssp_dma_request);
 }
 
-/* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_ssp_state(DeviceState* target, const DeviceState* source) {
-    STMP3770SSPState* dst = (STMP3770SSPState*)target;
-    const STMP3770SSPState* src = (const STMP3770SSPState*)source;
-    dst->dma_channel = src->dma_channel;
-    dst->ctrl0 = src->ctrl0;
-    dst->ctrl1 = src->ctrl1;
-    dst->words_remaining = src->words_remaining;
-    dst->cmd0 = src->cmd0;
-    dst->cmd1 = src->cmd1;
-    dst->compref = src->compref;
-    dst->compmask = src->compmask;
-    dst->timing = src->timing;
-    dst->data = src->data;
-    memcpy(dst->sdresp, src->sdresp, sizeof(dst->sdresp));
-    dst->status = src->status;
-    dst->debug = src->debug;
-    dst->sspclk_rate = src->sspclk_rate;
-    dst->hclk_hz = src->hclk_hz;
-    dst->fifo_count = src->fifo_count;
-    return true;
+/* Canonical guest fields shared by native fork and portable device state. */
+static const NativeStateField ssp_state_fields[] = {
+    NS_WORD(STMP3770SSPState, ctrl0),
+    NS_WORD(STMP3770SSPState, ctrl1),
+    NS_WORD(STMP3770SSPState, words_remaining),
+    NS_WORD(STMP3770SSPState, cmd0),
+    NS_WORD(STMP3770SSPState, cmd1),
+    NS_WORD(STMP3770SSPState, compref),
+    NS_WORD(STMP3770SSPState, compmask),
+    NS_WORD(STMP3770SSPState, timing),
+    NS_WORD(STMP3770SSPState, data),
+    NS_WORD(STMP3770SSPState, sdresp),
+    NS_WORD(STMP3770SSPState, status),
+    NS_WORD(STMP3770SSPState, debug),
+    NS_WORD(STMP3770SSPState, sspclk_rate),
+    NS_WORD(STMP3770SSPState, hclk_hz),
+    NS_BYTE(STMP3770SSPState, fifo_count),
+};
+static bool validate_ssp_state(const DeviceState* device) {
+    const STMP3770SSPState* s = (const STMP3770SSPState*)device;
+    return s->fifo_count <= 1 && s->words_remaining <= 0xffffu;
 }
 
 const NativeDeviceType native_type_stmp3770_ssp = {
@@ -730,5 +747,9 @@ const NativeDeviceType native_type_stmp3770_ssp = {
     .reset = stmp3770_ssp_reset,
     .finalize = stmp3770_ssp_finalize,
     .unrealize = NULL,
-    .copy_state = copy_ssp_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = ssp_state_fields,
+    .state_field_count = ARRAY_SIZE(ssp_state_fields),
+    .state_version = 1,
+    .validate_state = validate_ssp_state,
 };

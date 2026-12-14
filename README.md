@@ -76,7 +76,7 @@ virtual USB cable control, and the precise execution-budget contract.
 Masked register conditions and CPU data watchpoints are available. Stock HID
 catalog and Program read/export/import use independent native forks.
 Bounded actual instruction capture is available in Agent and Qt. The native
-CPU/MMU, scheduler, RAM/DFLPT and RTC state codecs are implemented; portable full-state
+CPU/MMU, scheduler, RAM/DFLPT, RTC and shared device state codecs are implemented; portable full-state
 snapshots remain future work.
 
 ## Desktop integration
@@ -91,6 +91,8 @@ The object browser and new-Program import use the shared stock HID client.
 Calculator and Developer workbench layouts retain separate dock arrangements
 through QSettings, with a reset-current-layout action. Recent calculators
 retain successful boot configurations locally (paths and settings only).
+The built-in keypad displays guest key holds and host shortcuts, and
+editing debugger fields does not feed host keys into the calculator.
 
 In-memory running-state checkpoints are available in the Agent SDK and Qt
 workbench, with repeatable restore and raw LCD SHA-256 observations. See

@@ -1,5 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
-#include "aspem_platform.h"
+#include "device_state.h"
 /*
  * STMP3770 Interrupt Collector (ICOLL)
  *
@@ -781,26 +781,42 @@ static void stmp3770_icoll_finalize(Object* obj) {
     ptimer_free(s->multicycle_timer);
 }
 
-/* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_icoll_state(DeviceState* target, const DeviceState* source) {
-    STMP3770ICOLLState* dst = (STMP3770ICOLLState*)target;
-    const STMP3770ICOLLState* src = (const STMP3770ICOLLState*)source;
-    dst->ctrl = src->ctrl;
-    dst->vbase = src->vbase;
-    memcpy(dst->priority, src->priority, sizeof(dst->priority));
-    dst->raw_status = src->raw_status;
-    dst->request_holding = src->request_holding;
-    memcpy(dst->level_active, src->level_active, sizeof(dst->level_active));
-    dst->current_level = src->current_level;
-    dst->fiq_enable = src->fiq_enable;
-    dst->debugflag = src->debugflag;
-    dst->vector = src->vector;
-    dst->vector_pending = src->vector_pending;
-    dst->fsm_state = src->fsm_state;
-    dst->selected_vector = src->selected_vector;
-    dst->selected_level = src->selected_level;
-    dst->hclk_hz = src->hclk_hz;
-    return true;
+/* Canonical guest fields shared by native fork and portable device state. */
+static const NativeStateField icoll_state_fields[] = {
+    NS_WORD(STMP3770ICOLLState, ctrl),
+    NS_WORD(STMP3770ICOLLState, vbase),
+    NS_WORD(STMP3770ICOLLState, priority),
+    NS_WORD(STMP3770ICOLLState, level_active),
+    NS_WORD(STMP3770ICOLLState, current_level),
+    NS_WORD(STMP3770ICOLLState, debugflag),
+    NS_WORD(STMP3770ICOLLState, vector),
+    NS_WORD(STMP3770ICOLLState, fsm_state),
+    NS_WORD(STMP3770ICOLLState, selected_vector),
+    NS_WORD(STMP3770ICOLLState, selected_level),
+    NS_WORD(STMP3770ICOLLState, hclk_hz),
+    NS_LONG(STMP3770ICOLLState, raw_status),
+    NS_LONG(STMP3770ICOLLState, request_holding),
+    NS_BYTE(STMP3770ICOLLState, fiq_enable),
+    NS_FLAG(STMP3770ICOLLState, vector_pending),
+};
+static bool validate_icoll_state(const DeviceState* device) {
+    const STMP3770ICOLLState* s = (const STMP3770ICOLLState*)device;
+    if (s->current_level >= 4 || s->selected_level >= 4 || s->vector >= 64 ||
+        s->selected_vector >= 64)
+        return false;
+    for (unsigned i = 0; i < ARRAY_SIZE(s->level_active); ++i)
+        if (s->level_active[i] > 64)
+            return false;
+    switch (s->fsm_state) {
+    case ICOLL_FSM_IDLE:
+    case ICOLL_FSM_MULTICYCLE1:
+    case ICOLL_FSM_MULTICYCLE2:
+    case ICOLL_FSM_PENDING:
+    case ICOLL_FSM_ISR_RUNNING:
+        return true;
+    default:
+        return false;
+    }
 }
 
 const NativeDeviceType native_type_stmp3770_icoll = {
@@ -812,5 +828,9 @@ const NativeDeviceType native_type_stmp3770_icoll = {
     .reset = stmp3770_icoll_reset,
     .finalize = stmp3770_icoll_finalize,
     .unrealize = NULL,
-    .copy_state = copy_icoll_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = icoll_state_fields,
+    .state_field_count = ARRAY_SIZE(icoll_state_fields),
+    .state_version = 1,
+    .validate_state = validate_icoll_state,
 };

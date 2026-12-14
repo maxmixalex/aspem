@@ -1,5 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
-#include "aspem_platform.h"
+#include "device_state.h"
 /*
  * STMP3770 Clock Generation and Control (CLKCTRL)
  *
@@ -865,32 +865,33 @@ static void native_type_stmp3770_clkctrl_defaults(DeviceState* dev) {
     ((STMP3770CLKCTRLState*)dev)->hbus_settle_cycles = 4;
 }
 
-/* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_clkctrl_state(DeviceState* target, const DeviceState* source) {
-    STMP3770CLKCTRLState* dst = (STMP3770CLKCTRLState*)target;
-    const STMP3770CLKCTRLState* src = (const STMP3770CLKCTRLState*)source;
-    dst->pllctrl0 = src->pllctrl0;
-    dst->pllctrl1 = src->pllctrl1;
-    dst->cpu = src->cpu;
-    dst->hbus = src->hbus;
-    dst->hbus_busy_until_ns = src->hbus_busy_until_ns;
-    dst->pll_lock_until_ns = src->pll_lock_until_ns;
-    dst->hbus_settle_cycles = src->hbus_settle_cycles;
-    dst->xbus = src->xbus;
-    dst->xtal = src->xtal;
-    dst->pix = src->pix;
-    dst->ssp = src->ssp;
-    dst->gpmi = src->gpmi;
-    dst->spdif = src->spdif;
-    dst->frac = src->frac;
-    dst->clkseq = src->clkseq;
-    dst->reset = src->reset;
-    dst->pll_powered = src->pll_powered;
-    dst->icoll_busy = src->icoll_busy;
-    dst->cpuclk_running = src->cpuclk_running;
-    dst->hclk_rate_cb_count = src->hclk_rate_cb_count;
-    dst->ssp_rate_cb_count = src->ssp_rate_cb_count;
-    return true;
+/* Canonical guest fields shared by native fork and portable device state. */
+static const NativeStateField clkctrl_state_fields[] = {
+    NS_WORD(STMP3770CLKCTRLState, pllctrl0),
+    NS_WORD(STMP3770CLKCTRLState, pllctrl1),
+    NS_WORD(STMP3770CLKCTRLState, cpu),
+    NS_WORD(STMP3770CLKCTRLState, hbus),
+    NS_WORD(STMP3770CLKCTRLState, hbus_settle_cycles),
+    NS_WORD(STMP3770CLKCTRLState, xbus),
+    NS_WORD(STMP3770CLKCTRLState, xtal),
+    NS_WORD(STMP3770CLKCTRLState, pix),
+    NS_WORD(STMP3770CLKCTRLState, ssp),
+    NS_WORD(STMP3770CLKCTRLState, gpmi),
+    NS_WORD(STMP3770CLKCTRLState, spdif),
+    NS_WORD(STMP3770CLKCTRLState, frac),
+    NS_WORD(STMP3770CLKCTRLState, clkseq),
+    NS_WORD(STMP3770CLKCTRLState, reset),
+    NS_LONG(STMP3770CLKCTRLState, hbus_busy_until_ns),
+    NS_LONG(STMP3770CLKCTRLState, pll_lock_until_ns),
+    NS_FLAG(STMP3770CLKCTRLState, pll_powered),
+    NS_FLAG(STMP3770CLKCTRLState, icoll_busy),
+    NS_FLAG(STMP3770CLKCTRLState, cpuclk_running),
+};
+static bool validate_clkctrl_state(const DeviceState* device) {
+    const STMP3770CLKCTRLState* s = (const STMP3770CLKCTRLState*)device;
+    return s->hbus_busy_until_ns >= 0 && s->pll_lock_until_ns >= 0 && (s->cpu & CPU_DIV_CPU_MASK) &&
+           (s->cpu & CPU_DIV_XTAL_MASK) && (s->hbus & HBUS_DIV_MASK) &&
+           (s->frac & FRAC_CPUFRAC_MASK) && (s->frac & FRAC_IOFRAC_MASK);
 }
 
 const NativeDeviceType native_type_stmp3770_clkctrl = {
@@ -902,5 +903,9 @@ const NativeDeviceType native_type_stmp3770_clkctrl = {
     .reset = stmp3770_clkctrl_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_clkctrl_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = clkctrl_state_fields,
+    .state_field_count = ARRAY_SIZE(clkctrl_state_fields),
+    .state_version = 1,
+    .validate_state = validate_clkctrl_state,
 };

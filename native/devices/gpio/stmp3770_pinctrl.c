@@ -1,5 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
-#include "aspem_platform.h"
+#include "device_state.h"
 /*
  * STMP3770 Pin Control and GPIO
  *
@@ -630,27 +630,23 @@ static void stmp3770_pinctrl_init(Object* obj) {
     }
 }
 
-/* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_pinctrl_state(DeviceState* target, const DeviceState* source) {
-    STMP3770PINCTRLState* dst = (STMP3770PINCTRLState*)target;
-    const STMP3770PINCTRLState* src = (const STMP3770PINCTRLState*)source;
-    dst->ctrl = src->ctrl;
-    memcpy(dst->muxsel, src->muxsel, sizeof(dst->muxsel));
-    memcpy(dst->drive, src->drive, sizeof(dst->drive));
-    memcpy(dst->pull, src->pull, sizeof(dst->pull));
-    memcpy(dst->dout, src->dout, sizeof(dst->dout));
-    memcpy(dst->din, src->din, sizeof(dst->din));
-    memcpy(dst->doe, src->doe, sizeof(dst->doe));
-    memcpy(dst->prev_din, src->prev_din, sizeof(dst->prev_din));
-    memcpy(dst->external_mask, src->external_mask, sizeof(dst->external_mask));
-    memcpy(dst->external_level, src->external_level, sizeof(dst->external_level));
-    memcpy(dst->pwm_output, src->pwm_output, sizeof(dst->pwm_output));
-    memcpy(dst->pin2irq, src->pin2irq, sizeof(dst->pin2irq));
-    memcpy(dst->irqen, src->irqen, sizeof(dst->irqen));
-    memcpy(dst->irqlevel, src->irqlevel, sizeof(dst->irqlevel));
-    memcpy(dst->irqpol, src->irqpol, sizeof(dst->irqpol));
-    memcpy(dst->irqstat, src->irqstat, sizeof(dst->irqstat));
-    memcpy(dst->key_state, src->key_state, sizeof(dst->key_state));
+/* Canonical guest fields shared by native fork and portable device state. */
+static const NativeStateField pinctrl_state_fields[] = {
+    NS_WORD(STMP3770PINCTRLState, ctrl),          NS_WORD(STMP3770PINCTRLState, muxsel),
+    NS_WORD(STMP3770PINCTRLState, drive),         NS_WORD(STMP3770PINCTRLState, pull),
+    NS_WORD(STMP3770PINCTRLState, dout),          NS_WORD(STMP3770PINCTRLState, din),
+    NS_WORD(STMP3770PINCTRLState, doe),           NS_WORD(STMP3770PINCTRLState, prev_din),
+    NS_WORD(STMP3770PINCTRLState, external_mask), NS_WORD(STMP3770PINCTRLState, external_level),
+    NS_WORD(STMP3770PINCTRLState, pin2irq),       NS_WORD(STMP3770PINCTRLState, irqen),
+    NS_WORD(STMP3770PINCTRLState, irqlevel),      NS_WORD(STMP3770PINCTRLState, irqpol),
+    NS_WORD(STMP3770PINCTRLState, irqstat),       NS_BYTE(STMP3770PINCTRLState, pwm_output),
+    NS_LONG(STMP3770PINCTRLState, key_state),
+};
+static bool validate_pinctrl_state(const DeviceState* device) {
+    const STMP3770PINCTRLState* s = (const STMP3770PINCTRLState*)device;
+    for (unsigned i = 0; i < ARRAY_SIZE(s->pwm_output); ++i)
+        if (s->pwm_output[i] > STMP3770_PINCTRL_PWM_HI_Z)
+            return false;
     return true;
 }
 
@@ -663,5 +659,9 @@ const NativeDeviceType native_type_stmp3770_pinctrl = {
     .reset = stmp3770_pinctrl_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_pinctrl_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = pinctrl_state_fields,
+    .state_field_count = ARRAY_SIZE(pinctrl_state_fields),
+    .state_version = 1,
+    .validate_state = validate_pinctrl_state,
 };

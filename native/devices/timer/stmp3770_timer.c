@@ -1,5 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
-#include "aspem_platform.h"
+#include "device_state.h"
 /*
  * STMP3770 Timers and Rotary Decoder (TIMROT)
  *
@@ -903,36 +903,53 @@ void stmp3770_timer_set_pwm_input(STMP3770TimerState* s, unsigned int channel, b
     }
 }
 
-/* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_timer_state(DeviceState* target, const DeviceState* source) {
-    STMP3770TimerState* dst = (STMP3770TimerState*)target;
-    const STMP3770TimerState* src = (const STMP3770TimerState*)source;
-    dst->rotctrl = src->rotctrl;
-    dst->rotcount = src->rotcount;
-    memcpy(dst->pwm_input, src->pwm_input, sizeof(dst->pwm_input));
-    dst->rotary_state = src->rotary_state;
-    dst->rotary_stable_a = src->rotary_stable_a;
-    dst->rotary_stable_b = src->rotary_stable_b;
-    dst->rotary_candidate_a = src->rotary_candidate_a;
-    dst->rotary_candidate_b = src->rotary_candidate_b;
-    dst->rotary_samples_a = src->rotary_samples_a;
-    dst->rotary_samples_b = src->rotary_samples_b;
-    dst->xtal_gated = src->xtal_gated;
-    dst->xbus_div = src->xbus_div;
-    dst->rotary_initialized = src->rotary_initialized;
-    dst->rotary_error = src->rotary_error;
-    dst->duty_running_count = src->duty_running_count;
-    dst->duty_low_count = src->duty_low_count;
-    dst->duty_high_count = src->duty_high_count;
-    dst->duty_have_high = src->duty_have_high;
-    dst->test_signal_level = src->test_signal_level;
-    dst->test_signal_seen = src->test_signal_seen;
-    dst->version = src->version;
-    for (unsigned i = 0; i < STMP3770_NUM_TIMERS; ++i) {
-        dst->timer[i].timctrl = src->timer[i].timctrl;
-        dst->timer[i].fixed_count = src->timer[i].fixed_count;
-        dst->timer[i].running = src->timer[i].running;
-    }
+/* Canonical guest fields shared by native fork and portable device state. */
+static const NativeStateField timer_state_fields[] = {
+    NS_WORD(STMP3770TimerState, rotctrl),
+    NS_WORD(STMP3770TimerState, rotcount),
+    NS_WORD(STMP3770TimerState, xbus_div),
+    NS_WORD(STMP3770TimerState, version),
+    NS_WORD(STMP3770TimerState, timer[0].timctrl),
+    NS_WORD(STMP3770TimerState, timer[0].fixed_count),
+    NS_WORD(STMP3770TimerState, timer[1].timctrl),
+    NS_WORD(STMP3770TimerState, timer[1].fixed_count),
+    NS_WORD(STMP3770TimerState, timer[2].timctrl),
+    NS_WORD(STMP3770TimerState, timer[2].fixed_count),
+    NS_WORD(STMP3770TimerState, timer[3].timctrl),
+    NS_WORD(STMP3770TimerState, timer[3].fixed_count),
+    NS_BYTE(STMP3770TimerState, pwm_input),
+    NS_BYTE(STMP3770TimerState, rotary_state),
+    NS_BYTE(STMP3770TimerState, rotary_stable_a),
+    NS_BYTE(STMP3770TimerState, rotary_stable_b),
+    NS_BYTE(STMP3770TimerState, rotary_candidate_a),
+    NS_BYTE(STMP3770TimerState, rotary_candidate_b),
+    NS_BYTE(STMP3770TimerState, rotary_samples_a),
+    NS_BYTE(STMP3770TimerState, rotary_samples_b),
+    NS_FLAG(STMP3770TimerState, xtal_gated),
+    NS_FLAG(STMP3770TimerState, rotary_initialized),
+    NS_FLAG(STMP3770TimerState, rotary_error),
+    NS_FLAG(STMP3770TimerState, duty_have_high),
+    NS_FLAG(STMP3770TimerState, test_signal_level),
+    NS_FLAG(STMP3770TimerState, test_signal_seen),
+    NS_FLAG(STMP3770TimerState, timer[0].running),
+    NS_FLAG(STMP3770TimerState, timer[1].running),
+    NS_FLAG(STMP3770TimerState, timer[2].running),
+    NS_FLAG(STMP3770TimerState, timer[3].running),
+    NS_HALF(STMP3770TimerState, duty_running_count),
+    NS_HALF(STMP3770TimerState, duty_low_count),
+    NS_HALF(STMP3770TimerState, duty_high_count),
+};
+static bool validate_timer_state(const DeviceState* device) {
+    const STMP3770TimerState* s = (const STMP3770TimerState*)device;
+    if (!s->xbus_div || s->rotary_state > 3 || s->rotary_stable_a > 1 || s->rotary_stable_b > 1 ||
+        s->rotary_candidate_a > 1 || s->rotary_candidate_b > 1)
+        return false;
+    for (unsigned i = 0; i < ARRAY_SIZE(s->pwm_input); ++i)
+        if (s->pwm_input[i] > 1)
+            return false;
+    for (unsigned i = 0; i < ARRAY_SIZE(s->timer); ++i)
+        if (s->timer[i].fixed_count > 0xffffu)
+            return false;
     return true;
 }
 
@@ -945,5 +962,9 @@ const NativeDeviceType native_type_stmp3770_timer = {
     .reset = stmp3770_timer_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_timer_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = timer_state_fields,
+    .state_field_count = ARRAY_SIZE(timer_state_fields),
+    .state_version = 1,
+    .validate_state = validate_timer_state,
 };

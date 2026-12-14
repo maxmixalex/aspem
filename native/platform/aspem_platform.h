@@ -151,6 +151,11 @@ struct NativeDeviceType {
     void (*unrealize)(DeviceState*);
     /* Copy guest-owned state into an independently realized device. */
     bool (*copy_state)(DeviceState*, const DeviceState*);
+    /* Optional portable guest fields; also used for native fork. */
+    const struct NativeStateField* state_fields;
+    size_t state_field_count;
+    uint32_t state_version;
+    bool (*validate_state)(const DeviceState*);
 };
 #define OBJECT(x) ((Object*)(x))
 #define DEVICE(x) ((DeviceState*)(x))

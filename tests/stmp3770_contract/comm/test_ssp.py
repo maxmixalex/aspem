@@ -220,7 +220,7 @@ async def test_ssp_dma_read_write_contract(machine):
     dma_write = 1
     dma_read = 2
     xfer_count = 4
-    pio_ctrl0 = run_bit | xfer_count
+    pio_ctrl0 = run_bit | (1 << 24) | xfer_count
 
     async def run_ssp_dma_for(ssp_base, ch_cur, ch_nxt, ch_sema, ch_debug2, desc, done_desc, bar):
         terminal = semaphore_bit | irq_on_complete_bit
@@ -233,11 +233,12 @@ async def test_ssp_dma_read_write_contract(machine):
         # release SSP clock gate and reset, then seed DATA
         await machine.writel(CLKCTRL_BASE + 0x070, 0x00000001)
         await machine.writel(ssp_base + 0x008, 0xC0000000)
+        await machine.writel(ssp_base + 0x060, (7 << 4) | (1 << 13))
         await machine.writel(ssp_base + 0x070, 0x42)
         await machine.writel(bar, 0)
 
         # DMA_WRITE (peripheral -> memory)
-        await write_descriptor(machine, desc, done_desc, write_command, bar, pio_ctrl0)
+        await write_descriptor(machine, desc, done_desc, write_command, bar, pio_ctrl0 | (1 << 25))
         await write_descriptor(machine, done_desc, 0, terminal, 0)
         await machine.writel(ch_nxt, desc)
         await machine.writel(ch_sema, 1)
@@ -329,12 +330,12 @@ async def test_ssp_xfer_count_word_width_contract(machine):
     # release SSP clock gate and reset; configure 16-bit word width
     await machine.writel(CLKCTRL_BASE + 0x070, 0x00000001)
     await machine.writel(SSP1_BASE + 0x008, 0xC0000000)
-    await machine.writel(SSP1_BASE + 0x060, word_length << 4)
+    await machine.writel(SSP1_BASE + 0x060, (word_length << 4) | (1 << 13))
     await machine.writel(SSP1_BASE + 0x050, 0x00000200)
 
     xfer_words = 2
     byte_count = 4
-    pio_ctrl0 = run_bit | xfer_words
+    pio_ctrl0 = run_bit | (1 << 24) | xfer_words
     desc = SRAM_BASE + 0x4000
     done_desc = SRAM_BASE + 0x4040
     bar = SRAM_BASE + 0x00010008
@@ -346,7 +347,7 @@ async def test_ssp_xfer_count_word_width_contract(machine):
     # DMA_WRITE: 16-bit SSP produces two 16-bit words of the same DATA value
     await machine.writel(SSP1_BASE + 0x070, 0x12345678)
     await machine.writel(bar, 0)
-    await write_descriptor(machine, desc, done_desc, write_command, bar, pio_ctrl0)
+    await write_descriptor(machine, desc, done_desc, write_command, bar, pio_ctrl0 | (1 << 25))
     await write_descriptor(machine, done_desc, 0, terminal, 0)
     await machine.writel(APBH_BASE + 0x0C0, desc)
     await machine.writel(APBH_BASE + 0x0F0, 1)
@@ -573,6 +574,8 @@ async def test_ssp_debug_and_dma_status_contract(machine):
     # release SFTRST/CLKGATE
     await machine.writel(SSP1_BASE + 0x008, 0xC0000000)
 
+    await machine.writel(CLKCTRL_BASE + 0x070, 1)
+
     # SD/MMC mode: 8-bit word, DMA enabled, command + data write
     await machine.writel(SSP1_BASE + 0x060, 0x00002073)
     await machine.writel(SSP1_BASE + 0x070, 0x12345678)
@@ -784,3 +787,53 @@ async def test_ssp_timeout_and_error_status_contract(machine):
     assert (status & sdio_irq_bit) == 0, (
         "SSP SDIO_IRQ status must clear when CTRL1 SDIO_IRQ is cleared"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("base", "channel_base"), [(SSP1_BASE, 0x0B0), (SSP2_BASE, 0x120)])
+@pytest.mark.parametrize(("width_field", "byte_width"), [(7, 1), (8, 2), (15, 2)])
+async def test_ssp_dma_request_gates_and_word_residue(
+    machine, base, channel_base, width_field, byte_width
+):
+    nxt = APBH_BASE + channel_base + 0x10
+    sema = APBH_BASE + channel_base + 0x40
+    debug2 = APBH_BASE + channel_base + 0x60
+    desc, buf = 0x6000, 0x6100
+    n = 3 * byte_width
+    await machine.writel(APBH_BASE + 8, 0xC0000000)
+    await machine.writel(base + 8, 0x80000000)  # Leave local CLKGATE asserted.
+    await machine.writel(base + 0x60, width_field << 4)
+    await machine.writel(base + 0x70, 0x01A5)
+    for i in range(n + 1):
+        await machine.writeb(buf + i, 0xCC)
+    # CPU supplies CTRL0; descriptor asks for three words, peripheral two.
+    await write_descriptor(machine, desc, 0, (n << 16) | 0x49, buf)
+    await machine.writel(nxt, desc)
+    await machine.writel(sema, 1)
+    expected = (n << 16) | n
+    assert await machine.readl(debug2) == expected
+    await machine.writel(base, (1 << 30) | (1 << 29) | (1 << 24) | 2)
+    await machine.writel(base + 0x64, 1 << 13)
+    await machine.clock_step(100_000)
+    assert await machine.readl(debug2) == expected
+    # Neither enabling the local gate nor the source clock alone permits
+    # a peripheral-to-memory transfer with READ cleared.
+    await machine.writel(base + 8, 1 << 30)
+    assert await machine.readl(debug2) == expected
+    await machine.writel(CLKCTRL_BASE + 0x070, 1)
+    assert await machine.readl(debug2) == expected
+    assert await machine.readl(buf) == 0xCCCCCCCC
+    await machine.writel(base + 4, 1 << 25)
+    # Two words moved, not three. The untouched suffix and credit prove
+    # that exhausting SSP XFER_COUNT does not fabricate DMA completion.
+    assert await machine.readl(sema) == 1 << 16
+    assert await machine.readl(debug2) == (byte_width << 16) | byte_width
+    actual = bytes([await machine.readb(buf + i) for i in range(n + 1)])
+    word = bytes([0xA5]) if byte_width == 1 else bytes([0xA5, 1])
+    assert actual == word * 2 + bytes([0xCC]) * (byte_width + 1)
+    assert not (await machine.readl(base)) & (1 << 29)
+    assert not (await machine.readl(APBH_BASE + 0x10)) & (1 << ((channel_base - 0x40) // 0x70))
+    # Explicit channel reset abandons an unfinished request.
+    channel = (channel_base - 0x40) // 0x70
+    await machine.writel(APBH_BASE + 4, 1 << (16 + channel))
+    assert await machine.readl(sema) == await machine.readl(debug2) == 0
