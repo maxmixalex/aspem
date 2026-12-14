@@ -335,10 +335,9 @@ void report(const Options& options, const Result& result) {
             std::cout << *options.usb_attach_slot;
         else
             std::cout << "null";
-        std::cout << ",\"enumerated\":" << result.usb.enumerated
-                  << ",\"device_descriptor\":\"" << hex_bytes(result.usb.device)
-                  << "\",\"configuration_descriptor\":\"" << hex_bytes(result.usb.configuration)
-                  << "\",\"hid_report_descriptors\":[";
+        std::cout << ",\"enumerated\":" << result.usb.enumerated << ",\"device_descriptor\":\""
+                  << hex_bytes(result.usb.device) << "\",\"configuration_descriptor\":\""
+                  << hex_bytes(result.usb.configuration) << "\",\"hid_report_descriptors\":[";
         for (size_t i = 0; i < result.usb.hid_reports.size(); ++i) {
             if (i)
                 std::cout << ',';

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "aspem/machine.h"
 #include "aspem/ecc4.h"
+#include "../../frontend/usb_probe.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -12,6 +13,78 @@ static void check(bool value, const char* msg) {
     if (!value) {
         std::fprintf(stderr, "FAIL: %s\n", msg);
         std::exit(1);
+    }
+}
+static void test_usb_control_write_pacing() {
+    std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> machine(
+        aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(machine != nullptr, "USB control fixture machine");
+    auto* m = machine.get();
+    constexpr uint32_t usb = 0x80080000, qh = 0x10000, rx = 0x12000, tx = 0x12020, buffer = 0x14000;
+    auto wr = [&](uint32_t address, uint32_t value) {
+        check(aspem_machine_write(m, address, 4, value), "USB fixture write");
+    };
+    auto rd = [&](uint32_t address) {
+        uint32_t value = 0;
+        check(aspem_machine_read(m, address, 4, &value), "USB fixture read");
+        return value;
+    };
+    check(aspem_machine_set_usb_connected(m, true), "control fixture attach");
+    wr(usb + 0x140, 2);
+    wr(usb + 0x1a8, 2);
+    wr(usb + 0x140, 1);
+    wr(usb + 0x158, qh);
+    check(aspem_machine_usb_reset(m, true, false) == ASPEM_USB_OK &&
+              aspem_machine_usb_reset(m, false, false) == ASPEM_USB_OK,
+          "control fixture reset");
+    std::array<uint8_t, 64> report{};
+    for (size_t i = 0; i < report.size(); ++i)
+        report[i] = static_cast<uint8_t>(i + 1);
+    unsigned phase = 0;
+    uint64_t slots = 0;
+    // A synthetic device posts OUT on SETUP and posts the IN status only
+    // after observing data completion. The fixture's receive window is
+    // deliberately shorter than a millisecond, unlike the old probe delay.
+    auto run = [&](uint64_t amount) {
+        slots += amount;
+        check(amount <= 100 && slots <= 1000, "no arbitrary control-stage delay");
+        if (phase == 0) {
+            check(rd(usb + 0x1ac) == 1, "control SETUP arrived");
+            check(rd(qh + 0x28) == 0x02010921 && rd(qh + 0x2c) == 0x00400000,
+                  "control SETUP fields");
+            wr(usb + 0x1ac, 1);
+            wr(qh + 8, rx);
+            wr(rx, 1);
+            wr(rx + 4, 0x00408080);
+            wr(rx + 8, buffer);
+            wr(usb + 0x1b0, 1);
+            ++phase;
+        } else if (phase == 1) {
+            check(rd(rx + 4) == 0x8000, "OUT completed before next guest step");
+            for (size_t i = 0; i < report.size(); i += 4) {
+                uint32_t expected = 0;
+                for (unsigned j = 0; j < 4; ++j)
+                    expected |= static_cast<uint32_t>(report[i + j]) << (8 * j);
+                check(rd(buffer + static_cast<uint32_t>(i)) == expected, "exact report DMA");
+            }
+            wr(qh + 64 + 8, tx);
+            wr(tx, 1);
+            wr(tx + 4, 0x8080);
+            wr(usb + 0x1b0, 1U << 16);
+            ++phase;
+        }
+        return true;
+    };
+    aspem::UsbProbe probe(m, run);
+    probe.control_write(0x21, 9, 0x0201, 0, report);
+    check(phase == 2 && slots == 200 && rd(tx + 4) == 0x8000,
+          "control write completes data and status without coarse waiting");
+    auto exhausted = [](uint64_t) { return false; };
+    aspem::UsbProbe stalled(m, exhausted);
+    try {
+        stalled.control_write(0x21, 9, 0x0201, 0, report);
+        check(false, "control write must respect guest execution budget");
+    } catch (const std::runtime_error&) {
     }
 }
 static void test_ocrom_backing() {
@@ -656,6 +729,7 @@ int main() {
     check(!aspem_machine_powered_off(machine.get()), "explicit boot clears poweroff");
     test_usb_host(machine.get());
     machine.reset();
+    test_usb_control_write_pacing();
     test_ocrom_backing();
     test_ecc4_codec();
     test_physical_nand();

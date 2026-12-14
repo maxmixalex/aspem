@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,6 +58,33 @@ template <typename Run> class UsbProbe {
         result.enumerated = true;
     }
 
+    // Submit one host-to-device control request (at most one EP0 packet).
+    // The guest may reuse the receive buffer after posting its status stage.
+    // Do not advance by milliseconds between SETUP, data and status: service
+    // a primed descriptor immediately, and advance only on NAK.
+    void control_write(uint8_t type, uint8_t request, uint16_t value, uint16_t index,
+                       std::span<const uint8_t> data = {}) {
+        if ((type & 0x80) || data.size() > max_packet_)
+            throw std::invalid_argument("Unsupported single-packet USB control write");
+        constexpr uint64_t poll_slots = 100; // 2 us of functional guest time.
+        submit_setup(type, request, value, index, static_cast<unsigned>(data.size()), poll_slots);
+        size_t actual = 0;
+        if (!data.empty()) {
+            retry(
+                [&] {
+                    return aspem_machine_usb_out(machine_, address_, 0, data.data(), data.size(),
+                                                 &actual);
+                },
+                "control data OUT", poll_slots);
+            if (actual != data.size())
+                throw std::runtime_error("Incomplete USB control write");
+        }
+        retry([&] { return aspem_machine_usb_in(machine_, address_, 0, nullptr, 0, &actual); },
+              "control status IN", poll_slots);
+        if (actual != 0)
+            throw std::runtime_error("Nonempty USB control status");
+    }
+
     void suspend_resume(UsbProbeResult& result) {
         if (!result.enumerated)
             throw std::runtime_error("USB suspend probe requires enumeration");
@@ -87,7 +115,8 @@ template <typename Run> class UsbProbe {
         if (!run_(slots))
             throw std::runtime_error("USB probe execution budget exhausted or guest stopped");
     }
-    template <typename Action> void retry(Action action, const char* stage) {
+    template <typename Action>
+    void retry(Action action, const char* stage, uint64_t poll_slots = 250000) {
         for (;;) {
             const auto rc = action();
             if (rc == ASPEM_USB_OK)
@@ -95,10 +124,11 @@ template <typename Run> class UsbProbe {
             if (rc != ASPEM_USB_NAK)
                 throw std::runtime_error(std::string("USB ") + stage +
                                          " failed: " + std::to_string(static_cast<int>(rc)));
-            step(250000); // 5 ms NAK polling interval, bounded by caller.
+            step(poll_slots); // NAK polling is bounded by the caller.
         }
     }
-    void setup(uint8_t type, uint8_t request, unsigned value, unsigned index, unsigned length) {
+    void submit_setup(uint8_t type, uint8_t request, unsigned value, unsigned index,
+                      unsigned length, uint64_t poll_slots) {
         const std::array<uint8_t, 8> packet{type,
                                             request,
                                             static_cast<uint8_t>(value),
@@ -107,7 +137,11 @@ template <typename Run> class UsbProbe {
                                             static_cast<uint8_t>(index >> 8),
                                             static_cast<uint8_t>(length),
                                             static_cast<uint8_t>(length >> 8)};
-        retry([&] { return aspem_machine_usb_setup(machine_, address_, packet.data()); }, "SETUP");
+        retry([&] { return aspem_machine_usb_setup(machine_, address_, packet.data()); }, "SETUP",
+              poll_slots);
+    }
+    void setup(uint8_t type, uint8_t request, unsigned value, unsigned index, unsigned length) {
+        submit_setup(type, request, value, index, length, 250000);
         step(250000);
     }
     std::vector<uint8_t> control_in(uint8_t type, uint8_t request, unsigned value, unsigned index,

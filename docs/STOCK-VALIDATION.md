@@ -568,3 +568,36 @@ missing application replies. Exact object directory and program/file
 round-trip are not yet qualified. USB transport success alone does not
 establish that application data transfer has completed. No application
 reply was synthesized to conceal this remaining failure.
+
+## Stock HID object round-trip (2026-12-14)
+
+The coarse 5 ms host-side delay between EP0 SETUP, OUT data and status
+was the cause of the observed command-reply displacement in the tested
+stock session. CPU observations showed that the next received report
+could be cleared before it was consumed. Full-speed negotiation and
+additional post-completion polling alone did not fix it. The generic
+`UsbProbe::control_write` services a ready descriptor immediately and
+advances guest execution in 100-slot increments only on NAK, with the
+caller's execution budget. It supports one EP0 packet and validates the
+data count and zero-length status. Standard enumeration is unchanged.
+The synthetic host/device fixture independently checks exact DMA data,
+status completion and the exhausted-budget path.
+
+With the matching private Rev 17818 NAND and OCROM, the unmodified
+normal-mode device returned the expected handshake and 18-byte identity,
+then a complete 58-entry object directory. Two ordinary test Programs of
+84 and 444 UTF-16 source bytes were separately uploaded to fresh virtual
+NAND copies and read back byte-for-byte. Both sessions listed 59 objects
+after upload. The 444-byte source required eight outgoing HID reports.
+The original input files were unchanged and no unbacked OCROM reads
+occurred. Neither the original inputs nor captured user objects are
+published. This is functional stock object transfer, not a claim of
+arbitrary file support or physical USB timing accuracy.
+
+A larger multi-report Program transfer remains unqualified: a roughly
+3 KiB attempt with faster interrupt-IN polling and an extended budget
+still stopped accepting control writes at continuation 24. Do not infer
+unlimited transfer length from the two successful round trips. Continued
+connection/reconnection and persistence of uploaded objects across an OS
+power cycle still need separate validation. The new host helper is not
+yet exposed as a general interactive CLI feature.
