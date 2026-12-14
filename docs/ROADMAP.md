@@ -159,3 +159,11 @@ collector preserves partial arbitration and soft-reset timing under HCLK
 changes, and its gated in-flight state is copied by native forks.
 Next review APBH/APBX DMA WAIT4ENDCMD, freeze/ungate, semaphore and
 completion IRQ sequencing against the same STMP3770 reference.
+
+APBH/APBX now share one descriptor retirement path for immediate and
+peripheral-END completion. A zero PHORE stops admission before the next
+descriptor is fetched, even when that descriptor would not decrement it.
+Global CLKGATE is independent of SFTRST, and block reset clears queued
+descriptors and sticky interrupt status. Deferred END, semaphore, and
+completion IRQ state survives an in-memory fork. Next qualify NANDLOCK
+arbitration, bus-error routing, and transfer-level timing.

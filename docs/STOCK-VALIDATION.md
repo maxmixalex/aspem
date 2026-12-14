@@ -828,3 +828,31 @@ manual does not specify all effects of priority reprogramming or module
 gating during arbitration, so the documented captured-state behavior is
 a model choice rather than a physical timing measurement. No new
 private-stock or physical-hardware acceptance is claimed for this change.
+
+## APBH/APBX descriptor retirement and module clock gate (2026-12-14)
+
+STMP3770 data sheet v1.04, chapters 11 and 12, especially printed
+pages 271, 274–275, 285, 338 and 341–342:
+https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+
+The independent module clock gate now retains queued work even when
+SFTRST is clear. A block soft reset clears the DMA state and asserts
+CLKGATE (reset completion is still modeled synchronously). Both the
+immediate and WAIT4ENDCMD paths retire through the same routine: update
+the semaphore and sticky completion status before admitting the next
+descriptor. A zero PHORE blocks the next fetch regardless of its
+SEMAPHORE bit, and the existing next pointer remains available when
+software supplies another credit. The variable descriptor header is
+three words; optional PIO words are read separately. DEBUG1 exposes
+WAIT_END while a modeled peripheral completion is outstanding.
+
+Eight new directed cases failed on the previous implementation and pass
+with the correction. A ninth exercises APBX I2C END during module gating,
+including independent IRQ mask/status delivery. A native fork checks
+deferred GPMI END retirement and separate descriptor admission. The
+older reserved APBX command test now provides two credits for two
+decrementing descriptors, retaining all its original sense-path assertions.
+All 270 Python tests and both native CTests pass with Clang 18 Release.
+The current implementation still uses transaction-level transfers and
+does not qualify DMA bus arbitration or reset-cycle latency. This is a
+register-level model result, not physical timing measurement.

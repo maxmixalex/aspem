@@ -304,6 +304,56 @@ static void test_icoll_arbitration_fork() {
     check((debug(branch.get()) >> 28) == 0 && (debug(m) >> 28) == 2,
           "fork acknowledge remains local");
 }
+static void test_dma_deferred_completion_fork() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "DMA fork fixture");
+    constexpr uint32_t apbh = 0x80004000, gpmi = 0x8000c000, clk = 0x80040000;
+    constexpr uint32_t cur = apbh + 0x200, nxt = apbh + 0x210, sema = apbh + 0x240;
+    constexpr uint32_t first = 0x4400, second = 0x4440, freeze = 1U << 4;
+    const auto wr = [](AspemMachine* m, uint32_t address, uint32_t value) {
+        check(aspem_machine_write(m, address, 4, value), "DMA fork write");
+    };
+    const auto rd = [](AspemMachine* m, uint32_t address) {
+        uint32_t value = 0;
+        check(aspem_machine_read(m, address, 4, &value), "DMA fork read");
+        return value;
+    };
+    auto* m = original.get();
+    wr(m, clk + 0x80, 1);
+    wr(m, gpmi, 0);
+    wr(m, apbh + 8, 0xc0000000);
+    for (unsigned cs = 0; cs < 4; ++cs)
+        check(aspem_machine_input(m, gpmi, "rdy-busy", cs, false), "DMA wait input");
+    wr(m, first, second);
+    wr(m, first + 4, 0x10ec);
+    wr(m, first + 8, 0);
+    wr(m, first + 12, (3U << 24) | (1U << 23));
+    wr(m, second, 0);
+    wr(m, second + 4, 0x48);
+    wr(m, second + 8, 0);
+    wr(m, nxt, first);
+    wr(m, sema, 1);
+    check(rd(m, cur) == first && rd(m, sema) == 0x10000, "DMA wait pending");
+    wr(m, apbh + 4, freeze);
+    check(aspem_machine_input(m, gpmi, "rdy-busy", 0, true), "DMA END while frozen");
+    check(rd(m, sema) == 0x10000 && !(rd(m, apbh + 0x10) & freeze), "DMA completion deferred");
+    Machine branch(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(branch), "fork latched DMA completion");
+    auto* b = branch.get();
+    wr(b, apbh + 8, freeze);
+    check(rd(b, sema) == 0 && rd(b, cur) == first && rd(b, nxt) == second &&
+              (rd(b, apbh + 0x10) & freeze),
+          "branch retires DMA exactly once");
+    check(rd(m, sema) == 0x10000 && !(rd(m, apbh + 0x10) & freeze), "original DMA remains frozen");
+    wr(b, apbh + 0x18, freeze);
+    wr(b, sema, 1);
+    check(rd(b, cur) == second && rd(b, sema) == 0 && (rd(b, apbh + 0x10) & freeze),
+          "branch runs separately admitted descriptor");
+    wr(m, apbh + 8, freeze);
+    check(rd(m, cur) == first && rd(m, sema) == 0 && (rd(m, apbh + 0x10) & freeze),
+          "original retires its preserved END");
+}
 static void test_pwm_phase_fork() {
     using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
     Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -1138,6 +1188,7 @@ int main() {
     test_fixed_xtal_gates_fork();
     test_xbus_phase_fork();
     test_icoll_arbitration_fork();
+    test_dma_deferred_completion_fork();
     test_pwm_phase_fork();
     test_ocrom_backing();
     test_ecc4_codec();

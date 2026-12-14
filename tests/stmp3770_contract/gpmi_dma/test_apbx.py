@@ -84,7 +84,8 @@ async def test_apbx_dma_sense_reserved_contract(machine):
     await write_descriptor(machine, success_descriptor, 0, DMA_SEMAPHORE | DMA_IRQONCMPLT, 0)
 
     await machine.writel(apbx_ch0_nxt, sense_descriptor)
-    await machine.writel(apbx_ch0_sema, 1)
+    # Both descriptors decrement PHORE, so admit both with two credits.
+    await machine.writel(apbx_ch0_sema, 2)
 
     current = await machine.readl(apbx_ch0_cur)
     assert current == success_descriptor, (

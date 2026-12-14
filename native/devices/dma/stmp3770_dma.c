@@ -110,6 +110,7 @@
 /* State machine values */
 #define STATEMACHINE_IDLE 0x00
 #define STATEMACHINE_XFER_COMPLETE 0x0F
+#define STATEMACHINE_WAIT_END 0x15
 
 /* VERSION value */
 #define DMA_VERSION 0x01010000 /* v1.1 */
@@ -169,6 +170,7 @@ static void stmp3770_dma_reset_channel(STMP3770DMAState* s, int ch_idx) {
 }
 
 static void stmp3770_dma_kick_channel(STMP3770DMAState* s, int ch_idx);
+static void stmp3770_dma_reset(DeviceState* dev);
 
 static void stmp3770_dma_resume_channels(STMP3770DMAState* s, uint32_t old_ctrl0,
                                          uint32_t new_ctrl0) {
@@ -217,7 +219,7 @@ void stmp3770_dma_set_channel_completion_callback(STMP3770DMAState* s, int chann
 static bool stmp3770_dma_load_command(STMP3770DMAState* s, int ch_idx) {
     STMP3770DMAChannel* ch = &s->ch[ch_idx];
     hwaddr addr = ch->nxtcmdar;
-    uint32_t words[4];
+    uint32_t words[3];
     int i;
 
     if (addr == 0) {
@@ -301,32 +303,40 @@ static bool stmp3770_dma_load_command(STMP3770DMAState* s, int ch_idx) {
     return true;
 }
 
-/*
- * Execute one loaded command and advance to the next.  This is a Phase 0
- * stub: it completes immediately without performing real data movement.
- *
- * The hardware continues processing a chained list as long as the next
- * command does not require a semaphore decrement when the count is zero.
- * We therefore check the SEMAPHORE bit of the command we are about to run
- * and stall only when that bit is set and the count has reached zero.
- */
+/* Retire a completed descriptor exactly once. WAIT4ENDCMD uses the same
+ * retirement path after the peripheral signals END. PHORE controls admission
+ * to the next descriptor, regardless of that descriptor's SEMAPHORE bit. */
+static void stmp3770_dma_retire_command(STMP3770DMAState* s, int ch_idx) {
+    STMP3770DMAChannel* ch = &s->ch[ch_idx];
+
+    ch->wait4endcmd_pending = false;
+    ch->wait4endcmd_completion = false;
+    ch->debug2 = 0;
+
+    if (ch->loaded_cmd & CMD_SEMAPHORE) {
+        uint32_t phore = (ch->sema >> SEMA_PHORE_SHIFT) & SEMA_PHORE_MASK;
+        if (phore)
+            ch->sema = (phore - 1) << SEMA_PHORE_SHIFT;
+    }
+    if (ch->loaded_cmd & CMD_IRQONCMPLT) {
+        s->ctrl1 |= 1U << ch_idx;
+        stmp3770_dma_update_irq(s, ch_idx);
+    }
+
+    stmp3770_dma_kick_channel(s, ch_idx);
+}
+
+/* Execute an admitted descriptor. Data movement remains transaction-level;
+ * the peripheral may delay retirement by requesting WAIT4ENDCMD. */
 static void stmp3770_dma_run_channel(STMP3770DMAState* s, int ch_idx) {
     STMP3770DMAChannel* ch = &s->ch[ch_idx];
     uint32_t cmd = ch->loaded_cmd;
 
     EMU_PROF_INC(EMU_PROF_DMA_RUN);
     unsigned int command = (cmd >> CMD_COMMAND_SHIFT) & CMD_COMMAND_MASK;
-    bool irq_on_cmplt = (cmd & CMD_IRQONCMPLT) != 0;
-    bool decrement_sema = (cmd & CMD_SEMAPHORE) != 0;
     bool chain = (cmd & CMD_CHAIN) != 0;
     bool wait4endcmd = (cmd & CMD_WAIT4ENDCMD) != 0;
     bool sense_branch = false;
-    uint32_t phore = (ch->sema >> SEMA_PHORE_SHIFT) & SEMA_PHORE_MASK;
-
-    /* Stall if this command would need to decrement a zero semaphore. */
-    if (decrement_sema && phore == 0) {
-        return;
-    }
 
     if (command == COMMAND_DMA_SENSE && !s->is_apbx) {
         bool sense = false;
@@ -462,41 +472,11 @@ static void stmp3770_dma_run_channel(STMP3770DMAState* s, int ch_idx) {
         return;
     }
 
-    /*
-     * The command completed synchronously.  Clear the remaining byte count
-     * before the descriptor is retired and the next one is loaded.
-     */
-    ch->debug2 = 0;
-
-    /* Update semaphore after the command completes. */
-    if (decrement_sema) {
-        if (phore > 0) {
-            phore--;
-        }
-        ch->sema = (phore << SEMA_PHORE_SHIFT);
-    }
-
-    /* Set completion IRQ */
-    if (irq_on_cmplt) {
-        s->ctrl1 |= (1U << ch_idx);
-        stmp3770_dma_update_irq(s, ch_idx);
-    }
-
-    /* Load and run the next command if the chain continues. */
-    if (chain || sense_branch) {
-        if (stmp3770_dma_load_command(s, ch_idx)) {
-            stmp3770_dma_run_channel(s, ch_idx);
-        }
-    }
+    stmp3770_dma_retire_command(s, ch_idx);
 }
 
 void stmp3770_dma_complete_channel_command(STMP3770DMAState* s, int ch_idx) {
     STMP3770DMAChannel* ch;
-    uint32_t cmd;
-    bool irq_on_cmplt;
-    bool decrement_sema;
-    bool chain;
-    uint32_t phore;
 
     if (!s || ch_idx < 0 || ch_idx >= STMP3770_DMA_NUM_CHANNELS) {
         return;
@@ -511,36 +491,8 @@ void stmp3770_dma_complete_channel_command(STMP3770DMAState* s, int ch_idx) {
         return;
     }
 
-    if (ch->wait4endcmd_pending) {
-        ch->wait4endcmd_pending = false;
-        ch->wait4endcmd_completion = false;
-    } else {
-        return;
-    }
-
-    ch->debug2 = 0;
-
-    cmd = ch->loaded_cmd;
-    irq_on_cmplt = (cmd & CMD_IRQONCMPLT) != 0;
-    decrement_sema = (cmd & CMD_SEMAPHORE) != 0;
-    chain = (cmd & CMD_CHAIN) != 0;
-    phore = (ch->sema >> SEMA_PHORE_SHIFT) & SEMA_PHORE_MASK;
-
-    if (decrement_sema) {
-        if (phore > 0) {
-            phore--;
-        }
-        ch->sema = (phore << SEMA_PHORE_SHIFT);
-    }
-
-    if (irq_on_cmplt) {
-        s->ctrl1 |= (1U << ch_idx);
-        stmp3770_dma_update_irq(s, ch_idx);
-    }
-
-    if (chain && stmp3770_dma_load_command(s, ch_idx)) {
-        stmp3770_dma_run_channel(s, ch_idx);
-    }
+    if (ch->wait4endcmd_pending)
+        stmp3770_dma_retire_command(s, ch_idx);
 }
 
 static void stmp3770_dma_kick_channel(STMP3770DMAState* s, int ch_idx) {
@@ -632,7 +584,9 @@ static uint64_t stmp3770_dma_read(void* opaque, hwaddr offset, unsigned size) {
         if (base == (hwaddr)REG_CH_DEBUG1(ch_idx)) {
             uint32_t phore = (ch->sema >> SEMA_PHORE_SHIFT) & SEMA_PHORE_MASK;
             ret = DEBUG1_RD_FIFO_EMPTY | DEBUG1_WR_FIFO_EMPTY |
-                  (phore ? STATEMACHINE_XFER_COMPLETE : STATEMACHINE_IDLE) |
+                  (ch->wait4endcmd_pending ? STATEMACHINE_WAIT_END
+                   : phore                 ? STATEMACHINE_XFER_COMPLETE
+                                           : STATEMACHINE_IDLE) |
                   (ch->nxtcmdar ? DEBUG1_NEXTCMDADDRVALID : 0);
             return dma_read_subword(ret, offset, size);
         }
@@ -693,15 +647,15 @@ static void stmp3770_dma_write(void* opaque, hwaddr offset, uint64_t value, unsi
         cur = s->ctrl0;
         stmp3770_dma_apply_sct(&cur, (uint32_t)value << shift, sct);
         new_ctrl0 = (s->ctrl0 & ~wmask) | (cur & wmask);
-        /*
-         * Hardware ties CLKGATE to SFTRST: asserting reset automatically
-         * gates the clock, so firmware polls CLKGATE after setting SFTRST.
-         */
-        if (new_ctrl0 & CTRL0_SFTRST) {
-            new_ctrl0 |= CTRL0_CLKGATE;
-        } else {
-            new_ctrl0 &= ~CTRL0_CLKGATE;
+        /* SFTRST resets the block and eventually asserts CLKGATE. The
+         * native model completes reset synchronously, but clearing SFTRST
+         * alone must leave the independent clock gate closed. */
+        if ((new_ctrl0 & CTRL0_SFTRST) && !(old_ctrl0 & CTRL0_SFTRST)) {
+            stmp3770_dma_reset(DEVICE(s));
+            return;
         }
+        if (new_ctrl0 & CTRL0_SFTRST)
+            new_ctrl0 |= CTRL0_CLKGATE;
         /* Per-channel RESET is self-clearing: reset the channel and then
          * drop the RESET bit(s) so firmware sees them as auto-cleared. */
         {
