@@ -594,10 +594,21 @@ occurred. Neither the original inputs nor captured user objects are
 published. This is functional stock object transfer, not a claim of
 arbitrary file support or physical USB timing accuracy.
 
-A larger multi-report Program transfer remains unqualified: a roughly
-3 KiB attempt with faster interrupt-IN polling and an extended budget
-still stopped accepting control writes at continuation 24. Do not infer
-unlimited transfer length from the two successful round trips. Continued
-connection/reconnection and persistence of uploaded objects across an OS
-power cycle still need separate validation. The new host helper is not
+A larger multi-report Program transfer remains unqualified. Two roughly
+3 KiB attempts stopped accepting control writes at continuation 24 and
+31 respectively, despite different polling intervals and a longer budget.
+The failure appeared at approximately two seconds after enumeration, with
+the controller still running in device mode and the port enabled.
+Full-speed negotiation reproduced the latter result. A separate successful
+short object round-trip followed by three seconds of idle also failed its
+next identity request. This isolates a sustained-session issue; a fixed
+report-count or size limit is not established.
+
+A separate 84-byte Program round-trip passed physical-cable detach and
+reconnect in the virtual board, including normal-mode enumeration, fresh
+application handshake, identity and exact source readback. After normal
+stock OFF, ON/C restart and another reconnect, the same Program source
+was again read back exactly. No unbacked OCROM accesses occurred. This
+qualifies reconnect and stock power-cycle persistence for the tested
+short object, not arbitrary long sessions. The new host helper is not
 yet exposed as a general interactive CLI feature.
