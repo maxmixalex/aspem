@@ -269,3 +269,13 @@ Controller timer rates and remaining fractional phases remain in the
 scheduler component. DIGCTL clock callback wiring is realized host
 topology, not serialized. Older USB component versions cannot be restored
 into this schema.
+
+
+## USB component schema v4 and machine model epoch 2
+
+USB v4 stores the three independently applied source/local clock gates
+in addition to the effective gate. CLKCTRL v2 retains the existing
+registers and lock deadline; a new realized scheduler timer completes
+PLL acquisition without register polling. Model epoch 2 rejects older
+full-machine snapshots whose timer topology does not include this event.
+The callback bindings are reconstructed, not serialized.

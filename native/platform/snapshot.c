@@ -9,7 +9,7 @@
 #define SNAP_META 240u
 #define SNAP_VERSION 1u
 /* Bump this with incompatible machine wiring/timer topology changes. */
-#define SNAP_MODEL 1u
+#define SNAP_MODEL 2u
 #define SNAP_MAX (768u * 1024u * 1024u)
 static const uint8_t snap_magic[8] = {'A', 'S', 'P', 'S', 'N', 'A', 'P', 0};
 enum { SECTION_CPU = 1, SECTION_RAM, SECTION_SCHEDULER, SECTION_RTC = 0x100 };

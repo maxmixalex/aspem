@@ -256,6 +256,15 @@ overlay fidelity, remaining peripheral completion semantics, and
 representative stock validation. The machine snapshot container
 remains open.
 
+## USB source and UTMI clock qualification
+
+DIGCTL, PLL/EN_USB_CLKS and PHY UTMI gate now participate in USB
+controller operation. PLL lock is a timed event independent of register
+polling; low-power PHY wake stays separate. The native clock contracts
+pass; original firmware must be requalified before claiming guest
+USB compatibility. Continue with descriptor, DMA and peripheral
+completion semantics and useful debugger/desktop improvements.
+
 ## Native snapshot and gradual product integration
 
 The native full-machine state container now includes the CPU, RAM,

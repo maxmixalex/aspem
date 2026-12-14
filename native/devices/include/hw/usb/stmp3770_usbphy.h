@@ -26,6 +26,8 @@ struct STMP3770USBPHYState {
     qemu_irq irq;
     bool host_connected, cable_configured;
     bool plugin_condition;
+    void (*clock_cb)(void*, bool);
+    void* clock_opaque;
 
     uint32_t pwd;
     uint32_t tx;
@@ -41,5 +43,8 @@ unsigned stmp3770_usbphy_detect_lines(const STMP3770USBPHYState* s, bool* active
 
 /* Upstream resume or reset while the device was suspended. */
 void stmp3770_usbphy_signal_resume(STMP3770USBPHYState* s);
+void stmp3770_usbphy_set_clock_callback(STMP3770USBPHYState* s, void (*cb)(void*, bool),
+                                        void* opaque);
+bool stmp3770_usbphy_data_ready(const STMP3770USBPHYState* s, bool high_speed);
 
 #endif /* STMP3770_USBPHY_H */

@@ -87,6 +87,12 @@ static void test_stock_reply() {
     }
     check(invalid, "Program import refuses unexpected BOM");
 }
+static void enable_usb_source(AspemMachine* m) {
+    check(aspem_machine_write(m, 0x80040004, 4, 0x50000), "enable USB PLL outputs");
+    check(aspem_machine_write(m, 0x8007c038, 4, 0xc0000000), "enable UTMI clocks");
+    check(aspem_machine_write(m, 0x8007c000, 4, 0), "power USB PHY data path");
+    check(aspem_machine_advance(m, 10000), "wait for USB PLL lock");
+}
 static void test_usb_control_write_pacing() {
     std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> machine(
         aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -101,6 +107,7 @@ static void test_usb_control_write_pacing() {
         check(aspem_machine_read(m, address, 4, &value), "USB fixture read");
         return value;
     };
+    enable_usb_source(m);
     check(aspem_machine_write(m, 0x8001c008, 4, 4), "enable USB controller clock");
     check(aspem_machine_set_usb_connected(m, true), "control fixture attach");
     wr(usb + 0x140, 2);
@@ -635,6 +642,7 @@ static void test_native_fork() {
     check(aspem_machine_run(m, 3), "fork pre-run");
     check(aspem_machine_write(m, 0x40000000, 4, 0xaabbccdd), "fork DRAM write");
     check(aspem_machine_key(m, 64, true), "fork held key");
+    enable_usb_source(m);
     check(aspem_machine_write(m, 0x8001c008, 4, 4), "enable USB controller clock");
     check(aspem_machine_set_usb_connected(m, true), "fork USB attach");
     constexpr uint32_t usb = 0x80080000;
@@ -695,6 +703,7 @@ static void test_usb_device_frame_rollover() {
             check(aspem_machine_read(m, usb + offset, 4, &value), "USB frame register read");
             return value;
         };
+        enable_usb_source(m);
         check(aspem_machine_write(m, 0x8001c008, 4, 4), "enable USB controller clock");
         check(aspem_machine_set_usb_connected(m, true), "attach USB frame fixture");
         wr(0x140, 2);
@@ -994,6 +1003,7 @@ static void test_physical_nand() {
     check(rd(ecc8 + 0x20) == 0xccccffff, "physical erase restores ECC erased state");
 }
 static void test_usb_host(AspemMachine* m) {
+    enable_usb_source(m);
     check(aspem_machine_write(m, 0x8001c008, 4, 4), "enable USB controller clock");
     constexpr uint32_t usb = 0x80080000;
     auto wr = [&](uint32_t addr, uint32_t value) {
@@ -1192,11 +1202,13 @@ static void test_usb_host(AspemMachine* m) {
     check((rd(usb + 0x184) & 0xc00) == 0x800, "detector does not override suspended J");
     wr(0x8007c034, 0x40000000); // gate UTMI clock
     check(aspem_machine_usb_idle(m, false) == ASPEM_USB_OK, "host resume begins");
-    check((rd(usb + 0x184) & 0xcc0) == 0x4c0 && (rd(usb + 0x144) & 4),
-          "resume K and FPR, port change");
+    check((rd(usb + 0x184) & 0xcc0) == 0x480 && !(rd(usb + 0x144) & 4),
+          "resume K is visible but FPR and PCI wait for UTMI clock");
     check((rd(0x8007c030) & 0x400) && (rd(0x8007c040) & 0x400) && (rd(0x80000040) & (1U << 12)),
           "PHY wake while gated reaches ICOLL");
     wr(0x8007c030, 0x201);
+    check((rd(usb + 0x184) & 0xcc0) == 0x4c0 && (rd(usb + 0x144) & 4),
+          "ungated controller receives resume FPR and PCI");
     check((rd(0x8007c030) & 0x400) != 0, "general CTRL write preserves resume IRQ");
     wr(0x8007c03c, 0x400);
     check((rd(0x8007c030) & 0x400) != 0, "TOG cannot acknowledge resume IRQ");
@@ -1226,6 +1238,82 @@ static void test_usb_host(AspemMachine* m) {
     check((rd(usb + 0x1a4) & 0x1f00) == 0x1100, "B-session end on detach");
 }
 
+static void test_usb_pll_and_phy_clock() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "USB PLL fixture");
+    auto* m = original.get();
+    constexpr uint32_t clk = 0x80040000, dig = 0x8001c000, usb = 0x80080000, phy = 0x8007c000;
+    const auto wr = [](AspemMachine* target, uint32_t address, uint32_t value) {
+        check(aspem_machine_write(target, address, 4, value), "USB PLL register write");
+    };
+    const auto rd = [](AspemMachine* target, uint32_t address) {
+        uint32_t value = 0;
+        check(aspem_machine_read(target, address, 4, &value), "USB PLL register read");
+        return value;
+    };
+    constexpr uint32_t timer_irq = 1u << 24;
+    wr(m, phy + 0x38, 0xc0000000);
+    wr(m, phy, 0);
+    wr(m, dig + 8, 4);
+    wr(m, usb + 0x80, 3);
+    wr(m, usb + 0x84, 0xc0000000);
+    wr(m, clk + 4, 0x50000);
+    check(aspem_machine_advance(m, 4000), "partially locked PLL");
+    Machine forked(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(forked), "PLL lock event fork");
+    for (auto* target : {m, forked.get()}) {
+        // No LOCK register read: the clock becomes ready from a scheduler event.
+        check(aspem_machine_advance(target, 9999) && !(rd(target, usb + 0x144) & timer_irq),
+              "USB timer cannot expire before lock plus four ticks");
+        check(aspem_machine_advance(target, 1) && (rd(target, usb + 0x144) & timer_irq),
+              "PLL lock autonomously starts USB clock");
+        check(rd(target, clk + 0x10) & 0x80000000, "lock status after autonomous event");
+    }
+    forked.reset();
+
+    wr(m, usb + 0x144, timer_irq);
+    wr(m, usb + 0x84, 0xc0000000);
+    check(aspem_machine_advance(m, 1500), "partial timer phase");
+    wr(m, clk + 8, 1u << 18);
+    wr(m, phy + 0x34, 1u << 30);
+    wr(m, clk + 4, 1u << 18);
+    check(aspem_machine_advance(m, 50000) && !(rd(m, usb + 0x144) & timer_irq),
+          "PLL output alone cannot override a gated UTMI clock");
+    wr(m, phy + 0x38, 1u << 30);
+    check(aspem_machine_advance(m, 2499) && !(rd(m, usb + 0x144) & timer_irq),
+          "UTMI gate retains fractional phase");
+    check(aspem_machine_advance(m, 1) && (rd(m, usb + 0x144) & timer_irq),
+          "UTMI ungate resumes exact timer deadline");
+
+    check(aspem_machine_set_usb_connected(m, true), "attach USB PLL fixture");
+    wr(m, usb + 0x140, 2);
+    wr(m, usb + 0x1a8, 2);
+    wr(m, usb + 0x140, 1);
+    wr(m, usb + 0x158, 0x10000);
+    check(aspem_machine_usb_reset(m, true, false) == ASPEM_USB_OK &&
+              aspem_machine_usb_reset(m, false, false) == ASPEM_USB_OK,
+          "full-speed reset with active source");
+    const std::array<uint8_t, 8> setup{0, 5, 7, 0, 0, 0, 0, 0};
+    wr(m, phy + 4, 1u << 18);
+    check(aspem_machine_usb_setup(m, 0, setup.data()) == ASPEM_USB_NAK,
+          "powered-down FS receiver cannot admit traffic");
+    wr(m, phy + 8, 1u << 18);
+    check(aspem_machine_usb_setup(m, 0, setup.data()) == ASPEM_USB_OK,
+          "powered FS receiver admits traffic");
+    wr(m, usb + 0x1ac, 1);
+    wr(m, phy + 4, 0x6000); // unused TX power controls, not data path gates
+    check(aspem_machine_usb_setup(m, 0, setup.data()) == ASPEM_USB_OK,
+          "unused PHY power bits do not suppress packets");
+
+    wr(m, clk + 8, 1u << 16);
+    check(!(rd(m, clk + 0x10) & 0x80000000), "PLL off clears lock");
+    wr(m, clk + 4, 1u << 16);
+    check(aspem_machine_advance(m, 9999) && !(rd(m, clk + 0x10) & 0x80000000),
+          "power cycling restarts PLL lock deadline");
+    check(aspem_machine_advance(m, 1) && (rd(m, clk + 0x10) & 0x80000000), "relocked PLL");
+}
+
 static void test_usb_controller_clock_gate() {
     using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
     Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -1240,6 +1328,7 @@ static void test_usb_controller_clock_gate() {
         check(aspem_machine_read(target, address, 4, &value), "USB clock read");
         return value;
     };
+    enable_usb_source(m);
     check(rd(m, dig) & 4, "USB controller clock gated at reset");
     wr(m, usb + 0x80, 3);
     wr(m, usb + 0x84, 0xc0000000);
@@ -1327,6 +1416,7 @@ static void test_usb_packets() {
         return value;
     };
     auto* m = a.get();
+    enable_usb_source(m);
     check(aspem_machine_write(m, 0x8001c008, 4, 4), "enable USB controller clock");
     check(aspem_machine_set_usb_connected(m, true), "USB packet host connected");
     wr(m, usb + 0x140, 2);
@@ -1531,6 +1621,7 @@ static void test_usb_packets() {
           "new descriptor starts at offset zero after bus reset");
 }
 int main() {
+    test_usb_pll_and_phy_clock();
     test_usb_controller_clock_gate();
     test_usb_packets();
     std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> machine(

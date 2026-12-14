@@ -473,6 +473,10 @@ static void test_dma_usb_lcd_continuation(void) {
 
     check(aspem_machine_set_usb_connected(a, true) && aspem_machine_set_usb_connected(b, true),
           "matching virtual cable");
+    wr(a, 0x80040004, 0x50000);
+    wr(a, 0x8007c038, 0xc0000000);
+    wr(a, 0x8007c000, 0);
+    check(aspem_machine_advance(a, 10000), "USB PLL lock");
     wr(a, 0x8001c008, 4);
     wr(a, usb + 0x140, 2);
     wr(a, usb + 0x1a8, 2);

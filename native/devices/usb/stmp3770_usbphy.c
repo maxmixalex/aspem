@@ -97,6 +97,22 @@ static void usbphy_host_input(void* opaque, int n, int level) {
     usbphy_update_plugin(s);
 }
 
+static void usbphy_notify_clock(STMP3770USBPHYState* s) {
+    if (s->clock_cb)
+        s->clock_cb(s->clock_opaque, (s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) != 0);
+}
+void stmp3770_usbphy_set_clock_callback(STMP3770USBPHYState* s, void (*cb)(void*, bool),
+                                        void* opaque) {
+    s->clock_cb = cb;
+    s->clock_opaque = opaque;
+    usbphy_notify_clock(s);
+}
+bool stmp3770_usbphy_data_ready(const STMP3770USBPHYState* s, bool high_speed) {
+    /* Only independent receive/FS-driver power controls are enforced.
+     * Shared charger bias and unused TXPWDCOMP/TXPWDVBG are not inferred. */
+    const uint32_t mask = high_speed ? 0x001a0000u : 0x00040400u;
+    return s && !(s->ctrl & (CTRL_SFTRST | CTRL_CLKGATE)) && !(s->pwd & mask);
+}
 static void usbphy_reset_registers(STMP3770USBPHYState* s) {
     s->pwd = PWD_RESET_VALUE;
     s->tx = TX_RESET_VALUE;
@@ -104,6 +120,7 @@ static void usbphy_reset_registers(STMP3770USBPHYState* s) {
     s->ctrl = CTRL_RESET_VALUE;
     s->plugin_condition = false;
     usbphy_update_plugin(s);
+    usbphy_notify_clock(s);
 }
 
 static void usbphy_cold_reset(STMP3770USBPHYState* s) {
@@ -188,6 +205,7 @@ static void usbphy_write(void* opaque, hwaddr offset, uint64_t value, unsigned s
 
     if ((offset & ~0xC) == REG_PWD) {
         usbphy_apply_sct(&s->pwd, (uint32_t)value & PWD_WRITABLE_MASK, sct);
+        usbphy_notify_clock(s);
         return;
     }
 
@@ -215,6 +233,7 @@ static void usbphy_write(void* opaque, hwaddr offset, uint64_t value, unsigned s
             usbphy_reset_registers(s);
         }
         usbphy_update_plugin(s);
+        usbphy_notify_clock(s);
         return;
     }
 

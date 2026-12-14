@@ -717,9 +717,9 @@ static AspemUSBResult usb_host_address(const STMP3770USBState* s, unsigned addre
         return result;
     if (address > 127)
         return ASPEM_USB_ERROR;
-    if (s->clock_gated || s->host_reset_active || s->host_idle || s->host_resuming ||
-        !(s->portsc1 & PORTSC1_PE) || (s->portsc1 & PORTSC1_PHCD) ||
-        address != (s->device_addr >> 25))
+    if (s->clock_gated || !stmp3770_usbphy_data_ready(s->phy, (s->portsc1 & PORTSC1_HSP) != 0) ||
+        s->host_reset_active || s->host_idle || s->host_resuming || !(s->portsc1 & PORTSC1_PE) ||
+        (s->portsc1 & PORTSC1_PHCD) || address != (s->device_addr >> 25))
         return ASPEM_USB_NAK;
     return ASPEM_USB_OK;
 }
@@ -985,7 +985,8 @@ static bool usb_host_mode(const STMP3770USBState* s) {
 static bool usb_device_frames(const STMP3770USBState* s) {
     return (s->usbmode & 3U) == 2U && s->host_connected && !s->host_reset_active && !s->host_idle &&
            !s->host_resuming && (s->portsc1 & PORTSC1_PE) &&
-           !(s->portsc1 & (PORTSC1_PHCD | PORTSC1_SUSP));
+           !(s->portsc1 & (PORTSC1_PHCD | PORTSC1_SUSP)) &&
+           stmp3770_usbphy_data_ready(s->phy, (s->portsc1 & PORTSC1_HSP) != 0);
 }
 
 static void usb_update_frindex_timer(STMP3770USBState* s) {
@@ -1060,10 +1061,12 @@ static void usb_otgsc_1ms_tick(void* opaque) {
     EMU_PROF_TIME_END(EMU_PROF_USB_OTG1MS, t0);
 }
 
-void stmp3770_usb_set_clock_gate(void* opaque, bool gated) {
-    STMP3770USBState* s = opaque;
-    if (s->clock_gated == gated)
+static void usb_refresh_clock(STMP3770USBState* s) {
+    const bool gated = s->digctl_gated || s->pll_gated || s->phy_gated;
+    if (s->clock_gated == gated) {
+        usb_update_frindex_timer(s);
         return;
+    }
     s->clock_gated = gated;
     /* Controller-local counters retain both remaining ticks and fractional
      * phase. The upstream bus transition timer is an external interval. */
@@ -1092,6 +1095,21 @@ void stmp3770_usb_set_clock_gate(void* opaque, bool gated) {
     usb_update_irq(s);
 }
 
+void stmp3770_usb_set_clock_gate(void* opaque, bool gated) {
+    STMP3770USBState* s = opaque;
+    s->digctl_gated = gated;
+    usb_refresh_clock(s);
+}
+void stmp3770_usb_set_pll_gate(void* opaque, bool gated) {
+    STMP3770USBState* s = opaque;
+    s->pll_gated = gated;
+    usb_refresh_clock(s);
+}
+void stmp3770_usb_set_phy_gate(void* opaque, bool gated) {
+    STMP3770USBState* s = opaque;
+    s->phy_gated = gated;
+    usb_refresh_clock(s);
+}
 static void usb_gptimer_configure(STMP3770USBState* s, unsigned int idx, bool reload) {
     ptimer_state* ptimer = s->gptimer_ptimer[idx];
     uint32_t control = s->gptimer[idx];
@@ -1784,6 +1802,9 @@ static const NativeStateField usb_state_fields[] = {
     NS_FLAG(STMP3770USBState, host_idle),
     NS_FLAG(STMP3770USBState, host_resuming),
     NS_FLAG(STMP3770USBState, clock_gated),
+    NS_FLAG(STMP3770USBState, digctl_gated),
+    NS_FLAG(STMP3770USBState, pll_gated),
+    NS_FLAG(STMP3770USBState, phy_gated),
     NS_FLAG(STMP3770USBState, bus_transition_due),
     NS_FLAG(STMP3770USBState, host_reset_level),
     NS_FLAG(STMP3770USBState, host_reset_high_speed),
@@ -1798,7 +1819,8 @@ static bool validate_usb_state(const DeviceState* device) {
                 return false;
         }
     }
-    return s->otg_candidate_since >= 0 &&
+    return s->clock_gated == (s->digctl_gated || s->pll_gated || s->phy_gated) &&
+           s->otg_candidate_since >= 0 &&
            (s->frindex_period_us == 0 || s->frindex_period_us == 125 ||
             s->frindex_period_us == 1000);
 }
@@ -1815,6 +1837,6 @@ const NativeDeviceType native_type_stmp3770_usb = {
     .copy_state = native_device_copy_fields,
     .state_fields = usb_state_fields,
     .state_field_count = ARRAY_SIZE(usb_state_fields),
-    .state_version = 3,
+    .state_version = 4,
     .validate_state = validate_usb_state,
 };

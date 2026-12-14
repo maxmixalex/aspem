@@ -126,6 +126,9 @@ struct STMP3770CLKCTRLState {
     uint32_t hbus;
     int64_t hbus_busy_until_ns;
     int64_t pll_lock_until_ns;
+    QEMUTimer* pll_lock_timer;
+    STMP3770CLKCTRLGateFn usb_clock_cb;
+    void* usb_clock_opaque;
     uint32_t hbus_settle_cycles;
     uint32_t xbus;
     uint32_t xtal;
@@ -167,6 +170,26 @@ void stmp3770_clkctrl_set_dig_reset_callback(STMP3770CLKCTRLState* s, STMP3770CL
                                              void* opaque) {
     s->dig_reset_cb = cb;
     s->dig_reset_opaque = opaque;
+}
+
+static void clkctrl_notify_usb_clock(STMP3770CLKCTRLState* s) {
+    const bool ready =
+        s->pll_powered && (s->pllctrl1 & (1u << 31)) && (s->pllctrl0 & PLLCTRL0_EN_USB_CLKS);
+    if (s->usb_clock_cb)
+        s->usb_clock_cb(s->usb_clock_opaque, !ready);
+}
+static void clkctrl_pll_locked(void* opaque) {
+    STMP3770CLKCTRLState* s = opaque;
+    if (s->pll_powered) {
+        s->pllctrl1 |= 1u << 31;
+        clkctrl_notify_usb_clock(s);
+    }
+}
+void stmp3770_clkctrl_set_usb_clock_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLGateFn cb,
+                                             void* opaque) {
+    s->usb_clock_cb = cb;
+    s->usb_clock_opaque = opaque;
+    clkctrl_notify_usb_clock(s);
 }
 
 static uint32_t stmp3770_clkctrl_scale_fractional(uint32_t input_hz, uint32_t divider,
@@ -604,9 +627,6 @@ static uint64_t stmp3770_clkctrl_read(void* opaque, hwaddr offset, unsigned size
     case REG_PLLCTRL1:
         /* Section 4.8.1 specifies a 10 us wait after POWER is asserted.
          * LOCK_COUNT and FORCE_LOCK behavior are not inferred here. */
-        if (s->pll_powered && qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) >= s->pll_lock_until_ns) {
-            s->pllctrl1 |= 1U << 31;
-        }
         value = s->pllctrl1;
         break;
 
@@ -691,13 +711,16 @@ static void stmp3770_clkctrl_write(void* opaque, hwaddr offset, uint64_t value, 
         target = &s->pllctrl0;
         stmp3770_clkctrl_write_masked(target, val, PLLCTRL0_RW_MASK, is_set, is_clr, is_tog);
         if (!s->pll_powered && (s->pllctrl0 & PLLCTRL0_POWER)) {
-            s->pll_lock_until_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 10 * 1000;
+            s->pll_lock_until_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 10000;
             s->pllctrl1 &= ~(1U << 31);
+            timer_mod(s->pll_lock_timer, s->pll_lock_until_ns);
         } else if (!(s->pllctrl0 & PLLCTRL0_POWER)) {
             s->pll_lock_until_ns = 0;
             s->pllctrl1 &= ~(1U << 31);
+            timer_del(s->pll_lock_timer);
         }
         s->pll_powered = (s->pllctrl0 & PLLCTRL0_POWER) != 0;
+        clkctrl_notify_usb_clock(s);
         stmp3770_clkctrl_notify_hclk_rate(s);
         stmp3770_clkctrl_notify_gpmi_rate(s);
         stmp3770_clkctrl_notify_ssp_rate(s);
@@ -813,6 +836,7 @@ static void stmp3770_clkctrl_reset(DeviceState* dev) {
     /* PLL disabled at reset */
     s->pllctrl0 = 0; /* POWER=0, PLL off */
     s->pllctrl1 = 0;
+    timer_del(s->pll_lock_timer);
 
     /* CPU/HBUS/XBUS dividers reset to divide-by-1 with CPU on XTAL bypass */
     s->cpu = 0x00010001; /* DIV_CPU=1, DIV_CPU_FRAC=1 */
@@ -837,6 +861,7 @@ static void stmp3770_clkctrl_reset(DeviceState* dev) {
 
     /* Clock state */
     s->pll_powered = false;
+    clkctrl_notify_usb_clock(s);
     s->icoll_busy = false;
     s->cpuclk_running = false;
     stmp3770_clkctrl_update_cpuclk(s);
@@ -859,6 +884,11 @@ static void stmp3770_clkctrl_init(Object* obj) {
 
     /* CPUCLK permission: the native CPU also needs architectural WFI before gating. */
     sysbus_init_irq(sbd, &s->cpuclk);
+    s->pll_lock_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, clkctrl_pll_locked, s);
+}
+static void stmp3770_clkctrl_finalize(Object* obj) {
+    STMP3770CLKCTRLState* s = STMP3770_CLKCTRL(obj);
+    timer_free(s->pll_lock_timer);
 }
 
 static void native_type_stmp3770_clkctrl_defaults(DeviceState* dev) {
@@ -901,11 +931,11 @@ const NativeDeviceType native_type_stmp3770_clkctrl = {
     .defaults = native_type_stmp3770_clkctrl_defaults,
     .realize = NULL,
     .reset = stmp3770_clkctrl_reset,
-    .finalize = NULL,
+    .finalize = stmp3770_clkctrl_finalize,
     .unrealize = NULL,
     .copy_state = native_device_copy_fields,
     .state_fields = clkctrl_state_fields,
     .state_field_count = ARRAY_SIZE(clkctrl_state_fields),
-    .state_version = 1,
+    .state_version = 2,
     .validate_state = validate_clkctrl_state,
 };

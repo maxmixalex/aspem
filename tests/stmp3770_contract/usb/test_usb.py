@@ -78,6 +78,10 @@ async def test_usb_phy_register_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_capability_register_contract(machine):
     """USBCTRL capability register contract"""
+    await machine.writel(0x80040004, 0x50000)
+    await machine.writel(0x8007C038, 0xC0000000)
+    await machine.writel(0x8007C000, 0)
+    await machine.clock_step(10000)
     await machine.writel(DIGCTL_BASE + 8, 4)
     fixed_registers = [
         [0x000, 0x0042FA05, "ID"],
@@ -110,6 +114,10 @@ async def test_usb_capability_register_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_device_control_contract(machine):
     """USBCTRL device control contract"""
+    await machine.writel(0x80040004, 0x50000)
+    await machine.writel(0x8007C038, 0xC0000000)
+    await machine.writel(0x8007C000, 0)
+    await machine.clock_step(10000)
     await machine.writel(DIGCTL_BASE + 8, 4)
     assert await machine.readl(USB_BASE + 0x140) == 0x00080000
     assert await machine.readl(USB_BASE + 0x144) == 0x00000000
@@ -179,6 +187,10 @@ async def test_usb_device_control_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_portsc1_and_otgsc_contract(machine):
     """USBCTRL PORTSC1 and OTGSC contract"""
+    await machine.writel(0x80040004, 0x50000)
+    await machine.writel(0x8007C038, 0xC0000000)
+    await machine.writel(0x8007C000, 0)
+    await machine.clock_step(10000)
     await machine.writel(DIGCTL_BASE + 8, 4)
     portsc1_pe = 0x00000004
     portsc1_pec = 0x00000008
@@ -318,6 +330,10 @@ async def test_usb_portsc1_and_otgsc_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_endpoint_register_contract(machine):
     """USBCTRL endpoint register contract"""
+    await machine.writel(0x80040004, 0x50000)
+    await machine.writel(0x8007C038, 0xC0000000)
+    await machine.writel(0x8007C000, 0)
+    await machine.clock_step(10000)
     await machine.writel(DIGCTL_BASE + 8, 4)
     assert await machine.readl(USB_BASE + 0x1C0) == 0x00800080, (
         "USBCTRL ENDPTCTRL0 must reset as the fixed enabled control endpoint"
@@ -382,6 +398,10 @@ async def test_usb_endpoint_register_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_gptimer_contract(machine):
     """USBCTRL GPTIMER contract"""
+    await machine.writel(0x80040004, 0x50000)
+    await machine.writel(0x8007C038, 0xC0000000)
+    await machine.writel(0x8007C000, 0)
+    await machine.clock_step(10000)
     await machine.writel(DIGCTL_BASE + 8, 4)
     await machine.writel(USB_BASE + 0x080, 0x00000001)
     assert await machine.readl(USB_BASE + 0x080) == 0x00000001, (
@@ -466,6 +486,10 @@ async def test_usb_gptimer_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_frindex_and_status_contract(machine):
     """USBCTRL FRINDEX and host status contract"""
+    await machine.writel(0x80040004, 0x50000)
+    await machine.writel(0x8007C038, 0xC0000000)
+    await machine.writel(0x8007C000, 0)
+    await machine.clock_step(10000)
     await machine.writel(DIGCTL_BASE + 8, 4)
     usbcmd = USB_BASE + 0x140
     usbsts = USB_BASE + 0x144
@@ -523,6 +547,10 @@ async def test_usb_frindex_and_status_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_addr_sched_and_iaa_contract(machine):
     """USBCTRL addr/sched and IAA contract"""
+    await machine.writel(0x80040004, 0x50000)
+    await machine.writel(0x8007C038, 0xC0000000)
+    await machine.writel(0x8007C000, 0)
+    await machine.clock_step(10000)
     await machine.writel(DIGCTL_BASE + 8, 4)
     usbcmd = USB_BASE + 0x140
     usbsts = USB_BASE + 0x144
@@ -595,6 +623,10 @@ async def test_usb_addr_sched_and_iaa_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_device_transfer_contract(machine):
     """USBCTRL device transfer contract"""
+    await machine.writel(0x80040004, 0x50000)
+    await machine.writel(0x8007C038, 0xC0000000)
+    await machine.writel(0x8007C000, 0)
+    await machine.clock_step(10000)
     await machine.writel(DIGCTL_BASE + 8, 4)
     usbcmd = USB_BASE + 0x140
     usbsts = USB_BASE + 0x144

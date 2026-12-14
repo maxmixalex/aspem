@@ -1237,3 +1237,28 @@ physical wire-clock or PLL-lock simulation. Register access remains
 available for functional inspection; gated MMIO bus timing is not modeled.
 Only synthetic hardware contracts are claimed here; private original
 firmware acceptance must be repeated.
+
+
+## USB PLL and PHY clock-domain startup
+
+STMP3770 data sheet v1.04, Table 11 (p. 60), Figures 24–26
+(pp. 191–192), Tables 323/329 (pp. 256–257, 260–261):
+https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+
+PLL lock is now a scheduler event 10 us after POWER assertion, not a
+side effect of reading LOCK. Power loss cancels the pending deadline.
+The USB clock domain requires the locked PLL, EN_USB_CLKS, ungated
+UTMI PHY and ungated DIGCTL controller. Its logical 1 MHz local timers
+retain their phase while the combined gate is closed. Normal device
+traffic also requires the speed-specific PHY receiver and full-speed
+driver power controls. Charger-shared bias circuits are not inferred
+from PHY bits alone; unused PWD bits do not suppress traffic.
+The PHY resume detector remains independent of these clocks and the
+upstream bus interval is not paused by them.
+
+Native regression tests exercise autonomous lock without a LOCK read,
+fork during the 10 us acquisition interval, exact GPTIMER remaining
+time across independently toggled source and UTMI gates, power cycle,
+and full-speed receive-path power-down. The older PHY wake contract
+now expects FPR/PCI only once the controller clock returns. These
+are functional clock-domain contracts, not measured PLL/analog timing.
