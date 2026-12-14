@@ -2,6 +2,7 @@
 #include "aspem/machine.h"
 #include "aspem/ecc4.h"
 #include "../../frontend/usb_probe.hpp"
+#include "../../frontend/stock_storage.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -14,6 +15,77 @@ static void check(bool value, const char* msg) {
         std::fprintf(stderr, "FAIL: %s\n", msg);
         std::exit(1);
     }
+}
+static void test_stock_reply() {
+    // A synthetic directory record and an ordinary large Program reply. No
+    // owner data, firmware, or captured report is embedded in these fixtures.
+    const auto feed = [](aspem::StockReply& reply, const std::vector<uint8_t>& message) {
+        uint8_t sequence = 0xff;
+        for (size_t offset = 0; offset < message.size(); offset += 62) {
+            std::array<uint8_t, 64> report{};
+            report[0] = 1;
+            report[1] = sequence;
+            std::copy_n(message.begin() + static_cast<ptrdiff_t>(offset),
+                        std::min(size_t(62), message.size() - offset), report.begin() + 2);
+            check(!reply.add(report), "object data is not completion");
+            sequence = sequence == 0xff ? 1 : uint8_t(1 + sequence % 254);
+        }
+    };
+    std::array<uint8_t, 64> done{1, 0xff, 0};
+    std::array<uint8_t, 64> end{1, 0xff, 0xf9};
+    const std::vector<uint8_t> entry{0xf7, 1, 0, 0, 0, 8, 6, 2, 0, 0, 'A', 0, 1, 0};
+    aspem::StockReply directory(0xf7, true);
+    feed(directory, entry);
+    check(!directory.add(end) && directory.add(done), "directory completion markers");
+    const auto objects = directory.finish();
+    check(objects.size() == 1 && aspem::parse_stock_object(objects[0]).key() == "06004100",
+          "exact directory identity");
+    std::vector<uint8_t> program(16396, 0x41);
+    std::copy_n(entry.begin(), 12, program.begin());
+    const auto length = program.size() - 6;
+    for (unsigned i = 0; i < 4; ++i)
+        program[2 + i] = uint8_t(length >> (24 - 8 * i));
+    aspem::StockReply response(0xf7);
+    feed(response, program);
+    check(response.add(done) && response.finish() == std::vector<std::vector<uint8_t>>{program},
+          "large Program continuation sequence wraps without losing bytes");
+    const auto rejects = [](auto operation) {
+        try {
+            operation();
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    check(rejects([&] {
+              aspem::StockReply incomplete(0xf7, true);
+              incomplete.add(done);
+          }),
+          "directory must have its own end marker");
+    check(rejects([&] {
+              aspem::StockReply incomplete(0xf7);
+              std::array<uint8_t, 64> first{1, 0xff, 0xf7, 1, 0, 0, 0, 100};
+              incomplete.add(first);
+              incomplete.add(done);
+          }),
+          "incomplete object cannot finish");
+    check(rejects([&] {
+              aspem::StockReply bounded(0xf7);
+              std::array<uint8_t, 64> first{1, 0xff, 0xf7, 1, 0x01, 0, 0, 0};
+              bounded.add(first);
+          }),
+          "oversized object is rejected before allocating");
+    const std::array<uint8_t, 2> valid{'A', 0};
+    check(aspem::new_stock_program("TEST", valid).key() == "06005400450053005400",
+          "validated Program name and source");
+    bool invalid = false;
+    try {
+        const std::array<uint8_t, 2> bom{0xff, 0xfe};
+        aspem::new_stock_program("TEST", bom);
+    } catch (const std::invalid_argument&) {
+        invalid = true;
+    }
+    check(invalid, "Program import refuses unexpected BOM");
 }
 static void test_usb_control_write_pacing() {
     std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> machine(
@@ -879,6 +951,7 @@ int main() {
     test_usb_host(machine.get());
     machine.reset();
     test_usb_control_write_pacing();
+    test_stock_reply();
     test_usb_device_frame_rollover();
     test_native_fork();
     test_ocrom_backing();

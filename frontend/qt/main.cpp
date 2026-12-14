@@ -22,6 +22,7 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
+#include <QListWidget>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
@@ -288,6 +289,39 @@ class Window final : public QMainWindow {
                                            static_cast<size_t>(encoded.size())});
                 });
         });
+        storage_ = file->addAction("Browse calculator objects...");
+        connect(storage_, &QAction::triggered, this, [this] {
+            if (!controls_ || !boot_ || boot_->options().kind != aspem::ImageKind::Nand)
+                return;
+            pause();
+            guarded([&] { browse_stock(); });
+        });
+        import_program_ = file->addAction("Import Program source...");
+        connect(import_program_, &QAction::triggered, this, [this] {
+            if (!controls_ || !boot_ || boot_->options().kind != aspem::ImageKind::Nand)
+                return;
+            pause();
+            bool accepted = false;
+            const auto name = QInputDialog::getText(
+                this, "Import Program",
+                "New Program name (1–8 uppercase letters/digits):", QLineEdit::Normal, {},
+                &accepted);
+            if (!accepted || name.isEmpty())
+                return;
+            const auto path =
+                QFileDialog::getOpenFileName(this, "Open Program source (UTF-16LE, no BOM)", {},
+                                             "Text file (*.txt);;All files (*)");
+            if (path.isEmpty())
+                return;
+            guarded([&] {
+                const auto bytes = aspem::read_image(host_path(path), aspem::max_program_import);
+                controls_->import_stock_program(name.toStdString(), bytes);
+                QMessageBox::information(
+                    this, "Program imported",
+                    "Original-OS readback verified. Use the calculator's normal Shift → ON/C (OFF) "
+                    "before cold restart or NAND export to save guest data.");
+            });
+        });
         fork_ = file->addAction("Fork running state...");
         connect(fork_, &QAction::triggered, this, [this] {
             if (!controls_)
@@ -406,7 +440,7 @@ class Window final : public QMainWindow {
             file.write(reinterpret_cast<const char*>(program.data()), program.size());
         }
         load(options, false);
-        if (!machine_ || !controls_)
+        if (!machine_ || !controls_ || storage_->isEnabled() || import_program_->isEnabled())
             return false;
         controls_->change_breakpoint(4, true);
         const auto run = controls_->run(10, true);
@@ -552,6 +586,61 @@ class Window final : public QMainWindow {
                 QMessageBox::warning(this, "Operation failed", QString::fromUtf8(error.what()));
         }
         refresh();
+    }
+    void browse_stock() {
+        const auto objects = controls_->stock_objects();
+        QDialog dialog(this);
+        dialog.setWindowTitle("Calculator objects");
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* description = new QLabel(
+            QStringLiteral("%1 objects • Read-only view of an independent virtual USB session")
+                .arg(objects.size()),
+            &dialog);
+        description->setTextFormat(Qt::PlainText);
+        description->setWordWrap(true);
+        layout->addWidget(description);
+        auto* list = new QListWidget(&dialog);
+        for (const auto& item : objects) {
+            // Assemble code units explicitly; do not cast unaligned guest bytes.
+            QString name;
+            for (size_t i = 0; i < item.name.size(); i += 2)
+                name += QChar(ushort(item.name[i] | (unsigned(item.name[i + 1]) << 8)));
+            const auto type = item.kind == 6 ? QStringLiteral("Program")
+                                             : QStringLiteral("Type %1").arg(item.kind);
+            list->addItem(QStringLiteral("%1 • %2 • #%3")
+                              .arg(type, name.isEmpty() ? QStringLiteral("(unnamed)") : name)
+                              .arg(item.index));
+        }
+        layout->addWidget(list, 1);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        auto* export_program =
+            buttons->addButton("Export Program source...", QDialogButtonBox::ActionRole);
+        export_program->setEnabled(false);
+        connect(list, &QListWidget::currentRowChanged, &dialog, [&, export_program](int row) {
+            export_program->setEnabled(row >= 0 && size_t(row) < objects.size() &&
+                                       objects[size_t(row)].kind == 6);
+        });
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(export_program, &QPushButton::clicked, &dialog, [&] {
+            const auto row = list->currentRow();
+            if (row < 0 || size_t(row) >= objects.size() || objects[size_t(row)].kind != 6)
+                return;
+            const auto path = QFileDialog::getSaveFileName(
+                &dialog, "Export Program source (UTF-16LE)", {}, "Text file (*.txt)");
+            if (path.isEmpty())
+                return;
+            try {
+                const auto bytes = controls_->stock_program(objects[size_t(row)].key());
+                aspem::write_new_file(host_path(path), bytes);
+                description->setText(
+                    QStringLiteral("Exported %1 source bytes to a new file.").arg(bytes.size()));
+            } catch (const std::exception& error) {
+                QMessageBox::warning(&dialog, "Export failed", QString::fromUtf8(error.what()));
+            }
+        });
+        layout->addWidget(buttons);
+        dialog.resize(550, 480);
+        dialog.exec();
     }
     void choose_image() {
         pause();
@@ -762,6 +851,11 @@ class Window final : public QMainWindow {
         step_->setEnabled(ready && !timer_.isActive());
         restart_->setEnabled(loaded);
         fork_->setEnabled(ready);
+        const bool storage_ready = ready && boot_->options().kind == aspem::ImageKind::Nand &&
+                                   !controls_->usb_connected() &&
+                                   !aspem_machine_powered_off(machine_.get());
+        storage_->setEnabled(storage_ready);
+        import_program_->setEnabled(storage_ready);
         usb_->setEnabled(ready);
         const QSignalBlocker block(usb_);
         usb_->setChecked(loaded && controls_->usb_connected());
@@ -812,6 +906,7 @@ class Window final : public QMainWindow {
     QAction *run_{}, *pause_{}, *step_{}, *restart_{}, *usb_{};
     QAction* checkpoint_create_{};
     QAction* fork_{};
+    QAction *storage_{}, *import_program_{};
     QMenu *checkpoint_restore_{}, *checkpoint_drop_{};
     QTimer timer_;
 };

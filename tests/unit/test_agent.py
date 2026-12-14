@@ -354,3 +354,28 @@ def test_baseline_identity_binds_inputs_not_paths(
     copied.write_bytes(bytes.fromhex("0900a0e3") + program.read_bytes()[4:])
     with Calculator(copied, executable=executable, kind="sram") as c:
         assert c.call("machine.info")["baseline_sha256"] != digest
+
+
+def test_stock_storage_requires_normal_nand_session(
+    program: Path, executable: Path, tmp_path: Path
+) -> None:
+    with Calculator(program, executable=executable, kind="sram") as c:
+        state = c.call("machine.status")
+        for method, params in (
+            ("storage.list", {}),
+            ("storage.read_program", {"key": "06004100"}),
+            ("storage.export_program", {"key": "06004100", "path": str(tmp_path / "program.txt")}),
+            ("storage.import_program", {"name": "TEST", "path": str(tmp_path / "program.txt")}),
+        ):
+            with pytest.raises(AgentError, match="NAND boot"):
+                c.call(method, params)
+            assert c.call("machine.status") == state
+        with pytest.raises(AgentError, match="identity"):
+            c.call("storage.read_program", {"key": "not-a-key"})
+        with pytest.raises(AgentError, match="name"):
+            c.call(
+                "storage.import_program",
+                {"name": "bad name", "path": str(tmp_path / "program.txt")},
+            )
+        assert not (tmp_path / "program.txt").exists()
+        assert c.call("machine.status") == state

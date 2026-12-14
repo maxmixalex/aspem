@@ -70,6 +70,13 @@ METHODS: dict[str, dict[str, Any]] = {
     "usb.disconnect": {},
     "power.battery": {"adc": "uint:0..4095"},
     "storage.export_nand": {"path": "string"},
+    "storage.list": {},
+    "storage.read_program": {"key": "Program identity from storage.list"},
+    "storage.export_program": {"key": "Program identity from storage.list", "path": "string"},
+    "storage.import_program": {
+        "name": "1..8 uppercase ASCII letters/digits",
+        "path": "UTF-16LE source file",
+    },
 }
 
 NO_ARGS = {
@@ -361,6 +368,42 @@ class Calculator:
             return self._native(f"{op} {address}")
         if method == "power.battery":
             return self._native(f"battery {_uint(params['adc'], 4095)}")
+        if method == "storage.list":
+            catalog = self._native("storage-list")
+            for item in catalog["entries"]:
+                item["name"] = bytes.fromhex(item["key"][4:]).decode("utf-16-le", errors="replace")
+            return catalog
+        if method == "storage.import_program":
+            name = _text(params["name"])
+            if (
+                not 1 <= len(name) <= 8
+                or not "A" <= name[0] <= "Z"
+                or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" for ch in name)
+            ):
+                raise AgentError("invalid_params", "Invalid stock Program name")
+            path = _text(params["path"])
+            try:
+                encoded = str(Path(path).absolute()).encode("utf-8").hex()
+            except UnicodeError as exc:
+                raise AgentError("invalid_params", "Invalid UTF-8 input path") from exc
+            return self._native(f"program-import {name} {encoded}")
+        if method in {"storage.read_program", "storage.export_program"}:
+            key = _text(params["key"])
+            if (
+                not 4 <= len(key) <= 512
+                or len(key) % 4
+                or not key.startswith("06")
+                or any(ch not in "0123456789abcdef" for ch in key)
+            ):
+                raise AgentError("invalid_params", "Invalid stock Program identity")
+            if method == "storage.read_program":
+                return self._native(f"program-read {key}")
+            path = _text(params["path"])
+            try:
+                encoded = str(Path(path).absolute()).encode("utf-8").hex()
+            except UnicodeError as exc:
+                raise AgentError("invalid_params", "Invalid UTF-8 output path") from exc
+            return self._native(f"program-export {key} {encoded}")
         if method == "storage.export_nand":
             path = _text(params["path"])
             try:

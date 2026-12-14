@@ -96,3 +96,14 @@ uses a versioned SHA-256 encoding independent of source paths and host ABI.
 This identity prepares the portable snapshot format without introducing an
 untrusted native-struct deserializer. Persistent snapshots still require
 explicit field codecs and validation for the full device inventory.
+
+
+### Native object browsing checkpoint
+
+The shared stock HID client lists objects and reads/exports exact Program source
+on an independent fork. The public Agent and Qt desktop share these operations;
+neither browsing nor export advances or commits the live machine. New Program
+import stages changes on a fork, verifies catalog identities and exact source,
+then commits the detached fork. Normal guest OFF is required to persist data;
+instantaneous cold restart is not a substitute. Broader object support and
+portable snapshot encoding remain unfinished; no raw native structs are written.

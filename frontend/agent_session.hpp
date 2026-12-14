@@ -380,6 +380,49 @@ class AgentSession : private SessionControls {
             set_battery(code);
             return status();
         }
+        if (op == "program-import") {
+            arity(2);
+            if (boot_.options().kind != ImageKind::Nand)
+                throw std::invalid_argument("Stock storage requires NAND boot and normal OS HOME");
+            const auto bytes = read_image(path(args[2]), max_program_import);
+            const auto key = import_stock_program(args[1], bytes);
+            return "{\"key\":" + quote(key) + ",\"bytes\":" + std::to_string(bytes.size()) +
+                   ",\"guest_shutdown_required\":true,\"state\":" + status() + '}';
+        }
+        if (op == "storage-list" || op == "program-read" || op == "program-export") {
+            arity(op == "storage-list" ? 0 : op == "program-read" ? 1 : 2);
+            if (boot_.options().kind != ImageKind::Nand)
+                throw std::invalid_argument("Stock storage requires NAND boot and normal OS HOME");
+            if (op == "storage-list") {
+                const auto objects = stock_objects();
+                std::string result = "{\"entries\":[";
+                bool first = true;
+                for (const auto& item : objects) {
+                    if (!first)
+                        result += ',';
+                    first = false;
+                    result += "{\"key\":" + quote(item.key()) +
+                              ",\"kind\":" + std::to_string(item.kind) +
+                              ",\"index\":" + std::to_string(item.index) +
+                              ",\"metadata_bytes\":" + std::to_string(item.payload.size()) + '}';
+                    if (result.size() > 240000)
+                        throw std::runtime_error("Stock directory exceeds inline response limit");
+                }
+                return result + "]}";
+            }
+            // Resolve/validate the caller-selected output path before the fork.
+            const auto output = op == "program-export" ? path(args[2]) : std::filesystem::path{};
+            const auto bytes = stock_program(args[1]);
+            if (op == "program-export") {
+                write_new_file(output, bytes);
+                return "{\"bytes\":" + std::to_string(bytes.size()) + '}';
+            }
+            if (bytes.size() > 65536)
+                throw std::runtime_error("Program exceeds inline response limit; use export");
+            return "{\"bytes\":" + std::to_string(bytes.size()) +
+                   ",\"encoding\":\"utf-16le-hex\",\"data\":" +
+                   quote(hex(bytes.data(), bytes.size())) + '}';
+        }
         if (op == "nand-export") {
             arity(1);
             export_nand(machine(), path(args[1]));

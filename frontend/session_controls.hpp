@@ -2,6 +2,7 @@
 #pragma once
 #include "keyboard.hpp"
 #include "session.hpp"
+#include "stock_storage.hpp"
 #include <algorithm>
 #include <array>
 #include <functional>
@@ -116,6 +117,34 @@ class SessionControls {
             if (keys_[code])
                 key(code, false);
         }
+    }
+    void require_stock_storage() const {
+        require_running();
+        if (!machine() || usb_connected_ || aspem_machine_powered_off(machine()) ||
+            std::any_of(keys_.begin(), keys_.end(), [](bool down) { return down; }))
+            throw std::invalid_argument(
+                "Stock storage requires a running, disconnected guest with released keys");
+    }
+    std::vector<StockObject> stock_objects() const {
+        require_stock_storage();
+        return StockStorage(machine()).list();
+    }
+    std::vector<uint8_t> stock_program(std::string_view key) const {
+        if (key.size() < 4 || key.size() > 512 || key.size() % 4 ||
+            key.find_first_not_of("0123456789abcdef") != std::string_view::npos ||
+            !key.starts_with("06"))
+            throw std::invalid_argument("Invalid stock Program identity");
+        require_stock_storage();
+        return StockStorage(machine()).program(key);
+    }
+    std::string import_stock_program(std::string_view name, std::span<const uint8_t> bytes) {
+        const auto item = new_stock_program(name, bytes);
+        require_stock_storage();
+        auto key = item.key();
+        auto next = StockStorage(machine()).import_new_program(item);
+        machine_ = std::move(next);
+        ++generation_;
+        return key;
     }
     void set_usb(bool connected) {
         require_running();

@@ -194,3 +194,43 @@ are rejected. The native response reader bounds each line to 262,144 characters.
 Native NAND and LCD exports create new files exclusively (including refusing an
 existing symlink); POSIX files are created with owner-only permissions. A failed
 write can leave an incomplete new output; no existing target is overwritten.
+
+## Original-OS object browsing (virtual USB)
+
+With a healthy NAND-booted guest at normal HOME, the virtual cable disconnected
+and all keys released, `storage.list` opens a **disposable native machine fork**,
+enumerates the ordinary HP 39gII USB 1.10 HID device and reads the original object
+catalog. Neither the current guest clock, LCD, NAND nor physical hardware is
+modified. The method returns `entries` with `kind`, `index`, `key`, `name` and
+`metadata_bytes`. The latter is the directory record's payload length, not an
+object's on-disk size. The key is the exact two-byte kind/index followed by the
+UTF-16LE name, hex-encoded. Use it unchanged from the directory result.
+
+`storage.read_program` accepts `key` for a kind-6 Program, returning exact
+UTF-16LE source bytes as hex (`encoding`, `data`, `bytes`), up to 64 KiB.
+`storage.export_program` accepts the same `key` and an explicit new local `path`,
+writing those exact bytes without a BOM or automatic newline conversion. The
+original directory is re-read on the private fork before requesting the object.
+An existing destination, including a dangling symlink, is refused. No object
+name is interpreted as a host path. Only Program source is exported in this
+checkpoint; other object types are listed, not decoded or exported.
+
+Each operation uses a bounded ten-second **virtual** execution budget and strict
+HID framing (512 objects, 1 MiB per object, 2 MiB combined reply data). Malformed,
+truncated, mismatched and oversized replies fail without committing the fork.
+The caller's wall-clock request timeout still applies. Neither these limits nor
+USB identity imply arbitrary firmware compatibility. Qt's File → Browse
+calculator objects uses the same shared session operations. `storage.import_program` accepts `name` (1–8 uppercase ASCII letters/digits,
+starting with a letter) and `path` to a nonempty UTF-16LE source file with no
+BOM/NUL, at most 16 KiB. It uploads a **new** Program on a private fork. Duplicate
+names (ASCII case-insensitive), altered catalog identities or mismatched source
+readback refuse the transaction. After verified readback and detach, the live
+session is replaced by that fork and its generation increases. Existing
+checkpoints remain available. The imported Program is never automatically run.
+The result explicitly reports `guest_shutdown_required: true`: normal stock
+Shift → ON/C (OFF) is necessary before cold restart or NAND export. In the
+Rev 17818 tests, immediate cold restart lost the large Program's source despite
+its directory entry being present, whereas normal OFF/ON preserved 16 KiB
+exactly. Runtime readback is not proof of durable storage. The desktop exposes
+the same new-Program transaction. Delete, other object import/export, disk
+snapshots and direct physical USB are not implemented here.

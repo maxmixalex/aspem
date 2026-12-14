@@ -646,3 +646,22 @@ integration; this evidence does not claim arbitrary object formats,
 unlimited object length, physical USB timing, or calculator-to-calculator
 host-mode support. The user-facing object-transfer CLI remains to be
 implemented.
+
+## Shared stock object management (2026-12-14)
+
+The production Agent storage API, on the private Rev 17818 NAND/OCROM pair,
+returned 58 original directory entries. Read and export of a 78-byte Program
+matched exactly; live CPU status, raw LCD digest and virtual NAND digest were
+unchanged. Existing output refused replacement. Separate Program imports of
+410 and 16,384 UTF-16LE source bytes passed immediate readback and increased
+the directory to 60 entries. A duplicate-name import was rejected without
+altering the live status or LCD. Source NAND/OCROM hashes were unchanged.
+
+A forced cold restart immediately after large import retained the directory
+entry but returned a zero-length Program source. This is not a durable-save
+success. A separately imported 16,384-byte Program followed by normal original
+Shift/ON-C OFF, confirmed powered-off state, and fresh ON/C boot read back all
+16,384 bytes exactly. The frontend therefore distinguishes runtime readback
+from persistence, reports the guest shutdown requirement, and does not silently
+restart the guest after import. No imported Program was executed. Other object
+formats are not qualified for import/export.
