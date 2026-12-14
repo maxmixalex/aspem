@@ -188,6 +188,14 @@ typedef enum {
 } STMP3770NandState;
 
 typedef enum {
+    NAND_OP_IDLE,
+    NAND_OP_READ,
+    NAND_OP_PROGRAM,
+    NAND_OP_ERASE,
+    NAND_OP_RESET
+} STMP3770NandOperation;
+
+typedef enum {
     GPMI_STORAGE_LAYOUT_APPENDED_OOB = 0,
     GPMI_STORAGE_LAYOUT_INTERLEAVED_OOB = 1,
 } STMP3770GPMIStorageLayout;
@@ -257,6 +265,9 @@ struct STMP3770GPMIState {
     STMP3770NandState nand_state;
     uint8_t nand_cmd;
     uint8_t nand_status;
+    STMP3770NandOperation nand_operation;
+    bool nand_status_mode, nand_read_valid;
+    QEMUTimer* nand_timer;
     uint32_t nand_addr;
     uint32_t nand_addr_cycles;
     uint32_t nand_column;
@@ -308,6 +319,8 @@ struct STMP3770BCHState {
 };
 
 /* GPMI API for SoC integration */
+void stmp3770_gpmi_dig_reset(STMP3770GPMIState* s);
+void stmp3770_gpmi_power_off(STMP3770GPMIState* s);
 void stmp3770_gpmi_set_dma(STMP3770GPMIState* s, STMP3770DMAState* dma, int channel_base);
 void stmp3770_gpmi_set_bch(STMP3770GPMIState* s, STMP3770BCHState* bch);
 void stmp3770_gpmi_set_gpmi_rate(STMP3770GPMIState* s, uint32_t gpmi_hz);

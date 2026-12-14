@@ -1085,3 +1085,45 @@ a full asynchronous NAND-array model. Chip read/program/erase still
 complete synchronously; implementing independent NAND operation
 latencies (e.g. H27U1G8F2B Rev 1.2, Table 11) remains a priority.
 No new physical-timing or private original-firmware claim is made.
+
+## Independent NAND array operation timing (2026-12-14)
+
+H27U1G8F2B Rev. 1.2, Tables 11–13 and sections 3.2–3.7:
+https://www.farnell.com/datasheets/1605619.pdf
+K9F1G08U0D Rev. 1.1, sections 2.8/2.10 and 5.7:
+https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/100/3312.K9F1G08U0D_5F00_1.1.pdf
+
+The NAND array has its own ordinary virtual-time timer, independent of
+GPMI input-cycle wait counters. Read/program/erase confirmations initiate
+an operation, lower R/B and expose a busy status. Completion transfers a
+page into the read register, commits programmed bits or erases a block,
+and raises R/B. Hynix uses 25 us read, 200 us program and 2 ms erase;
+Samsung uses 40 us read, 250 us program and 2 ms erase. Read/reset
+intervals use documented maxima and program/erase typical values.
+The synthetic legacy profile shares one medium across CE aliases and
+uses nominal Hynix intervals. The Hynix normal ready status is E0h
+(Table 13); Samsung retains C0h. Busy is 80h with WP unasserted.
+The externally supplied R/B level combines with the chip busy output.
+
+Status selection does not overwrite latched row, pending page or operation.
+Only STATUS and RESET are accepted while busy. A completed read can
+resume data output after status polling via 00h without new addresses;
+the output cursor advances across controller transfers. ECC consumes the
+completed page register rather than bypassing the array read. The local
+GPMI and digital-domain resets do not cancel internal chip operations,
+but explicit NAND RESET cancels the operation and holds busy for a
+deterministic 5/10/500 us read-or-idle/program/erase reset interval.
+Power-off and whole-machine reset discard uncommitted array operations.
+Media mutation is atomic at completion: interrupted programming/erase
+does not model actual partially changed cells, wear, voltage ramps,
+program disturb, precise tWB/tRR, cache operations or stochastic failure.
+Existing ECC and one-way program-bit semantics remain in place.
+
+Directed tests cover exact pre/post completion boundaries for both chip
+profiles, status and invalid commands while busy, read resume, gate and
+DMA wait, reset/power-off, and no premature ECC completion. Component
+restore of a 75,001 ns elapsed program retains the precise remaining
+124,999 ns deadline and independently commits the same page. The
+previous unconfirmed page buffer, full FIFO, raw ECC4 and native fork
+tests are retained with explicit NAND waits. 320 Python tests and four
+CTest targets pass; no new original-firmware or physical timing claim.

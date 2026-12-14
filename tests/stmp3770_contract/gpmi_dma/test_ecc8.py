@@ -2,6 +2,17 @@ import pytest
 from framework.constants import BCH_BASE, DIGCTL_BASE, GPMI_BASE, ICOLL_BASE, SRAM_BASE
 
 
+async def prepare_page(machine):
+    # Read page zero from the legacy synthetic medium into its chip
+    # register before starting the separate ECC engine data transfer.
+    for byte in (0, 0, 0, 0, 0):
+        await machine.writeb(GPMI_BASE + 0xA0, byte)
+    await machine.writel(GPMI_BASE, 0x20830005)
+    await machine.writeb(GPMI_BASE + 0xA0, 0x30)
+    await machine.writel(GPMI_BASE, 0x20830001)
+    await machine.clock_step(25_000)
+
+
 @pytest.mark.asyncio
 async def test_ecc8_completion_result_contract(machine):
     """ECC8 completion result contract"""
@@ -9,7 +20,8 @@ async def test_ecc8_completion_result_contract(machine):
     auxiliary = SRAM_BASE + 0x2000
 
     await machine.writel(BCH_BASE + 0x000, 0)
-    await machine.writel(GPMI_BASE + 0x000, 0)
+    await machine.writel(GPMI_BASE + 0x000, 1 << 23)
+    await prepare_page(machine)
 
     await machine.writel(payload, 0x11111111)
     await machine.writel(payload + 0x200, 0x22222222)
@@ -97,7 +109,8 @@ async def test_ecc8_register_contract(machine):
             f"ECC8 debug read register 0x{offset:x} must reset to zero: got 0x{debug:x}"
         )
 
-    await machine.writel(GPMI_BASE + 0x000, 0)
+    await machine.writel(GPMI_BASE + 0x000, 1 << 23)
+    await prepare_page(machine)
     await machine.writel(GPMI_BASE + 0x020, 0x0000110F)
     await machine.writel(GPMI_BASE + 0x000, (1 << 29) | (1 << 24) | 1)
     ctrl = await machine.readl(BCH_BASE + 0x000)
@@ -182,7 +195,8 @@ async def test_ecc8_ahb_bus_error_contract(machine):
     enable_ecc = 1 << 12
 
     await machine.writel(BCH_BASE + 0x008, 0xE0000000)
-    await machine.writel(GPMI_BASE + 0x000, 0)
+    await machine.writel(GPMI_BASE + 0x000, 1 << 23)
+    await prepare_page(machine)
 
     await machine.writel(GPMI_BASE + 0x040, 0xDEAD0000)
     await machine.writel(GPMI_BASE + 0x020, enable_ecc | 1)
@@ -219,7 +233,8 @@ async def test_ecc8_debug_trigger_contract(machine):
     auxiliary = SRAM_BASE + 0x20000
 
     await machine.writel(BCH_BASE + 0x008, 0xE0000000)
-    await machine.writel(GPMI_BASE + 0x000, 0)
+    await machine.writel(GPMI_BASE + 0x000, 1 << 23)
+    await prepare_page(machine)
 
     debug_enable = (1 << 10) | (1 << 9)
     await machine.writel(BCH_BASE + 0x000, debug_enable)
@@ -265,7 +280,8 @@ async def test_ecc8_throttle_contract(machine):
     payload = SRAM_BASE + 0x18000
     auxiliary = SRAM_BASE + 0x20000
 
-    await machine.writel(GPMI_BASE + 0x000, 0)
+    await machine.writel(GPMI_BASE + 0x000, 1 << 23)
+    await prepare_page(machine)
     await machine.writel(BCH_BASE + 0x000, throttle << 24)
 
     hclk_before = await machine.readl(DIGCTL_BASE + 0x020)

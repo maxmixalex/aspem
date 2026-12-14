@@ -37,13 +37,19 @@ static const uint8_t gpmi_appended_oob_magic[16] = "STMP3770GPMIOOB1";
  * Both profiles expose only CS0. Physical ECC4 backing is independently
  * selected by the machine constructor, not inferred from the NAND ID.
  */
+static bool gpmi_nand_present_at(const STMP3770GPMIState* s, unsigned cs) {
+    return !s->single_chip_profile || cs == 0;
+}
 static bool gpmi_nand_selected_present(STMP3770GPMIState* s) {
     unsigned cs = (s->ctrl0 >> GPMI_CTRL0_CS_SHIFT) & GPMI_CTRL0_CS_MASK;
-    return !s->single_chip_profile || cs == 0;
+    return gpmi_nand_present_at(s, cs);
+}
+static bool gpmi_nand_busy(const STMP3770GPMIState* s) {
+    return s->nand_operation != NAND_OP_IDLE;
 }
 
 static uint8_t gpmi_nand_ready_status(STMP3770GPMIState* s) {
-    return s->single_chip_profile ? 0xC0 : 0xE0;
+    return s->single_chip_profile && !s->hynix_profile ? 0xC0 : 0xE0;
 }
 
 static inline bool gpmi_enabled(STMP3770GPMIState* s) {
@@ -76,7 +82,9 @@ static bool gpmi_ready_active(STMP3770GPMIState* s, unsigned int cs) {
         return false;
     }
 
-    level = s->ready_state[cs] != 0;
+    /* Open-drain R/B#: external input and internal chip busy combine.
+     * Legacy CS aliases share one synthetic medium and one operation. */
+    level = s->ready_state[cs] != 0 && !(gpmi_nand_present_at(s, cs) && gpmi_nand_busy(s));
     if (cs < 2 && !(s->ctrl1 & GPMI_CTRL1_ATA_IRQRDY_POLARITY)) {
         level = !level;
     }
@@ -216,7 +224,8 @@ static void gpmi_check_wait_ready(STMP3770GPMIState* s, unsigned int cs) {
     }
 
     for (channel = 0; channel < STMP3770_GPMI_NUM_CS; channel++) {
-        if (s->wait[channel].pending && s->wait[channel].cs == cs) {
+        if (s->wait[channel].pending && s->wait[channel].cs == cs && gpmi_wait_clock(s) &&
+            gpmi_ready_active(s, cs)) {
             gpmi_complete_wait_for_ready(s, channel, false);
         }
     }
@@ -604,6 +613,10 @@ gpmi_bch_out:
 }
 
 static void gpmi_nand_reset_state(STMP3770GPMIState* s) {
+    timer_del(s->nand_timer);
+    s->nand_operation = NAND_OP_IDLE;
+    s->nand_status_mode = false;
+    s->nand_read_valid = false;
     s->nand_state = NAND_STATE_IDLE;
     s->nand_cmd = 0;
     s->nand_status = gpmi_nand_ready_status(s);
@@ -652,9 +665,8 @@ static uint64_t gpmi_appended_image_size(STMP3770GPMIState* s) {
 
 static bool gpmi_nand_page_offsets(STMP3770GPMIState* s, uint64_t* data_offset,
                                    uint64_t* oob_offset) {
-    if (!gpmi_nand_selected_present(s)) {
-        return false;
-    }
+    /* This is the chip's latched array address, not the controller's
+     * current CE setting (which may change while the chip is busy). */
     if (s->nand_row >= gpmi_total_pages(s)) {
         qemu_log_mask(LOG_GUEST_ERROR, "stmp3770-gpmi: page %u out of range\n", s->nand_row);
         return false;
@@ -755,7 +767,7 @@ static bool gpmi_nand_erase_block(STMP3770GPMIState* s) {
     uint64_t oob_offset;
     uint64_t erase_oob_size;
 
-    if (!s->storage || !gpmi_nand_selected_present(s)) {
+    if (!s->storage) {
         return false;
     }
     if (s->nand_block >= s->num_blocks) {
@@ -866,34 +878,94 @@ static void gpmi_persist_appended_oob_layout(STMP3770GPMIState* s) {
     blk_flush(s->blk);
 }
 
-static void gpmi_nand_command(STMP3770GPMIState* s, uint8_t cmd) {
-    if (!gpmi_nand_selected_present(s)) {
+/* H27U1G8F2B rev 1.2 Tables 11-13 and K9F1G08U0D rev 1.1
+ * sections 2.8/2.10: deterministic array delays in virtual nanoseconds.
+ * Use documented read/reset maxima and typical program/erase values.
+ * Legacy is a synthetic alias profile, using the Hynix nominal values.
+ * R/B is driven low immediately; sub-cycle tWB/tRR are not modeled. */
+static void gpmi_nand_begin(STMP3770GPMIState* s, STMP3770NandOperation op, uint64_t ns) {
+    s->nand_operation = op;
+    s->nand_status = 0x80;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    timer_mod(s->nand_timer, now <= INT64_MAX - (int64_t)ns ? now + (int64_t)ns : INT64_MAX);
+    gpmi_update_ready_views(s);
+}
+
+static void gpmi_nand_complete(void* opaque) {
+    STMP3770GPMIState* s = STMP3770_GPMI(opaque);
+    bool ok = true;
+    switch (s->nand_operation) {
+    case NAND_OP_READ:
+        ok = gpmi_nand_load_page(s);
+        s->nand_read_valid = ok;
+        s->data_count = s->physical_ecc4 ? s->page_buf_size : s->page_size;
+        s->data_ptr = MIN(s->nand_column, s->data_count);
+        s->nand_state = ok ? NAND_STATE_DATA_OUT : NAND_STATE_IDLE;
+        break;
+    case NAND_OP_PROGRAM:
+        ok = gpmi_nand_store_page(s);
+        s->data_dir_write = false;
+        s->nand_state = NAND_STATE_IDLE;
+        break;
+    case NAND_OP_ERASE:
+        ok = gpmi_nand_erase_block(s);
+        if (ok) {
+            s->block_erase_cnt++;
+            gpmi_log_progress(s, "erase", s->nand_block * s->pages_per_block);
+        }
+        s->nand_state = NAND_STATE_IDLE;
+        break;
+    case NAND_OP_RESET:
+        s->nand_state = NAND_STATE_IDLE;
+        break;
+    default:
         return;
     }
+    s->nand_operation = NAND_OP_IDLE;
+    s->nand_status = gpmi_nand_ready_status(s) | (ok ? 0 : 1);
+    gpmi_update_ready_views(s);
+    for (unsigned cs = 0; cs < STMP3770_GPMI_NUM_CS; ++cs)
+        gpmi_check_wait_ready(s, cs);
+}
+
+static void gpmi_nand_command(STMP3770GPMIState* s, uint8_t cmd) {
+    if (!gpmi_nand_selected_present(s))
+        return;
+    if (cmd == NAND_CMD_STATUS) {
+        /* Polling the command register cannot overwrite the latched row,
+         * buffered program data, or in-flight array operation. */
+        s->nand_status_mode = true;
+        return;
+    }
+    if (cmd == NAND_CMD_RESET) {
+        STMP3770NandOperation old = s->nand_operation;
+        if (old == NAND_OP_RESET && s->hynix_profile)
+            return;
+        uint64_t delay = old == NAND_OP_ERASE ? 500000 : old == NAND_OP_PROGRAM ? 10000 : 5000;
+        /* Deterministic atomic-at-completion abstraction: aborted
+         * operations have not committed media bytes. Real cells may be
+         * partly programmed/erased; do not claim power-loss fidelity. */
+        gpmi_nand_reset_state(s);
+        gpmi_nand_begin(s, NAND_OP_RESET, delay);
+        return;
+    }
+    if (gpmi_nand_busy(s))
+        return; /* Only status and reset are accepted while busy. */
+
+    bool resume_read = cmd == NAND_CMD_READ_1ST && s->nand_status_mode && s->nand_read_valid;
+    s->nand_status_mode = false;
+    s->nand_read_valid = resume_read;
     s->nand_cmd = cmd;
     s->nand_addr = 0;
     s->nand_addr_cycles = 0;
 
     switch (cmd) {
-    case NAND_CMD_RESET:
-        s->nand_status = gpmi_nand_ready_status(s);
-        s->nand_state = NAND_STATE_WAIT_READY;
-        break;
-
     case NAND_CMD_READ_ID:
-        s->nand_state = NAND_STATE_ADDR;
-        break;
-
-    case NAND_CMD_STATUS:
-        s->nand_state = NAND_STATE_WAIT_READY;
-        break;
-
     case NAND_CMD_READ_1ST:
     case NAND_CMD_PROGRAM_1ST:
     case NAND_CMD_ERASE_1ST:
         s->nand_state = NAND_STATE_ADDR;
         break;
-
     default:
         qemu_log_mask(LOG_UNIMP, "stmp3770-gpmi: unimplemented NAND command 0x%02x\n", cmd);
         s->nand_state = NAND_STATE_IDLE;
@@ -902,9 +974,10 @@ static void gpmi_nand_command(STMP3770GPMIState* s, uint8_t cmd) {
 }
 
 static void gpmi_nand_address(STMP3770GPMIState* s, uint8_t addr) {
-    if (!gpmi_nand_selected_present(s)) {
+    if (!gpmi_nand_selected_present(s) || gpmi_nand_busy(s) || s->nand_status_mode)
         return;
-    }
+    if (s->nand_cmd == NAND_CMD_READ_1ST && s->nand_addr_cycles == 0)
+        s->nand_read_valid = false;
     if (s->single_chip_profile && s->nand_cmd == NAND_CMD_ERASE_1ST && s->nand_addr_cycles >= 2) {
         /* Both explicit 1Gbit SLC profiles use two erase row cycles. */
         return;
@@ -973,6 +1046,11 @@ static uint8_t gpmi_nand_read_data_byte(STMP3770GPMIState* s) {
         return 0xFF; /* absent CE: high impedance, board pull-ups */
     }
 
+    if (s->nand_status_mode)
+        return s->nand_status;
+    if (gpmi_nand_busy(s))
+        return 0xff;
+
     switch (s->nand_cmd) {
     case NAND_CMD_READ_ID: {
         /* Fake ID: Manufacturer=0xEC (Samsung), Device=0xDC, etc. */
@@ -992,13 +1070,9 @@ static uint8_t gpmi_nand_read_data_byte(STMP3770GPMIState* s) {
         }
     } break;
 
-    case NAND_CMD_STATUS:
-        /* Ready, no errors */
-        val = s->nand_status;
-        s->nand_state = NAND_STATE_IDLE;
-        break;
-
     case NAND_CMD_READ_1ST:
+        if (!s->nand_read_valid)
+            break;
         if (s->data_ptr < (s->physical_ecc4 ? s->page_buf_size : s->page_size)) {
             val = s->page_buf[s->data_ptr];
         }
@@ -1016,11 +1090,12 @@ static uint8_t gpmi_nand_read_data_byte(STMP3770GPMIState* s) {
 }
 
 static void gpmi_nand_write_data_byte(STMP3770GPMIState* s, uint8_t val) {
-    if (!gpmi_nand_selected_present(s)) {
+    if (!gpmi_nand_selected_present(s) || gpmi_nand_busy(s) || s->nand_status_mode)
         return;
-    }
     switch (s->nand_cmd) {
     case NAND_CMD_PROGRAM_1ST:
+        if (!s->data_dir_write)
+            break;
         if (s->data_ptr < s->page_buf_size) {
             s->page_buf[s->data_ptr] = val;
         }
@@ -1036,45 +1111,25 @@ static void gpmi_nand_write_data_byte(STMP3770GPMIState* s, uint8_t val) {
 }
 
 static void gpmi_nand_second_command(STMP3770GPMIState* s, uint8_t cmd) {
-    if (!gpmi_nand_selected_present(s)) {
+    if (!gpmi_nand_selected_present(s) || gpmi_nand_busy(s) || s->nand_status_mode)
         return;
-    }
-    switch (s->nand_cmd) {
-    case NAND_CMD_READ_1ST:
-        if (cmd == NAND_CMD_READ_2ND) {
-            gpmi_decode_address(s);
-            if (gpmi_nand_load_page(s)) {
-                s->nand_state = NAND_STATE_WAIT_READY;
-                s->data_count = s->physical_ecc4 ? s->page_buf_size : s->page_size;
-                s->data_ptr = s->physical_ecc4 ? MIN(s->nand_column, s->page_buf_size) : 0;
-            } else {
-                s->nand_state = NAND_STATE_IDLE;
-            }
-        }
+    bool samsung = s->single_chip_profile && !s->hynix_profile;
+    switch (cmd) {
+    case NAND_CMD_READ_2ND:
+        gpmi_decode_address(s);
+        s->nand_read_valid = false;
+        gpmi_nand_begin(s, NAND_OP_READ, samsung ? 40000 : 25000);
         break;
-
-    case NAND_CMD_PROGRAM_1ST:
-        if (cmd == NAND_CMD_PROGRAM_2ND) {
-            s->nand_status = gpmi_nand_ready_status(s) | (gpmi_nand_store_page(s) ? 0 : 1);
-            s->nand_state = NAND_STATE_WAIT_READY;
-        }
+    case NAND_CMD_PROGRAM_2ND:
+        gpmi_nand_begin(s, NAND_OP_PROGRAM, samsung ? 250000 : 200000);
         break;
-
-    case NAND_CMD_ERASE_1ST:
-        if (cmd == NAND_CMD_ERASE_2ND) {
-            bool ok = gpmi_nand_erase_block(s);
-            s->nand_status = gpmi_nand_ready_status(s) | (ok ? 0 : 1);
-            s->nand_state = NAND_STATE_WAIT_READY;
-            if (ok) {
-                s->block_erase_cnt++;
-                gpmi_log_progress(s, "erase", s->nand_block * s->pages_per_block);
-            }
-        }
+    case NAND_CMD_ERASE_2ND:
+        gpmi_nand_begin(s, NAND_OP_ERASE, 2000000);
         break;
-
     default:
         break;
     }
+    s->nand_state = NAND_STATE_WAIT_READY;
 }
 
 static void gpmi_handle_write_byte(STMP3770GPMIState* s, uint8_t byte) {
@@ -1085,7 +1140,9 @@ static void gpmi_handle_write_byte(STMP3770GPMIState* s, uint8_t byte) {
     case GPMI_ADDRESS_CLE:
         if (!s->write_cmd_sent) {
             /* First byte on CLE is the command. */
-            if (s->nand_state == NAND_STATE_CMD &&
+            if (!gpmi_nand_busy(s) && !s->nand_status_mode &&
+                (s->nand_state == NAND_STATE_CMD ||
+                 (s->nand_state == NAND_STATE_DATA_IN && byte == NAND_CMD_PROGRAM_2ND)) &&
                 ((s->nand_cmd == NAND_CMD_READ_1ST && byte == NAND_CMD_READ_2ND) ||
                  (s->nand_cmd == NAND_CMD_PROGRAM_1ST && byte == NAND_CMD_PROGRAM_2ND) ||
                  (s->nand_cmd == NAND_CMD_ERASE_1ST && byte == NAND_CMD_ERASE_2ND))) {
@@ -1173,8 +1230,8 @@ static void gpmi_execute_command(STMP3770GPMIState* s) {
              * For a PROGRAM_1ST command, update data_count so the program
              * confirm (0x10) is accepted after the requested byte count.
              */
-            if (gpmi_nand_selected_present(s) && s->nand_cmd == NAND_CMD_PROGRAM_1ST &&
-                s->data_dir_write) {
+            if (gpmi_nand_selected_present(s) && !gpmi_nand_busy(s) && !s->nand_status_mode &&
+                s->nand_cmd == NAND_CMD_PROGRAM_1ST && s->data_dir_write) {
                 s->ecc_program |= (s->eccctrl & GPMI_ECCCTRL_ENABLE_ECC) != 0;
                 s->ecc_program_unsupported |=
                     (s->eccctrl & GPMI_ECCCTRL_ENABLE_ECC) &&
@@ -1198,35 +1255,28 @@ static void gpmi_execute_command(STMP3770GPMIState* s) {
     case GPMI_COMMAND_MODE_READ:
         if (address == GPMI_ADDRESS_DATA) {
             if (s->eccctrl & GPMI_ECCCTRL_ENABLE_ECC) {
-                /* ECC read: data is routed through the BCH engine directly
-                 * into guest memory. */
-                bool ok = gpmi_nand_load_page(s);
-                gpmi_bch_complete_read(s, ok);
+                /* ECC consumes the completed NAND page register. Do not
+                 * bypass array latency by loading media on an ECC request. */
+                if (!gpmi_nand_busy(s))
+                    gpmi_bch_complete_read(s, gpmi_nand_selected_present(s) && s->nand_read_valid &&
+                                                  !s->nand_status_mode);
             } else if (num_bytes <= ARRAY_SIZE(s->data_fifo)) {
                 /* Small PIO/DMA read: fill the FIFO so software can pop bytes. */
                 gpmi_fifo_clear(s);
-                if (gpmi_nand_selected_present(s)) {
-                    if (s->physical_ecc4 && s->nand_cmd == NAND_CMD_READ_1ST)
-                        s->data_count = MIN(s->data_ptr + num_bytes, s->page_buf_size);
-                    else {
-                        s->data_count = num_bytes;
-                        s->data_ptr = 0;
-                    }
-                }
+                if (gpmi_nand_selected_present(s) && !gpmi_nand_busy(s) && !s->nand_status_mode &&
+                    s->nand_read_valid)
+                    s->data_count = MIN((uint64_t)s->data_ptr + num_bytes,
+                                        s->physical_ecc4 ? s->page_buf_size : s->page_size);
                 for (i = 0; i < num_bytes; i++) {
                     gpmi_fifo_push_byte(s, gpmi_nand_read_data_byte(s));
                 }
             } else {
                 /* Large DMA read: leave data in the page buffer; the DMA
                  * handler will copy it out directly. */
-                if (gpmi_nand_selected_present(s)) {
-                    if (s->physical_ecc4 && s->nand_cmd == NAND_CMD_READ_1ST)
-                        s->data_count = MIN(s->data_ptr + num_bytes, s->page_buf_size);
-                    else {
-                        s->data_count = num_bytes;
-                        s->data_ptr = 0;
-                    }
-                }
+                if (gpmi_nand_selected_present(s) && !gpmi_nand_busy(s) && !s->nand_status_mode &&
+                    s->nand_read_valid)
+                    s->data_count = MIN((uint64_t)s->data_ptr + num_bytes,
+                                        s->physical_ecc4 ? s->page_buf_size : s->page_size);
             }
         }
         break;
@@ -1485,6 +1535,14 @@ static void gpmi_controller_reset(STMP3770GPMIState* s) {
      * across the entire QEMU session. */
 }
 
+void stmp3770_gpmi_dig_reset(STMP3770GPMIState* s) {
+    gpmi_controller_reset(s);
+}
+void stmp3770_gpmi_power_off(STMP3770GPMIState* s) {
+    gpmi_nand_reset_state(s);
+    gpmi_update_ready_views(s);
+}
+
 static void gpmi_reset(DeviceState* dev) {
     STMP3770GPMIState* s = STMP3770_GPMI(dev);
     /* Machine reset initializes the abstract external NAND. A local
@@ -1504,6 +1562,8 @@ static void gpmi_init(Object* obj) {
     sysbus_init_irq(sbd, &s->irq);
     qdev_init_gpio_in_named(DEVICE(obj), stmp3770_gpmi_rdy_busy_set, "rdy-busy",
                             STMP3770_GPMI_NUM_CS);
+
+    s->nand_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, gpmi_nand_complete, s);
 
     /* Initialize progress counters */
     s->page_read_cnt = 0;
@@ -1607,6 +1667,8 @@ static void gpmi_unrealize(DeviceState* dev) {
     STMP3770GPMIState* s = STMP3770_GPMI(dev);
     unsigned int channel;
 
+    timer_free(s->nand_timer);
+    s->nand_timer = NULL;
     g_free(s->page_buf);
     s->page_buf = NULL;
 
@@ -1688,7 +1750,7 @@ static int stmp3770_gpmi_dma_handler(STMP3770DMAState* dma, int channel, STMP377
         for (n = 0; n < len; n++) {
             if (s->fifo_count > 0) {
                 gpmi_fifo_pop_byte(s, &dst[n]);
-            } else if (s->data_ptr < s->data_count) {
+            } else if (s->nand_status_mode || s->data_ptr < s->data_count) {
                 dst[n] = gpmi_nand_read_data_byte(s);
             } else {
                 break;
@@ -1712,8 +1774,8 @@ static int stmp3770_gpmi_dma_handler(STMP3770DMAState* dma, int channel, STMP377
             return len;
         }
 
-        if (mode == GPMI_COMMAND_MODE_WRITE && address == GPMI_ADDRESS_DATA &&
-            s->nand_cmd == NAND_CMD_PROGRAM_1ST && s->data_dir_write) {
+        if (mode == GPMI_COMMAND_MODE_WRITE && address == GPMI_ADDRESS_DATA && !gpmi_nand_busy(s) &&
+            !s->nand_status_mode && s->nand_cmd == NAND_CMD_PROGRAM_1ST && s->data_dir_write) {
             s->ecc_program |= (s->eccctrl & GPMI_ECCCTRL_ENABLE_ECC) != 0;
             s->ecc_program_unsupported |=
                 (s->eccctrl & GPMI_ECCCTRL_ENABLE_ECC) &&
@@ -1970,6 +2032,9 @@ static const NativeStateField gpmi_state_fields[] = {
     NS_BYTE(STMP3770GPMIState, data_fifo),
     NS_BYTE(STMP3770GPMIState, nand_cmd),
     NS_BYTE(STMP3770GPMIState, nand_status),
+    NS_WORD(STMP3770GPMIState, nand_operation),
+    NS_FLAG(STMP3770GPMIState, nand_status_mode),
+    NS_FLAG(STMP3770GPMIState, nand_read_valid),
     NS_BYTE(STMP3770GPMIState, ready_state),
     NS_FLAG(STMP3770GPMIState, single_chip_profile),
     NS_FLAG(STMP3770GPMIState, hynix_profile),
@@ -2005,7 +2070,9 @@ static const NativeStateBlob gpmi_state_blobs[] = {
 
 static bool validate_gpmi_state(const DeviceState* device) {
     const STMP3770GPMIState* s = (const STMP3770GPMIState*)device;
-    if ((unsigned)s->nand_state > NAND_STATE_WAIT_READY ||
+    if ((unsigned)s->nand_operation > NAND_OP_RESET ||
+        (gpmi_nand_busy(s) && (s->nand_read_valid || s->nand_status != 0x80)) ||
+        (unsigned)s->nand_state > NAND_STATE_WAIT_READY ||
         s->fifo_count > ARRAY_SIZE(s->data_fifo) || s->active_dma_channel < -1 ||
         s->active_dma_channel >= STMP3770_GPMI_NUM_CS)
         return false;
@@ -2061,7 +2128,7 @@ const NativeDeviceType native_type_stmp3770_gpmi = {
     .copy_state = copy_gpmi_state,
     .state_fields = gpmi_state_fields,
     .state_field_count = ARRAY_SIZE(gpmi_state_fields),
-    .state_version = 2,
+    .state_version = 3,
     .validate_state = validate_gpmi_state,
     .state_blobs = gpmi_state_blobs,
     .state_blob_count = ARRAY_SIZE(gpmi_state_blobs),

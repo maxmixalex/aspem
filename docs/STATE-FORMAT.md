@@ -193,3 +193,16 @@ replaced by cycle counters; the scheduler component contains their
 phase, remaining cycles and rate. The GPMI validator uses the actual
 64-byte DATA FIFO capacity. The new timer topology requires a matching
 realization; old component/scheduler combinations cannot be loaded.
+
+## GPMI component schema v3
+
+The GPMI component includes the active NAND operation enum, status-read
+selection and completed-page-register validity. The independent NAND
+array timer is part of the realized scheduler topology. A restored
+in-flight program needs both the media/page-buffer component and the
+matching scheduler component; its operation must not be reissued or
+committed during decoding. An independent component regression verifies
+an exact in-progress program deadline and independently committed page.
+This changes the GPMI component schema to version 3 and changes scheduler
+topology. DMA stays at schema version 2. Old mismatched components must
+be rejected; no full snapshot container is exposed yet.

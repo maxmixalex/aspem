@@ -207,6 +207,8 @@ static void digital_reset(void* opaque) {
             continue;
         if (d == m->digctl)
             stmp3770_digctl_dig_reset(STMP3770_DIGCTL(d));
+        else if (d == m->gpmi)
+            stmp3770_gpmi_dig_reset(STMP3770_GPMI(d));
         else
             native_reset_device(d);
     }
@@ -532,6 +534,7 @@ static void finish_power_off(NativeMachine* m) {
         return;
     m->power_off_pending = false;
     m->powered_off = true;
+    stmp3770_gpmi_power_off(STMP3770_GPMI(m->gpmi));
     stmp3770_rtc_power_off(STMP3770_RTC(m->rtc));
     m->irq = m->fiq = false;
     schedule_vbus_wake(m);

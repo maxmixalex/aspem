@@ -504,6 +504,14 @@ async def test_gpmi_run_word_length_xfer_count_contract(machine):
         f"GPMI 16-bit READ must leave FIFO empty after consuming 2 halfwords: status=0x{status:x}"
     )
 
+    # The chip output pointer advances continuously across controller
+    # transfers. Read the remaining fifth ID byte, then reissue READ_ID
+    # before comparing the same first four bytes in a different width.
+    await machine.writel(GPMI_BASE, run_bit | word_length_bit | command_read | 1)
+    assert await machine.readb(GPMI_BASE + 0xA0) == 0x54
+    await machine.writel(GPMI_BASE, 0)
+    await machine.writew(GPMI_BASE + 0xA0, 0x0090)
+    await machine.writel(GPMI_BASE, read_id_ctrl0)
     read8_ctrl0 = run_bit | word_length_bit | command_read | address_data | 4
     debug_before_read8 = await machine.readl(GPMI_BASE + 0x0C0)
     await machine.writel(GPMI_BASE + 0x000, read8_ctrl0)

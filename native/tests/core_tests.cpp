@@ -895,6 +895,7 @@ static void test_physical_nand() {
         wr(ecc8 + 8, 1);
         row_command(0, row);
         command(0x30);
+        check(aspem_machine_advance(m.get(), 25000), "NAND read latency");
         wr(gpmi + 0x40, payload);
         wr(gpmi + 0x50, aux);
         wr(gpmi + 0x20, control);
@@ -937,6 +938,7 @@ static void test_physical_nand() {
               std::all_of(readback.begin(), readback.end(), [](uint8_t v) { return v == 0xff; }),
           "fork retains uncommitted NAND program");
     command(0x10);
+    check(aspem_machine_advance(m.get(), 200000), "NAND program latency");
     check(aspem_machine_read_nand(forked.get(), 2 * ASPEM_ECC4_RAW_PAGE, readback.data(),
                                   readback.size()) &&
               std::all_of(readback.begin(), readback.end(), [](uint8_t v) { return v == 0xff; }),
@@ -947,6 +949,7 @@ static void test_physical_nand() {
     };
     branch_write(gpmi + 0xa0, 0x10, 1);
     branch_write(gpmi, run | byte | (1U << 17) | (1U << 16) | 1U, 4);
+    check(aspem_machine_advance(forked.get(), 200000), "branch NAND program latency");
     check(aspem_machine_read_nand(forked.get(), 2 * ASPEM_ECC4_RAW_PAGE, readback.data(),
                                   readback.size()) &&
               readback == raw,
@@ -962,6 +965,7 @@ static void test_physical_nand() {
         send(logical.data() + i, std::min(size_t{64}, logical.size() - i), 0);
     wr(gpmi + 0x20, 0);
     command(0x10);
+    check(aspem_machine_advance(m.get(), 200000), "NAND program latency");
     check(aspem_machine_read_nand(m.get(), 3 * ASPEM_ECC4_RAW_PAGE, readback.data(),
                                   readback.size()) &&
               std::all_of(readback.begin(), readback.end(), [](uint8_t v) { return v == 0xff; }),
@@ -972,14 +976,17 @@ static void test_physical_nand() {
     const std::array<uint8_t, 2> mask{0x00, 0x55};
     send(mask.data(), mask.size(), 0);
     command(0x10);
+    check(aspem_machine_advance(m.get(), 200000), "NAND program latency");
     row_command(0, 2, 2110);
     command(0x30);
+    check(aspem_machine_advance(m.get(), 25000), "NAND read latency");
     wr(gpmi, run | byte | (1U << 24) | 2);
     check(rd(gpmi + 0xa0, 1) == 0 && rd(gpmi + 0xa0, 1) == (raw[2111] & 0x55),
           "serial NAND column accesses include physical spare bytes");
     const std::array<uint8_t, 3> erase{0x60, 2, 0};
     send(erase.data(), erase.size(), 1);
     command(0xd0);
+    check(aspem_machine_advance(m.get(), 2000000), "NAND erase latency");
     ecc_read(2);
     check(rd(ecc8 + 0x20) == 0xccccffff, "physical erase restores ECC erased state");
 }

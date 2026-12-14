@@ -340,6 +340,7 @@ static void test_gpmi_portable_component(void) {
     nand_row(a, 0x80, 0);
     nand_send(a, first, sizeof(first), 0);
     nand_command(a, 0x10);
+    check(aspem_machine_advance(a, 200000), "NAND program completes");
     check(!memcmp(ga->storage, first, sizeof(first)), "program committed NAND page");
     nand_row(a, 0x80, 1);
     nand_send(a, second, sizeof(second), 0);
@@ -369,7 +370,6 @@ static void test_gpmi_portable_component(void) {
               !memcmp(gb->storage, ga->storage, (size_t)ga->storage_size) &&
               !memcmp(gb->page_buf, ga->page_buf, ga->page_buf_size),
           "exact NAND media and pending page contents");
-    free(saved);
     for (unsigned i = 0; i < 64; ++i) {
         uint32_t one = 0, two = 0;
         check(aspem_machine_read(a, 0x8000c0a0, 1, &one) &&
@@ -377,20 +377,64 @@ static void test_gpmi_portable_component(void) {
               "restore full 64-byte DATA FIFO");
     }
     nand_command(a, 0x10);
+    check(aspem_machine_advance(a, 200000), "NAND program completes");
     check(!memcmp(ga->storage + ga->page_size, second, sizeof(second)) &&
               gb->storage[gb->page_size] == 0xff,
           "source confirm does not affect restored NAND");
     nand_command(b, 0x10);
+    check(aspem_machine_advance(b, 200000), "restored NAND program completes");
     check(!memcmp(gb->storage + gb->page_size, second, sizeof(second)),
           "restored pending program commits correctly");
     nand_row(b, 0, 1);
     nand_command(b, 0x30);
+    check(aspem_machine_advance(b, 25000), "NAND read completes");
     wr(b, 0x8000c000, (1u << 29) | (1u << 23) | (1u << 24) | sizeof(second));
     for (unsigned i = 0; i < sizeof(second); ++i) {
         uint32_t v = 0;
         check(aspem_machine_read(b, 0x8000c0a0, 1, &v) && v == second[i],
               "guest NAND readback after portable restore");
     }
+    /* Capture the array controller after PROGRAM CONFIRM, with its own
+     * timer running and status polling enabled, rather than only a
+     * prepared-but-unconfirmed page buffer. */
+    const uint8_t pending[] = {0x61, 0x72, 0x83, 0x94};
+    nand_row(a, 0x80, 2);
+    nand_send(a, pending, sizeof(pending), 0);
+    nand_command(a, 0x10);
+    check(aspem_machine_advance(a, 75001), "partial NAND program time");
+    nand_command(a, 0x70);
+    check(ga->nand_operation == NAND_OP_PROGRAM && ga->nand_status == 0x80 &&
+              ga->storage[2 * ga->page_size] == 0xff,
+          "active program before state capture");
+    check(native_device_save_state(a->gpmi, saved, size), "encode active NAND program");
+    size_t scheduler_size = native_scheduler_state_size(a);
+    uint8_t* scheduler = malloc(scheduler_size);
+    check(scheduler && native_scheduler_save(a, scheduler, scheduler_size) &&
+              native_device_load_state(b->gpmi, saved, size) &&
+              native_scheduler_load(b, scheduler, scheduler_size),
+          "restore active NAND operation and pending deadline");
+    check(gb->nand_operation == NAND_OP_PROGRAM && gb->nand_status_mode &&
+              gb->nand_status == 0x80 && gb->storage[2 * gb->page_size] == 0xff,
+          "busy operation, poll mode and uncommitted medium restored");
+    free(scheduler);
+    free(saved);
+    /* Original completes at its remaining 124999 ns boundary. */
+    check(aspem_machine_advance(a, 124998) && ga->storage[2 * ga->page_size] == 0xff &&
+              ga->nand_status == 0x80,
+          "before NAND completion");
+    check(aspem_machine_advance(a, 1) &&
+              !memcmp(ga->storage + 2 * ga->page_size, pending, sizeof(pending)) &&
+              ga->nand_status == 0xe0,
+          "complete original NAND operation");
+    check(gb->storage[2 * gb->page_size] == 0xff && gb->nand_status == 0x80,
+          "restored operation is independent");
+    check(aspem_machine_advance(b, 124998) && gb->storage[2 * gb->page_size] == 0xff &&
+              gb->nand_status == 0x80,
+          "restored exact remaining deadline");
+    check(aspem_machine_advance(b, 1) &&
+              !memcmp(gb->storage + 2 * gb->page_size, pending, sizeof(pending)) &&
+              gb->nand_status == 0xe0,
+          "complete restored NAND operation");
     aspem_machine_destroy(b);
     aspem_machine_destroy(a);
 }

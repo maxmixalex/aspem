@@ -1,7 +1,7 @@
 # Aspem integration roadmap
 
-Current integration baseline: Aspem `e25ce14` plus GPMI cycle-counted
-WAIT_FOR_READY and DMA descriptor lifetimes (2026-12-14). Historical Emu98 comparison:
+Current integration baseline: Aspem `1c89ce1` plus independent NAND
+array timing and chip/controller lifetime separation (2026-12-14). Historical Emu98 comparison:
 `fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
@@ -213,6 +213,22 @@ is portable. These are tested with independent Ready/timeout fork
 outcomes. Next model the NAND chip's own asynchronous read/program/
 erase/reset operations and their interaction with controller waits.
 Keep hardware and guest correctness ahead of new desktop features.
+
+## Independent NAND array timing checkpoint
+
+The Hynix and Samsung NAND profiles have independent deterministic
+read/program/erase/reset intervals, Busy/Ready and status-poll behavior.
+Array operations progress with GPMI gated, and DMA waits remain
+controller-clock dependent. ECC uses the completed page register;
+programmed/erased media changes at completion. Restoring an in-flight
+program retains its exact remaining deadline. Interrupted mutations
+use an atomic completion abstraction, not a silicon corruption model.
+
+Continue with the remaining peripheral request and completion paths,
+especially audio/LCDIF DMA and USB endpoint and power semantics.
+Prioritize representative original firmware validation when matching
+private inputs are available. Machine-level portable snapshot work
+remains open; all peripheral instances have codecs.
 
 ## First desktop checkpoint
 
