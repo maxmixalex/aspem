@@ -26,6 +26,7 @@ static bool copy_timers(NativeMachine* dst, const NativeMachine* src) {
         dp->started_ns = sp->started_ns;
         dp->phase = sp->phase;
         dp->freq = sp->freq;
+        dp->rate_divisor = sp->rate_divisor;
         dp->running = sp->running;
         dp->oneshot = sp->oneshot;
         dp->transaction = sp->transaction;

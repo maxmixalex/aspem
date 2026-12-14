@@ -230,6 +230,42 @@ static void test_fixed_xtal_gates_fork() {
     check(!(read(m, clk + 0x50) & gates) && (read(branch.get(), clk + 0x50) & gates) == gates,
           "independent fixed clock gates after fork");
 }
+static void test_xbus_phase_fork() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "XBUS fork fixture");
+    constexpr uint32_t clk = 0x80040000, tim = 0x80068000;
+    const auto write = [](AspemMachine* m, uint32_t address, uint32_t value) {
+        check(aspem_machine_write(m, address, 4, value), "XBUS register write");
+    };
+    const auto read = [](AspemMachine* m, uint32_t address) {
+        uint32_t value = 0;
+        check(aspem_machine_read(m, address, 4, &value), "XBUS register read");
+        return value;
+    };
+    auto* m = original.get();
+    write(m, tim + 8, 0xc0000000);
+    write(m, tim + 0x20, 0x8c);
+    write(m, tim + 0x30, 4);
+    check(aspem_machine_advance(m, 50), "partial APBX input phase");
+    write(m, tim + 4, 0x40000000);
+    write(m, clk + 0x40, 7);
+    Machine branch(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(branch), "fork gated APBX counter");
+    write(branch.get(), clk + 0x40, 4);
+    for (auto* machine : {m, branch.get()}) {
+        check(aspem_machine_advance(machine, 1000), "advance with TIMROT gated");
+        check(read(machine, tim + 0x30) >> 16 == 3, "preserved APBX count");
+        write(machine, tim + 8, 0x40000000);
+        const uint64_t delay = machine == m ? 817 : 467;
+        check(aspem_machine_advance(machine, delay - 1), "advance before APBX deadline");
+        check(!(read(machine, tim + 0x20) & 0x8000), "no early APBX expiry");
+        check(aspem_machine_advance(machine, 1), "advance to APBX deadline");
+        check(read(machine, tim + 0x20) & 0x8000, "independent APBX deadline after fork");
+    }
+    check((read(m, clk + 0x40) & 0x3ff) == 7 && (read(branch.get(), clk + 0x40) & 0x3ff) == 4,
+          "independent XBUS divisors after fork");
+}
 static void test_pwm_phase_fork() {
     using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
     Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -1062,6 +1098,7 @@ int main() {
     test_native_fork();
     test_timer_phase_fork();
     test_fixed_xtal_gates_fork();
+    test_xbus_phase_fork();
     test_pwm_phase_fork();
     test_ocrom_backing();
     test_ecc4_codec();

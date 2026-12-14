@@ -142,3 +142,11 @@ STMP3770 clock tree; the rotary sample divider and nested-gate phase are
 modeled and preserved in forks. Keep RTC oscillator assumptions separate.
 Next review XBUS-derived rates (including TIMROT always-tick), applied clock
 transitions, ICOLL arbitration/acknowledge lifetimes, and DMA completion.
+
+TIMROT always-tick sources (SELECT 0xc–0xf) now receive the XBUS integer
+divider from CLKCTRL. The native ptimer preserves a rational tick rate,
+including non-integral Hertz, through reloads, divider changes, gates and
+independent forks. The 32-kHz and external edge sources remain independent.
+Clock-domain crossing latency, other APBX consumers and the XBUS BUSY
+handshake still need separate qualification. Next prioritize ICOLL interrupt
+arbitration/acknowledgement and DMA completion lifetimes.

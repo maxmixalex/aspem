@@ -157,6 +157,8 @@ struct STMP3770CLKCTRLState {
     void* pwm_gate_opaque;
     STMP3770CLKCTRLGateFn timrot_gate_cb;
     void* timrot_gate_opaque;
+    STMP3770CLKCTRLXbusDivFn xbus_div_cb;
+    void* xbus_div_opaque;
     STMP3770CLKCTRLGateFn digctl_gate_cb;
     void* digctl_gate_opaque;
 };
@@ -346,6 +348,18 @@ void stmp3770_clkctrl_set_ssp_rate_callback(STMP3770CLKCTRLState* s, STMP3770CLK
         s->ssp_rate_cb_count++;
     }
     stmp3770_clkctrl_notify_ssp_rate(s);
+}
+
+static void stmp3770_clkctrl_notify_xbus_div(STMP3770CLKCTRLState* s) {
+    if (s->xbus_div_cb)
+        s->xbus_div_cb(s->xbus_div_opaque, MAX(1U, s->xbus & PERCLK_DIV_MASK_10));
+}
+
+void stmp3770_clkctrl_set_xbus_div_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLXbusDivFn cb,
+                                            void* opaque) {
+    s->xbus_div_cb = cb;
+    s->xbus_div_opaque = opaque;
+    stmp3770_clkctrl_notify_xbus_div(s);
 }
 
 static void stmp3770_clkctrl_notify_xtal_gates(STMP3770CLKCTRLState* s) {
@@ -710,6 +724,7 @@ static void stmp3770_clkctrl_write(void* opaque, hwaddr offset, uint64_t value, 
     case REG_XBUS:
         target = &s->xbus;
         stmp3770_clkctrl_write_xbus(target, val, is_set, is_clr, is_tog);
+        stmp3770_clkctrl_notify_xbus_div(s);
         return;
 
     case REG_XTAL:
@@ -828,6 +843,7 @@ static void stmp3770_clkctrl_reset(DeviceState* dev) {
     stmp3770_clkctrl_notify_hclk_rate(s);
     stmp3770_clkctrl_notify_gpmi_rate(s);
     stmp3770_clkctrl_notify_ssp_rate(s);
+    stmp3770_clkctrl_notify_xbus_div(s);
     stmp3770_clkctrl_notify_xtal_gates(s);
 }
 

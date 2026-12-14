@@ -777,3 +777,23 @@ exported an 84-byte new Program exactly. The original image hashes remained
 unchanged and unbacked OCROM reads were zero. This is functional stock OS
 acceptance and immediate object readback, not new durable-save or physical
 clock qualification.
+
+## XBUS-to-TIMROT clock propagation (2026-12-14)
+
+The STMP3770 data sheet v1.04 clock tree and TIMROT source selection
+describe APBX-derived always-tick inputs. CLKCTRL.XBUS.DIV now changes
+the rate of these channels to nominal 24 MHz / DIV / PRESCALE, rather
+than leaving the timer at 24 MHz regardless of the register. The
+native ptimer retains the exact rational rate and carries sub-tick
+progress across divider changes; periodic deadlines round only to the
+scheduler's integer nanoseconds. Retuning a gated timer does not restart
+it, and an expired one-shot remains stopped. The 32-kHz and external
+edge sources are not retuned. Forks preserve both the divider and phase.
+
+Directed tests cover all four always-tick encodings, XBUS divisors up
+to 1023, a non-integral Hertz rate (24 MHz / 7), running and gated
+retunes, and independent fork deadlines. The TIMROT contract passes
+28 cases; the two native CTests pass. These are nominal virtual-time
+contracts, not physical clock measurements. This change deliberately
+leaves XBUS BUSY behavior and other peripheral clock paths unchanged.
+No new private-stock or physical-hardware acceptance is claimed here.

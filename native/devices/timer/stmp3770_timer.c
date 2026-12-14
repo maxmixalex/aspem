@@ -297,6 +297,11 @@ static bool stmp3770_timer_uses_32k(const STMP3770TimerChannel* t) {
     return select >= TIMCLK_32KHZ && select <= TIMCLK_1KHZ;
 }
 
+static bool stmp3770_timer_uses_apbx(const STMP3770TimerChannel* t) {
+    unsigned int select = (t->timctrl >> TIMCTRL_SELECT_SHIFT) & TIMCTRL_SELECT_MASK;
+    return select >= TIMCLK_TICK_ALWAYS;
+}
+
 static bool stmp3770_timer_clock_gated(const STMP3770TimerState* s, const STMP3770TimerChannel* t) {
     return (s->rotctrl & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) ||
            (s->xtal_gated && stmp3770_timer_uses_32k(t));
@@ -369,6 +374,22 @@ static uint32_t stmp3770_timer_get_freq(STMP3770TimerState* s, int idx) {
     }
 
     return f / prescale;
+}
+
+static void stmp3770_timer_set_rate(STMP3770TimerState* s, STMP3770TimerChannel* t, uint32_t freq) {
+    native_ptimer_set_rate(t->ptimer, freq, stmp3770_timer_uses_apbx(t) ? s->xbus_div : 1);
+}
+
+void stmp3770_timer_set_xbus_div(void* opaque, uint32_t divisor) {
+    STMP3770TimerState* s = opaque;
+    if (s->xbus_div == divisor)
+        return;
+    s->xbus_div = divisor;
+    for (int i = 0; i < STMP3770_NUM_TIMERS; ++i) {
+        STMP3770TimerChannel* t = &s->timer[i];
+        if (t->running && stmp3770_timer_uses_apbx(t))
+            stmp3770_timer_set_rate(s, t, stmp3770_timer_get_freq(s, i));
+    }
 }
 
 static void stmp3770_timer_update_irq(STMP3770TimerState* s, int idx) {
@@ -452,7 +473,7 @@ static void stmp3770_timer_configure(STMP3770TimerState* s, int idx, bool reload
             s->test_signal_level = s->pwm_input[test_signal - TIMCLK_PWM0];
             s->test_signal_seen = true;
         }
-        ptimer_set_freq(t->ptimer, freq);
+        stmp3770_timer_set_rate(s, t, freq);
         ptimer_set_limit(t->ptimer, 1, 1);
         if (gated)
             ptimer_stop(t->ptimer);
@@ -466,7 +487,7 @@ static void stmp3770_timer_configure(STMP3770TimerState* s, int idx, bool reload
     /* The transaction captured the current count and fractional phase.
      * An explicit UPDATE reload starts a new phase. */
     if (!external) {
-        ptimer_set_freq(t->ptimer, freq);
+        stmp3770_timer_set_rate(s, t, freq);
     }
 
     if (reload_count || !t->running) {
@@ -832,6 +853,7 @@ static void stmp3770_timer_init(Object* obj) {
                                              PTIMER_POLICY_WRAP_AFTER_ONE_PERIOD);
     }
 
+    s->xbus_div = 1;
     s->version = 0x01010000; /* TIMROT Block v1.1 */
 }
 
@@ -896,6 +918,7 @@ static bool copy_timer_state(DeviceState* target, const DeviceState* source) {
     dst->rotary_samples_a = src->rotary_samples_a;
     dst->rotary_samples_b = src->rotary_samples_b;
     dst->xtal_gated = src->xtal_gated;
+    dst->xbus_div = src->xbus_div;
     dst->rotary_initialized = src->rotary_initialized;
     dst->rotary_error = src->rotary_error;
     dst->duty_running_count = src->duty_running_count;

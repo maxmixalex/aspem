@@ -202,6 +202,7 @@ void ptimer_free(ptimer_state*);
 void ptimer_transaction_begin(ptimer_state*);
 void ptimer_transaction_commit(ptimer_state*);
 void ptimer_set_freq(ptimer_state*, uint32_t);
+void native_ptimer_set_rate(ptimer_state*, uint32_t numerator, uint32_t divisor);
 void ptimer_set_limit(ptimer_state*, uint64_t, int);
 void native_ptimer_reload_period(ptimer_state*, uint64_t);
 void ptimer_set_count(ptimer_state*, uint64_t);

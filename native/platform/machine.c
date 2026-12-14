@@ -396,6 +396,7 @@ static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
     stmp3770_pwm_set_timer(STMP3770_PWM(pwm), STMP3770_TIMER(timer));
     stmp3770_clkctrl_set_pwm_gate_callback(c, stmp3770_pwm_set_xtal_gate, pwm);
     stmp3770_clkctrl_set_timrot_gate_callback(c, stmp3770_timer_set_xtal_gate, timer);
+    stmp3770_clkctrl_set_xbus_div_callback(c, stmp3770_timer_set_xbus_div, timer);
     stmp3770_clkctrl_set_digctl_gate_callback(c, stmp3770_digctl_set_1m_gate, dig);
     stmp3770_lradc_set_pwm(STMP3770_LRADC(lradc), STMP3770_PWM(pwm));
     stmp3770_lradc_set_battery_sink(STMP3770_LRADC(lradc), stmp3770_power_battery_update, power);

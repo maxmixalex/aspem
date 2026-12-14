@@ -241,15 +241,17 @@ void qemu_system_reset_request(int cause) {
     current->reset_pending = true;
 }
 
-/* Keep fractional clock progress in units of 1/NS_PER_SEC of a tick.
- * Rounding only the scheduled nanosecond, rather than each period, keeps
- * periodic events anchored to their input clock. */
+/* A rate is freq/rate_divisor Hz. Keep the sub-tick remainder exactly
+ * at this rate; round only the deadline to a whole nanosecond. */
+static uint64_t ptimer_tick_units(const ptimer_state* p) {
+    return NS_PER_SEC * (uint64_t)p->rate_divisor;
+}
 static __uint128_t ptimer_elapsed(const ptimer_state* p, uint64_t now) {
     return (__uint128_t)(now - p->started_ns) * p->freq + p->phase;
 }
 static uint64_t counter_delay(ptimer_state* p) {
     uint64_t count = p->count ? p->count : 1;
-    __uint128_t ticks = (__uint128_t)count * NS_PER_SEC - p->phase;
+    __uint128_t ticks = (__uint128_t)count * ptimer_tick_units(p) - p->phase;
     uint64_t delay = (uint64_t)((ticks + p->freq - 1) / p->freq);
     return MAX(UINT64_C(1), delay);
 }
@@ -266,7 +268,7 @@ static void ptimer_expire(void* opaque) {
         return;
     const uint64_t count = p->count ? p->count : 1;
     const __uint128_t elapsed = ptimer_elapsed(p, p->timer->deadline);
-    const __uint128_t duration = (__uint128_t)count * NS_PER_SEC;
+    const __uint128_t duration = (__uint128_t)count * ptimer_tick_units(p);
     p->count = 0;
     p->phase = 0;
     if (p->oneshot) {
@@ -274,7 +276,7 @@ static void ptimer_expire(void* opaque) {
     } else {
         p->count = p->limit;
         if (elapsed >= duration)
-            p->phase = (uint32_t)((elapsed - duration) % NS_PER_SEC);
+            p->phase = (uint64_t)((elapsed - duration) % ptimer_tick_units(p));
     }
     p->callback(p->opaque);
     if (p->running && !p->timer->armed)
@@ -286,6 +288,7 @@ ptimer_state* ptimer_init(void (*cb)(void*), void* opaque, unsigned policy) {
     p->opaque = opaque;
     p->policy = policy;
     p->freq = 1;
+    p->rate_divisor = 1;
     p->timer = timer_new_ns(0, ptimer_expire, p);
     p->next = current->ptimers;
     current->ptimers = p;
@@ -306,7 +309,7 @@ void ptimer_free(ptimer_state* p) {
 uint64_t ptimer_get_count(ptimer_state* p) {
     if (!p->timer->armed || !p->freq)
         return p->count;
-    const __uint128_t ticks = ptimer_elapsed(p, p->timer->owner->now) / NS_PER_SEC;
+    const __uint128_t ticks = ptimer_elapsed(p, p->timer->owner->now) / ptimer_tick_units(p);
     return ticks < p->count ? p->count - (uint64_t)ticks : 0;
 }
 /* The USB counter exposes the current tick inclusively after its first
@@ -317,9 +320,9 @@ uint64_t native_ptimer_visible_count(ptimer_state* p) {
         uint64_t now = p->timer->owner->now;
         if (now > p->started_ns && now < p->timer->deadline) {
             const __uint128_t elapsed = ptimer_elapsed(p, now);
-            const __uint128_t total = (__uint128_t)p->count * NS_PER_SEC;
+            const __uint128_t total = (__uint128_t)p->count * ptimer_tick_units(p);
             if (elapsed < total)
-                count = (uint64_t)((total - elapsed) / NS_PER_SEC) + 1;
+                count = (uint64_t)((total - elapsed) / ptimer_tick_units(p)) + 1;
         }
     }
     return count;
@@ -329,7 +332,7 @@ static void ptimer_capture(ptimer_state* p) {
     if (p->timer->armed && p->freq) {
         const __uint128_t elapsed = ptimer_elapsed(p, p->timer->owner->now);
         p->count = ptimer_get_count(p);
-        p->phase = p->count ? (uint32_t)(elapsed % NS_PER_SEC) : 0;
+        p->phase = p->count ? (uint64_t)(elapsed % ptimer_tick_units(p)) : 0;
     }
 }
 void ptimer_transaction_begin(ptimer_state* p) {
@@ -343,12 +346,21 @@ void ptimer_transaction_commit(ptimer_state* p) {
     p->transaction = false;
     ptimer_schedule(p);
 }
-void ptimer_set_freq(ptimer_state* p, uint32_t f) {
+void native_ptimer_set_rate(ptimer_state* p, uint32_t numerator, uint32_t divisor) {
+    g_assert(divisor != 0);
+    if (p->freq == numerator && p->rate_divisor == divisor)
+        return;
     if (!p->transaction)
         ptimer_capture(p);
-    p->freq = f;
+    /* A retune retains progress through the current input tick. */
+    p->phase = (uint64_t)((__uint128_t)p->phase * divisor / p->rate_divisor);
+    p->rate_divisor = divisor;
+    p->freq = numerator;
     if (!p->transaction)
         ptimer_schedule(p);
+}
+void ptimer_set_freq(ptimer_state* p, uint32_t f) {
+    native_ptimer_set_rate(p, f, 1);
 }
 void ptimer_set_limit(ptimer_state* p, uint64_t lim, int reload) {
     if (!p->transaction)

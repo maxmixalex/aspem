@@ -62,6 +62,9 @@ struct STMP3770TimerState {
     bool test_signal_level;
     bool test_signal_seen;
 
+    /* APBX clock divider supplied by CLKCTRL.XBUS. */
+    uint32_t xbus_div;
+
     /* Per-timer state */
     STMP3770TimerChannel timer[STMP3770_NUM_TIMERS];
 
@@ -71,6 +74,7 @@ struct STMP3770TimerState {
 };
 
 void stmp3770_timer_set_xtal_gate(void* opaque, bool gated);
+void stmp3770_timer_set_xbus_div(void* opaque, uint32_t divisor);
 void stmp3770_timer_set_pwm_input(STMP3770TimerState* s, unsigned int channel, bool level);
 
 #endif /* STMP3770_TIMER_H */

@@ -33,6 +33,9 @@ void stmp3770_clkctrl_set_ssp_rate_callback(STMP3770CLKCTRLState* s, STMP3770CLK
                                             void* opaque);
 void stmp3770_clkctrl_set_pwm_gate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLGateFn cb,
                                             void* opaque);
+typedef void (*STMP3770CLKCTRLXbusDivFn)(void* opaque, uint32_t divisor);
+void stmp3770_clkctrl_set_xbus_div_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLXbusDivFn cb,
+                                            void* opaque);
 void stmp3770_clkctrl_set_timrot_gate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLGateFn cb,
                                                void* opaque);
 void stmp3770_clkctrl_set_digctl_gate_callback(STMP3770CLKCTRLState* s, STMP3770CLKCTRLGateFn cb,

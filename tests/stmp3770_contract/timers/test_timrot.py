@@ -340,3 +340,85 @@ async def test_timrot_rotary_divider_and_gate_phase(machine):
     assert ((await machine.readl(TIMROT_BASE)) >> 22) & 7 == 0
     await machine.clock_step(1)
     assert ((await machine.readl(TIMROT_BASE)) >> 22) & 7 == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("select", "prescale", "divisor", "ticks"),
+    [
+        (12, 0, 4, 60),
+        (13, 1, 3, 17),
+        (14, 2, 7, 39),
+        (15, 3, 1023, 2),
+    ],
+)
+async def test_timrot_apbx_divider(machine, select, prescale, divisor, ticks):
+    """Always-tick sources follow XBUS, including reserved select encodings."""
+    ctrl = TIMROT_BASE + 0x020
+    await machine.writel(CLKCTRL_BASE + 0x040, divisor)
+    await machine.writel(TIMROT_BASE + 0x008, 0xC0000000)
+    await machine.writel(ctrl, 0x80 | (prescale << 4) | select)
+    await machine.writel(TIMROT_BASE + 0x030, ticks)
+    delay = (ticks * divisor * (1 << prescale) * 1_000_000_000 + 23_999_999) // 24_000_000
+    await machine.clock_step(delay - 1)
+    assert not (await machine.readl(ctrl)) & 0x8000
+    await machine.clock_step(1)
+    assert (await machine.readl(ctrl)) & 0x8000
+
+
+@pytest.mark.asyncio
+async def test_timrot_apbx_nonintegral_rate(machine):
+    """24 MHz / 7 must not become a rounded integer-Hz timer rate."""
+    ctrl = TIMROT_BASE + 0x020
+    await machine.writel(CLKCTRL_BASE + 0x040, 7)
+    await machine.writel(TIMROT_BASE + 0x008, 0xC0000000)
+    await machine.writel(ctrl, 0xCC)
+    await machine.writel(TIMROT_BASE + 0x030, 1)
+    await machine.clock_step(6_999_999)
+    await machine.writel(ctrl + 8, 0x8000)
+    assert not (await machine.readl(ctrl)) & 0x8000
+    await machine.clock_step(1)
+    assert (await machine.readl(ctrl)) & 0x8000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gated", [False, True])
+async def test_timrot_apbx_retune_preserves_phase(machine, gated):
+    """Live or gated XBUS changes preserve counter phase, not elapsed wall time."""
+    ctrl = TIMROT_BASE + 0x020
+    count = TIMROT_BASE + 0x030
+    await machine.writel(TIMROT_BASE + 0x008, 0xC0000000)
+    await machine.writel(ctrl, 0x8C)
+    await machine.writel(count, 4)
+    await machine.clock_step(50)
+    assert (await machine.readl(count)) >> 16 == 3
+    if gated:
+        await machine.writel(TIMROT_BASE + 0x004, 0x40000000)
+    # SET changes the reset divisor 1 to 5, then TOG changes 5 to 4.
+    await machine.writel(CLKCTRL_BASE + 0x044, 4)
+    await machine.writel(CLKCTRL_BASE + 0x04C, 1)
+    if gated:
+        await machine.clock_step(1_000_000)
+        assert (await machine.readl(count)) >> 16 == 3
+        await machine.writel(TIMROT_BASE + 0x008, 0x40000000)
+    await machine.clock_step(466)
+    assert not (await machine.readl(ctrl)) & 0x8000
+    await machine.clock_step(1)
+    assert (await machine.readl(ctrl)) & 0x8000
+    await machine.writel(ctrl + 8, 0x8000)
+    await machine.writel(CLKCTRL_BASE + 0x040, 1)
+    await machine.clock_step(10_000)
+    assert not (await machine.readl(ctrl)) & 0x8000
+
+
+@pytest.mark.asyncio
+async def test_timrot_apbx_divider_leaves_32k_source_running(machine):
+    await machine.writel(TIMROT_BASE + 0x008, 0xC0000000)
+    await machine.writel(TIMROT_BASE + 0x020, 0x88)
+    await machine.writel(TIMROT_BASE + 0x030, 4)
+    await machine.clock_step(50_000)
+    await machine.writel(CLKCTRL_BASE + 0x040, 1023)
+    await machine.clock_step(74_999)
+    assert not (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
+    await machine.clock_step(1)
+    assert (await machine.readl(TIMROT_BASE + 0x020)) & 0x8000
