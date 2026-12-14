@@ -470,11 +470,6 @@ void aspem_machine_destroy(AspemMachine* m) {
     if (!m)
         return;
     native_enter(m);
-    DeviceState* i2c = device_at(m, STMP3770_I2C_ADDR);
-    if (i2c) {
-        free(STMP3770_I2C(i2c)->bus);
-        STMP3770_I2C(i2c)->bus = NULL;
-    }
     while (m->device_count)
         native_device_destroy(m->devices[--m->device_count]);
     while (m->ptimers)

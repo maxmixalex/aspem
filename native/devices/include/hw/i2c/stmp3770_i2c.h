@@ -96,7 +96,7 @@ struct STMP3770I2CState {
     bool data_engine_busy;
     bool dma_wait4endcmd;
 
-    I2CBus* bus;
+    I2CBus bus; /* Instance-owned virtual EEPROM and bus state. */
     QEMUTimer* xfer_timer;
     QEMUTimer* bus_free_timer;
     bool xfer_timer_active;

@@ -566,11 +566,6 @@ void AUD_log(const char* n, const char* fmt, ...) {
     (void)n;
     (void)fmt;
 }
-I2CBus* i2c_init_bus(DeviceState* d, const char* n) {
-    (void)d;
-    (void)n;
-    return native_calloc_bytes(sizeof(I2CBus));
-}
 int i2c_start_send(I2CBus* b, uint8_t a) {
     b->active = a == 0x50;
     b->read = false;

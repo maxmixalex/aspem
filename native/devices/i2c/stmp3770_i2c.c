@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 I2C controller
@@ -217,7 +218,7 @@ static void stmp3770_i2c_complete(STMP3770I2CState* s) {
     stmp3770_i2c_update_irq(s);
 
     if (s->ctrl0 & I2C_CTRL0_POST_SEND_STOP) {
-        i2c_end_transfer(s->bus);
+        i2c_end_transfer(&s->bus);
         s->ctrl0 &= ~I2C_CTRL0_POST_SEND_STOP;
         s->ctrl0 &= ~I2C_CTRL0_RETAIN_CLOCK;
 
@@ -258,10 +259,10 @@ static uint32_t stmp3770_i2c_get_xfer_count(STMP3770I2CState* s) {
 
 static int stmp3770_i2c_start_transaction(STMP3770I2CState* s) {
     if (s->current_is_recv) {
-        return i2c_start_recv(s->bus, s->current_addr) != 0;
+        return i2c_start_recv(&s->bus, s->current_addr) != 0;
     }
 
-    return i2c_start_send(s->bus, s->current_addr) != 0;
+    return i2c_start_send(&s->bus, s->current_addr) != 0;
 }
 
 static void stmp3770_i2c_xfer_cb(void* opaque);
@@ -360,13 +361,13 @@ static void stmp3770_i2c_xfer_byte(STMP3770I2CState* s) {
             return;
         }
 
-        byte = i2c_recv(s->bus);
+        byte = i2c_recv(&s->bus);
         stmp3770_i2c_fifo_push(s, byte);
         s->xfer_count--;
 
         if (s->xfer_count == 0) {
             if (s->ctrl0 & I2C_CTRL0_SEND_NAK_ON_LAST) {
-                i2c_nack(s->bus);
+                i2c_nack(&s->bus);
             }
             stmp3770_i2c_complete(s);
         } else {
@@ -379,7 +380,7 @@ static void stmp3770_i2c_xfer_byte(STMP3770I2CState* s) {
         }
 
         stmp3770_i2c_fifo_pop(s, &byte);
-        if (i2c_send(s->bus, byte) != 0) {
+        if (i2c_send(&s->bus, byte) != 0) {
             stmp3770_i2c_complete_with_error(s, I2C_CTRL1_NO_SLAVE_ACK_IRQ);
         } else {
             s->xfer_count--;
@@ -412,9 +413,7 @@ static void stmp3770_i2c_bus_free_cb(void* opaque) {
 static void stmp3770_i2c_reset(DeviceState* dev) {
     STMP3770I2CState* s = STMP3770_I2C(dev);
 
-    if (s->bus) {
-        i2c_end_transfer(s->bus);
-    }
+    i2c_end_transfer(&s->bus);
     if (s->xfer_timer_active) {
         timer_del(s->xfer_timer);
     }
@@ -683,7 +682,6 @@ static void stmp3770_i2c_init(Object* obj) {
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq_error);
 
-    s->bus = i2c_init_bus(DEVICE(obj), "i2c");
     s->xfer_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stmp3770_i2c_xfer_cb, s);
     s->bus_free_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stmp3770_i2c_bus_free_cb, s);
     s->xfer_timer_active = false;
@@ -788,46 +786,50 @@ void stmp3770_i2c_set_dma(STMP3770I2CState* s, STMP3770DMAState* dma, int channe
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_i2c_state(DeviceState* target, const DeviceState* source) {
-    STMP3770I2CState* dst = (STMP3770I2CState*)target;
-    const STMP3770I2CState* src = (const STMP3770I2CState*)source;
-    dst->ctrl0 = src->ctrl0;
-    dst->ctrl1 = src->ctrl1;
-    dst->timing0 = src->timing0;
-    dst->timing1 = src->timing1;
-    dst->timing2 = src->timing2;
-    dst->data = src->data;
-    dst->debug0 = src->debug0;
-    dst->debug1 = src->debug1;
-    memcpy(dst->fifo, src->fifo, sizeof(dst->fifo));
-    dst->fifo_count = src->fifo_count;
-    dst->fifo_rptr = src->fifo_rptr;
-    dst->fifo_wptr = src->fifo_wptr;
-    dst->xfer_count = src->xfer_count;
-    dst->data_engine_busy = src->data_engine_busy;
-    dst->dma_wait4endcmd = src->dma_wait4endcmd;
-    dst->xfer_timer_active = src->xfer_timer_active;
-    dst->bus_free_timer_active = src->bus_free_timer_active;
-    dst->xfer_gate_remaining = src->xfer_gate_remaining;
-    dst->bus_free_gate_remaining = src->bus_free_gate_remaining;
-    dst->bus_busy = src->bus_busy;
-    dst->bus_free_irq_pending = src->bus_free_irq_pending;
-    dst->last_addr = src->last_addr;
-    dst->current_addr = src->current_addr;
-    dst->current_is_recv = src->current_is_recv;
-    dst->ack_error = src->ack_error;
-    dst->slave_found = src->slave_found;
-    dst->slave_searching = src->slave_searching;
-    dst->slave_busy = src->slave_busy;
-    dst->slave_hold_clk = src->slave_hold_clk;
-    dst->slave_state = src->slave_state;
-    dst->rcvd_slave_addr = src->rcvd_slave_addr;
-    dst->slave_addr_eq_zero = src->slave_addr_eq_zero;
-    dst->dma_channel = src->dma_channel;
-    if (!dst->bus || !src->bus)
-        return false;
-    *dst->bus = *src->bus;
-    return true;
+static const NativeStateField i2c_state_fields[] = {
+    NS_WORD(STMP3770I2CState, ctrl0),
+    NS_WORD(STMP3770I2CState, ctrl1),
+    NS_WORD(STMP3770I2CState, timing0),
+    NS_WORD(STMP3770I2CState, timing1),
+    NS_WORD(STMP3770I2CState, timing2),
+    NS_WORD(STMP3770I2CState, data),
+    NS_WORD(STMP3770I2CState, debug0),
+    NS_WORD(STMP3770I2CState, debug1),
+    NS_WORD(STMP3770I2CState, fifo_count),
+    NS_WORD(STMP3770I2CState, fifo_rptr),
+    NS_WORD(STMP3770I2CState, fifo_wptr),
+    NS_WORD(STMP3770I2CState, xfer_count),
+    NS_WORD(STMP3770I2CState, ack_error),
+    NS_BYTE(STMP3770I2CState, fifo),
+    NS_BYTE(STMP3770I2CState, last_addr),
+    NS_BYTE(STMP3770I2CState, current_addr),
+    NS_BYTE(STMP3770I2CState, rcvd_slave_addr),
+    NS_BYTE(STMP3770I2CState, bus.bytes),
+    NS_BYTE(STMP3770I2CState, bus.cursor),
+    NS_HALF(STMP3770I2CState, slave_state),
+    NS_LONG(STMP3770I2CState, xfer_gate_remaining),
+    NS_LONG(STMP3770I2CState, bus_free_gate_remaining),
+    NS_FLAG(STMP3770I2CState, data_engine_busy),
+    NS_FLAG(STMP3770I2CState, dma_wait4endcmd),
+    NS_FLAG(STMP3770I2CState, xfer_timer_active),
+    NS_FLAG(STMP3770I2CState, bus_free_timer_active),
+    NS_FLAG(STMP3770I2CState, bus_busy),
+    NS_FLAG(STMP3770I2CState, bus_free_irq_pending),
+    NS_FLAG(STMP3770I2CState, current_is_recv),
+    NS_FLAG(STMP3770I2CState, slave_found),
+    NS_FLAG(STMP3770I2CState, slave_searching),
+    NS_FLAG(STMP3770I2CState, slave_busy),
+    NS_FLAG(STMP3770I2CState, slave_hold_clk),
+    NS_FLAG(STMP3770I2CState, slave_addr_eq_zero),
+    NS_FLAG(STMP3770I2CState, bus.active),
+    NS_FLAG(STMP3770I2CState, bus.read),
+    NS_FLAG(STMP3770I2CState, bus.expect_address),
+};
+static bool validate_i2c_state(const DeviceState* device) {
+    const STMP3770I2CState* s = (const STMP3770I2CState*)device;
+    return s->fifo_count <= I2C_FIFO_DEPTH && s->fifo_rptr < I2C_FIFO_DEPTH &&
+           s->fifo_wptr < I2C_FIFO_DEPTH && s->xfer_count <= 65536u &&
+           s->xfer_gate_remaining <= INT64_MAX && s->bus_free_gate_remaining <= INT64_MAX;
 }
 
 const NativeDeviceType native_type_stmp3770_i2c = {
@@ -839,5 +841,9 @@ const NativeDeviceType native_type_stmp3770_i2c = {
     .reset = stmp3770_i2c_reset,
     .finalize = stmp3770_i2c_instance_finalize,
     .unrealize = NULL,
-    .copy_state = copy_i2c_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = i2c_state_fields,
+    .state_field_count = ARRAY_SIZE(i2c_state_fields),
+    .state_version = 1,
+    .validate_state = validate_i2c_state,
 };

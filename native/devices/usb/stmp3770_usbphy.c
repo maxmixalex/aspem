@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 USB PHY emulation
@@ -274,21 +275,18 @@ static void native_type_stmp3770_usbphy_defaults(DeviceState* dev) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_usbphy_state(DeviceState* target, const DeviceState* source) {
-    STMP3770USBPHYState* dst = (STMP3770USBPHYState*)target;
-    const STMP3770USBPHYState* src = (const STMP3770USBPHYState*)source;
-    dst->host_connected = src->host_connected;
-    dst->cable_configured = src->cable_configured;
-    dst->plugin_condition = src->plugin_condition;
-    dst->pwd = src->pwd;
-    dst->tx = src->tx;
-    dst->rx = src->rx;
-    dst->ctrl = src->ctrl;
-    dst->status = src->status;
-    dst->debug = src->debug;
-    dst->debug1 = src->debug1;
-    return true;
-}
+static const NativeStateField usbphy_state_fields[] = {
+    NS_WORD(STMP3770USBPHYState, pwd),
+    NS_WORD(STMP3770USBPHYState, tx),
+    NS_WORD(STMP3770USBPHYState, rx),
+    NS_WORD(STMP3770USBPHYState, ctrl),
+    NS_WORD(STMP3770USBPHYState, status),
+    NS_WORD(STMP3770USBPHYState, debug),
+    NS_WORD(STMP3770USBPHYState, debug1),
+    NS_FLAG(STMP3770USBPHYState, host_connected),
+    NS_FLAG(STMP3770USBPHYState, cable_configured),
+    NS_FLAG(STMP3770USBPHYState, plugin_condition),
+};
 
 const NativeDeviceType native_type_stmp3770_usbphy = {
     .name = TYPE_STMP3770_USBPHY,
@@ -299,5 +297,8 @@ const NativeDeviceType native_type_stmp3770_usbphy = {
     .reset = usbphy_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_usbphy_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = usbphy_state_fields,
+    .state_field_count = ARRAY_SIZE(usbphy_state_fields),
+    .state_version = 1,
 };

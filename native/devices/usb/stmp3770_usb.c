@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 USB OTG controller emulation
@@ -1532,49 +1533,52 @@ static void usb_init(Object* obj) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_usb_state(DeviceState* target, const DeviceState* source) {
-    STMP3770USBState* dst = (STMP3770USBState*)target;
-    const STMP3770USBState* src = (const STMP3770USBState*)source;
-    dst->usbcmd = src->usbcmd;
-    dst->usbsts = src->usbsts;
-    dst->usbintr = src->usbintr;
-    dst->frindex = src->frindex;
-    dst->frindex_period_us = src->frindex_period_us;
-    dst->device_addr = src->device_addr;
-    dst->device_addr_staged = src->device_addr_staged;
-    dst->endptlistaddr = src->endptlistaddr;
-    dst->asynclistaddr = src->asynclistaddr;
-    dst->ttctrl = src->ttctrl;
-    dst->burstsize = src->burstsize;
-    dst->txfilltuning = src->txfilltuning;
-    dst->endptnak = src->endptnak;
-    dst->endptnaken = src->endptnaken;
-    dst->portsc1 = src->portsc1;
-    dst->otgsc = src->otgsc;
-    dst->usbmode = src->usbmode;
-    dst->usbmode_written = src->usbmode_written;
-    dst->host_connected = src->host_connected;
-    dst->cable_configured = src->cable_configured;
-    dst->host_reset_active = src->host_reset_active;
-    dst->host_idle = src->host_idle;
-    dst->host_resuming = src->host_resuming;
-    dst->otg_candidate = src->otg_candidate;
-    dst->otg_candidate_since = src->otg_candidate_since;
-    dst->endptsetupstat = src->endptsetupstat;
-    dst->endptprime = src->endptprime;
-    dst->endptflush = src->endptflush;
-    dst->endptstat = src->endptstat;
-    dst->endptcomplete = src->endptcomplete;
-    memcpy(dst->endptctrl, src->endptctrl, sizeof(dst->endptctrl));
-    memcpy(dst->gptimer_load, src->gptimer_load, sizeof(dst->gptimer_load));
-    memcpy(dst->gptimer, src->gptimer, sizeof(dst->gptimer));
-    dst->vh_setup_lo = src->vh_setup_lo;
-    dst->vh_setup_hi = src->vh_setup_hi;
-    dst->vh_out_addr = src->vh_out_addr;
-    dst->vh_out_len = src->vh_out_len;
-    dst->vh_in_status = src->vh_in_status;
-    dst->vh_in_addr = src->vh_in_addr;
-    return true;
+static const NativeStateField usb_state_fields[] = {
+    NS_WORD(STMP3770USBState, usbcmd),
+    NS_WORD(STMP3770USBState, usbsts),
+    NS_WORD(STMP3770USBState, usbintr),
+    NS_WORD(STMP3770USBState, frindex),
+    NS_WORD(STMP3770USBState, frindex_period_us),
+    NS_WORD(STMP3770USBState, device_addr),
+    NS_WORD(STMP3770USBState, device_addr_staged),
+    NS_WORD(STMP3770USBState, endptlistaddr),
+    NS_WORD(STMP3770USBState, asynclistaddr),
+    NS_WORD(STMP3770USBState, ttctrl),
+    NS_WORD(STMP3770USBState, burstsize),
+    NS_WORD(STMP3770USBState, txfilltuning),
+    NS_WORD(STMP3770USBState, endptnak),
+    NS_WORD(STMP3770USBState, endptnaken),
+    NS_WORD(STMP3770USBState, portsc1),
+    NS_WORD(STMP3770USBState, otgsc),
+    NS_WORD(STMP3770USBState, usbmode),
+    NS_WORD(STMP3770USBState, otg_candidate),
+    NS_WORD(STMP3770USBState, endptsetupstat),
+    NS_WORD(STMP3770USBState, endptprime),
+    NS_WORD(STMP3770USBState, endptflush),
+    NS_WORD(STMP3770USBState, endptstat),
+    NS_WORD(STMP3770USBState, endptcomplete),
+    NS_WORD(STMP3770USBState, endptctrl),
+    NS_WORD(STMP3770USBState, gptimer_load),
+    NS_WORD(STMP3770USBState, gptimer),
+    NS_WORD(STMP3770USBState, vh_setup_lo),
+    NS_WORD(STMP3770USBState, vh_setup_hi),
+    NS_WORD(STMP3770USBState, vh_out_addr),
+    NS_WORD(STMP3770USBState, vh_out_len),
+    NS_WORD(STMP3770USBState, vh_in_status),
+    NS_WORD(STMP3770USBState, vh_in_addr),
+    NS_FLAG(STMP3770USBState, usbmode_written),
+    NS_FLAG(STMP3770USBState, host_connected),
+    NS_FLAG(STMP3770USBState, cable_configured),
+    NS_FLAG(STMP3770USBState, host_reset_active),
+    NS_FLAG(STMP3770USBState, host_idle),
+    NS_FLAG(STMP3770USBState, host_resuming),
+    NS_LONG(STMP3770USBState, otg_candidate_since),
+};
+static bool validate_usb_state(const DeviceState* device) {
+    const STMP3770USBState* s = (const STMP3770USBState*)device;
+    return s->otg_candidate_since >= 0 &&
+           (s->frindex_period_us == 0 || s->frindex_period_us == 125 ||
+            s->frindex_period_us == 1000);
 }
 
 const NativeDeviceType native_type_stmp3770_usb = {
@@ -1586,5 +1590,9 @@ const NativeDeviceType native_type_stmp3770_usb = {
     .reset = usb_reset,
     .finalize = usb_finalize,
     .unrealize = NULL,
-    .copy_state = copy_usb_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = usb_state_fields,
+    .state_field_count = ARRAY_SIZE(usb_state_fields),
+    .state_version = 1,
+    .validate_state = validate_usb_state,
 };

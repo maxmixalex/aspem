@@ -1,7 +1,7 @@
 # Aspem integration roadmap
 
-Current integration baseline: Aspem `3e9a712` plus the shared device
-codecs, SSP DMA admission and native keypad feedback (2026-12-14). Historical Emu98 comparison:
+Current integration baseline: Aspem `fe2921b` plus complete peripheral
+component coverage and bounded DMA dispatch (2026-12-14). Historical Emu98 comparison:
 `fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
@@ -19,7 +19,7 @@ until the desktop is complete.
 | Milestone | Current state | Completion target |
 | --- | --- | --- |
 | Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Exception/data trace events, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
-| Portable snapshots | Independent native forks, immutable in-memory checkpoints, canonical launch identity and CPU/MMU, scheduler, RAM/DFLPT, RTC and seven shared device-type codecs | Versioned field codecs for remaining devices, USB, NAND and session metadata. Validate imports before replacing a running session; demonstrate exact continuation across processes and independent forks. |
+| Portable snapshots | Independent native forks, immutable in-memory checkpoints, canonical launch identity and CPU/MMU, scheduler, RAM/DFLPT and all 27 realized peripheral component codecs | Machine signals, mutable NAND block backend, serial capture, baseline-bound container and session metadata. Validate imports before replacing a running session; demonstrate exact continuation across processes and independent forks. |
 | Desktop and Agent | Qt persistent per-preset calculator/developer layouts, recent calculator configurations, native keypad feedback, debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, one built-in HP 39gII panel and responsive workbench. Structured automation, no frontend-specific emulator. |
 | Guest storage | Stock HID catalog, exact Program read/export and verified new Program import via independent forks | Expand confirmed object formats and management operations through the guest protocol; verify data across normal OFF/ON and export. |
 | Release | Native core and Qt build/test infrastructure | Windows/Linux packages, localization, reproducible assets and original-firmware desktop acceptance; no proprietary images bundled. |
@@ -185,6 +185,23 @@ native button styling, supports Delete as a Del alias, and displays
 host shortcuts as tooltips. Editing debugger fields releases host
 held keys and avoids forwarding text/navigation shortcuts to the
 guest. No skin format or loader is introduced.
+
+## Peripheral-priority checkpoint
+
+Prioritize substantive peripheral fidelity work. Desktop integration
+can continue independently, but do not add UI features simply to keep
+each track active every round. All 27 realized device instances now
+have codecs, including GPMI's mutable controller-owned NAND bytes and
+page buffer. APBH/APBX descriptor chains use bounded iterative dispatch
+and preserve queued continuations through the scheduler. Independent
+component tests cover DMA/I2C, LCDIF, USB and NAND program confirmation.
+
+The remaining portable snapshot work is machine-level state, mutable
+block backend, a baseline-bound container and cross-process continuation
+including original firmware. Component coverage is not hardware
+fidelity coverage. Focus remaining hardware work on peripheral request,
+clock and termination semantics, and on representative original-system
+operation when the private matching input becomes available.
 
 ## First desktop checkpoint
 

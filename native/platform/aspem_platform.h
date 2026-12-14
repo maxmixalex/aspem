@@ -156,6 +156,10 @@ struct NativeDeviceType {
     size_t state_field_count;
     uint32_t state_version;
     bool (*validate_state)(const DeviceState*);
+    /* Optional realized byte buffers, with lengths checked before loading. */
+    const struct NativeStateBlob* state_blobs;
+    size_t state_blob_count;
+    bool (*state_compatible)(const DeviceState* target, const DeviceState* decoded);
 };
 #define OBJECT(x) ((Object*)(x))
 #define DEVICE(x) ((DeviceState*)(x))
@@ -272,7 +276,6 @@ typedef struct NativeI2C {
     uint8_t bytes[256], cursor;
     bool active, read, expect_address;
 } I2CBus;
-I2CBus* i2c_init_bus(DeviceState*, const char*);
 int i2c_start_send(I2CBus*, uint8_t);
 int i2c_start_recv(I2CBus*, uint8_t);
 int i2c_send(I2CBus*, uint8_t);

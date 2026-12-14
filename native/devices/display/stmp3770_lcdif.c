@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 LCD Interface (LCDIF) emulation
@@ -940,48 +941,52 @@ static void lcdif_init(Object* obj) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_lcdif_state(DeviceState* target, const DeviceState* source) {
-    STMP3770LCDIFState* dst = (STMP3770LCDIFState*)target;
-    const STMP3770LCDIFState* src = (const STMP3770LCDIFState*)source;
-    dst->ctrl0 = src->ctrl0;
-    dst->ctrl1 = src->ctrl1;
-    dst->cur_buf = src->cur_buf;
-    dst->next_buf = src->next_buf;
-    memcpy(dst->timing, src->timing, sizeof(dst->timing));
-    dst->vdctrl0 = src->vdctrl0;
-    dst->vdctrl1 = src->vdctrl1;
-    dst->vdctrl2 = src->vdctrl2;
-    dst->vdctrl3 = src->vdctrl3;
-    dst->hw_timing = src->hw_timing;
-    memcpy(dst->vdctrl, src->vdctrl, sizeof(dst->vdctrl));
-    memcpy(dst->dvctrl, src->dvctrl, sizeof(dst->dvctrl));
-    dst->irq = src->irq;
-    dst->irq_en = src->irq_en;
-    dst->dma_channel = src->dma_channel;
-    dst->dma_pio_ctrl = src->dma_pio_ctrl;
-    dst->panel_cmd = src->panel_cmd;
-    dst->panel_param_cmd = src->panel_param_cmd;
-    dst->panel_param_len = src->panel_param_len;
-    memcpy(dst->panel_param, src->panel_param, sizeof(dst->panel_param));
-    dst->panel_x_start = src->panel_x_start;
-    dst->panel_x_end = src->panel_x_end;
-    dst->panel_y_start = src->panel_y_start;
-    dst->panel_y_end = src->panel_y_end;
-    dst->panel_x = src->panel_x;
-    dst->panel_y = src->panel_y;
-    dst->first_read_dummy_pending = src->first_read_dummy_pending;
-    memcpy(dst->panel_vram, src->panel_vram, sizeof(dst->panel_vram));
-    dst->panel_dirty = src->panel_dirty;
-    dst->display_on = src->display_on;
-    dst->panel_sleep = src->panel_sleep;
-    memcpy(dst->frontpanel_key_state, src->frontpanel_key_state, sizeof(dst->frontpanel_key_state));
-    dst->frontpanel_mouse_x = src->frontpanel_mouse_x;
-    dst->frontpanel_mouse_y = src->frontpanel_mouse_y;
-    dst->frontpanel_mouse_key = src->frontpanel_mouse_key;
-    dst->width = src->width;
-    dst->height = src->height;
-    dst->panel_interface = src->panel_interface;
-    return true;
+static const NativeStateField lcdif_state_fields[] = {
+    NS_WORD(STMP3770LCDIFState, ctrl0),
+    NS_WORD(STMP3770LCDIFState, ctrl1),
+    NS_WORD(STMP3770LCDIFState, cur_buf),
+    NS_WORD(STMP3770LCDIFState, next_buf),
+    NS_WORD(STMP3770LCDIFState, timing),
+    NS_WORD(STMP3770LCDIFState, vdctrl0),
+    NS_WORD(STMP3770LCDIFState, vdctrl1),
+    NS_WORD(STMP3770LCDIFState, vdctrl2),
+    NS_WORD(STMP3770LCDIFState, vdctrl3),
+    NS_WORD(STMP3770LCDIFState, hw_timing),
+    NS_WORD(STMP3770LCDIFState, vdctrl),
+    NS_WORD(STMP3770LCDIFState, dvctrl),
+    NS_WORD(STMP3770LCDIFState, irq),
+    NS_WORD(STMP3770LCDIFState, irq_en),
+    NS_WORD(STMP3770LCDIFState, dma_pio_ctrl),
+    NS_WORD(STMP3770LCDIFState, frontpanel_mouse_x),
+    NS_WORD(STMP3770LCDIFState, frontpanel_mouse_y),
+    NS_WORD(STMP3770LCDIFState, frontpanel_mouse_key),
+    NS_WORD(STMP3770LCDIFState, width),
+    NS_WORD(STMP3770LCDIFState, height),
+    NS_BYTE(STMP3770LCDIFState, panel_cmd),
+    NS_BYTE(STMP3770LCDIFState, panel_param_cmd),
+    NS_BYTE(STMP3770LCDIFState, panel_param_len),
+    NS_BYTE(STMP3770LCDIFState, panel_param),
+    NS_BYTE(STMP3770LCDIFState, panel_vram),
+    NS_BYTE(STMP3770LCDIFState, panel_interface),
+    NS_HALF(STMP3770LCDIFState, panel_x_start),
+    NS_HALF(STMP3770LCDIFState, panel_x_end),
+    NS_HALF(STMP3770LCDIFState, panel_y_start),
+    NS_HALF(STMP3770LCDIFState, panel_y_end),
+    NS_HALF(STMP3770LCDIFState, panel_x),
+    NS_HALF(STMP3770LCDIFState, panel_y),
+    NS_FLAG(STMP3770LCDIFState, first_read_dummy_pending),
+    NS_FLAG(STMP3770LCDIFState, panel_dirty),
+    NS_FLAG(STMP3770LCDIFState, display_on),
+    NS_FLAG(STMP3770LCDIFState, panel_sleep),
+    NS_LONG(STMP3770LCDIFState, frontpanel_key_state),
+};
+static bool validate_lcdif_state(const DeviceState* device) {
+    const STMP3770LCDIFState* s = (const STMP3770LCDIFState*)device;
+    return s->panel_param_len <= sizeof(s->panel_param) &&
+           s->panel_x_start < STMP3770_LCDIF_PANEL_WIDTH &&
+           s->panel_x_end < STMP3770_LCDIF_PANEL_WIDTH && s->panel_x < STMP3770_LCDIF_PANEL_WIDTH &&
+           s->panel_y_start < STMP3770_LCDIF_PANEL_HEIGHT &&
+           s->panel_y_end < STMP3770_LCDIF_PANEL_HEIGHT && s->panel_y < STMP3770_LCDIF_PANEL_HEIGHT;
 }
 
 const NativeDeviceType native_type_stmp3770_lcdif = {
@@ -993,5 +998,9 @@ const NativeDeviceType native_type_stmp3770_lcdif = {
     .reset = lcdif_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_lcdif_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = lcdif_state_fields,
+    .state_field_count = ARRAY_SIZE(lcdif_state_fields),
+    .state_version = 1,
+    .validate_state = validate_lcdif_state,
 };

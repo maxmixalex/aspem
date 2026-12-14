@@ -107,6 +107,9 @@ struct STMP3770DMAState {
     uint32_t ctrl1;
     uint32_t devsel;
     int nand_owner; /* APBH channel 4-7; zero denotes no grant. */
+    uint32_t pending_channels;
+    QEMUTimer* continuation_timer;
+    bool dispatching; /* host-only reentrancy guard */
 
     STMP3770DMAChannel ch[STMP3770_DMA_NUM_CHANNELS];
 

@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 #include <openssl/evp.h>
 /*
@@ -1515,38 +1516,40 @@ static void dcp_realize(DeviceState* dev, Error** errp) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_dcp_state(DeviceState* target, const DeviceState* source) {
-    STMP3770DCPState* dst = (STMP3770DCPState*)target;
-    const STMP3770DCPState* src = (const STMP3770DCPState*)source;
-    dst->ctrl = src->ctrl;
-    dst->stat = src->stat;
-    dst->channelctrl = src->channelctrl;
-    dst->context = src->context;
-    dst->key = src->key;
-    memcpy(dst->key_data, src->key_data, sizeof(dst->key_data));
-    memcpy(dst->packet, src->packet, sizeof(dst->packet));
-    memcpy(dst->ch_cmdptr, src->ch_cmdptr, sizeof(dst->ch_cmdptr));
-    memcpy(dst->ch_sema, src->ch_sema, sizeof(dst->ch_sema));
-    memcpy(dst->ch_stat, src->ch_stat, sizeof(dst->ch_stat));
-    memcpy(dst->ch_opts, src->ch_opts, sizeof(dst->ch_opts));
-    dst->cscctrl0 = src->cscctrl0;
-    dst->cscstat = src->cscstat;
-    dst->cscoutbufparam = src->cscoutbufparam;
-    dst->cscinbufparam = src->cscinbufparam;
-    memcpy(dst->cscbuf, src->cscbuf, sizeof(dst->cscbuf));
-    memcpy(dst->csccoeff, src->csccoeff, sizeof(dst->csccoeff));
-    dst->cscxscale = src->cscxscale;
-    dst->cscyscale = src->cscyscale;
-    dst->dbgselect = src->dbgselect;
-    memcpy(dst->ch_cipher_ctx, src->ch_cipher_ctx, sizeof(dst->ch_cipher_ctx));
-    memcpy(dst->ch_sha_h, src->ch_sha_h, sizeof(dst->ch_sha_h));
-    memcpy(dst->ch_crc, src->ch_crc, sizeof(dst->ch_crc));
-    memcpy(dst->ch_hash_len, src->ch_hash_len, sizeof(dst->ch_hash_len));
-    memcpy(dst->ch_hash_buf, src->ch_hash_buf, sizeof(dst->ch_hash_buf));
-    dst->arb_last = src->arb_last;
-    dst->last_channel = src->last_channel;
-    dst->cur_channel = src->cur_channel;
-    return true;
+static const NativeStateField dcp_state_fields[] = {
+    NS_WORD(STMP3770DCPState, ctrl),
+    NS_WORD(STMP3770DCPState, stat),
+    NS_WORD(STMP3770DCPState, channelctrl),
+    NS_WORD(STMP3770DCPState, context),
+    NS_WORD(STMP3770DCPState, key),
+    NS_WORD(STMP3770DCPState, key_data),
+    NS_WORD(STMP3770DCPState, packet),
+    NS_WORD(STMP3770DCPState, ch_cmdptr),
+    NS_WORD(STMP3770DCPState, ch_stat),
+    NS_WORD(STMP3770DCPState, ch_opts),
+    NS_WORD(STMP3770DCPState, cscctrl0),
+    NS_WORD(STMP3770DCPState, cscstat),
+    NS_WORD(STMP3770DCPState, cscoutbufparam),
+    NS_WORD(STMP3770DCPState, cscinbufparam),
+    NS_WORD(STMP3770DCPState, cscbuf),
+    NS_WORD(STMP3770DCPState, csccoeff),
+    NS_WORD(STMP3770DCPState, cscxscale),
+    NS_WORD(STMP3770DCPState, cscyscale),
+    NS_WORD(STMP3770DCPState, dbgselect),
+    NS_WORD(STMP3770DCPState, ch_sha_h),
+    NS_WORD(STMP3770DCPState, ch_crc),
+    NS_WORD(STMP3770DCPState, ch_hash_len),
+    NS_WORD(STMP3770DCPState, arb_last),
+    NS_WORD(STMP3770DCPState, last_channel),
+    NS_WORD(STMP3770DCPState, cur_channel),
+    NS_BYTE(STMP3770DCPState, ch_sema),
+    NS_BYTE(STMP3770DCPState, ch_cipher_ctx),
+    NS_BYTE(STMP3770DCPState, ch_hash_buf),
+};
+static bool validate_dcp_state(const DeviceState* device) {
+    const STMP3770DCPState* s = (const STMP3770DCPState*)device;
+    return s->arb_last >= 0 && s->arb_last < DCP_CHANNELS && s->last_channel >= -1 &&
+           s->last_channel < DCP_CHANNELS && s->cur_channel == -1;
 }
 
 const NativeDeviceType native_type_stmp3770_dcp = {
@@ -1558,5 +1561,9 @@ const NativeDeviceType native_type_stmp3770_dcp = {
     .reset = dcp_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_dcp_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = dcp_state_fields,
+    .state_field_count = ARRAY_SIZE(dcp_state_fields),
+    .state_version = 1,
+    .validate_state = validate_dcp_state,
 };

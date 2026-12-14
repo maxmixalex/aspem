@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 Debug UART
@@ -478,30 +479,31 @@ static void uartdbg_instance_finalize(Object* obj) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_uartdebug_state(DeviceState* target, const DeviceState* source) {
-    STMP3770UARTDebugState* dst = (STMP3770UARTDebugState*)target;
-    const STMP3770UARTDebugState* src = (const STMP3770UARTDebugState*)source;
-    dst->rsr = src->rsr;
-    dst->ibrd = src->ibrd;
-    dst->fbrd = src->fbrd;
-    dst->lcr = src->lcr;
-    dst->cr = src->cr;
-    dst->ifls = src->ifls;
-    dst->imsc = src->imsc;
-    dst->ris = src->ris;
-    dst->dmacr = src->dmacr;
-    memcpy(dst->rx_fifo, src->rx_fifo, sizeof(dst->rx_fifo));
-    dst->rx_pos = src->rx_pos;
-    dst->rx_count = src->rx_count;
-    dst->tx_count = src->tx_count;
-    dst->tx_byte = src->tx_byte;
-    memcpy(dst->tx_fifo, src->tx_fifo, sizeof(dst->tx_fifo));
-    dst->tx_pos = src->tx_pos;
-    dst->tx_shift_busy = src->tx_shift_busy;
-    dst->rx_irq_level = src->rx_irq_level;
-    dst->tx_irq_level = src->tx_irq_level;
-    dst->tx_baud_timer_active = src->tx_baud_timer_active;
-    return true;
+static const NativeStateField uartdebug_state_fields[] = {
+    NS_WORD(STMP3770UARTDebugState, rsr),
+    NS_WORD(STMP3770UARTDebugState, ibrd),
+    NS_WORD(STMP3770UARTDebugState, fbrd),
+    NS_WORD(STMP3770UARTDebugState, lcr),
+    NS_WORD(STMP3770UARTDebugState, cr),
+    NS_WORD(STMP3770UARTDebugState, ifls),
+    NS_WORD(STMP3770UARTDebugState, imsc),
+    NS_WORD(STMP3770UARTDebugState, ris),
+    NS_WORD(STMP3770UARTDebugState, dmacr),
+    NS_HALF(STMP3770UARTDebugState, rx_fifo),
+    NS_BYTE(STMP3770UARTDebugState, rx_pos),
+    NS_BYTE(STMP3770UARTDebugState, rx_count),
+    NS_BYTE(STMP3770UARTDebugState, tx_count),
+    NS_BYTE(STMP3770UARTDebugState, tx_byte),
+    NS_BYTE(STMP3770UARTDebugState, tx_fifo),
+    NS_BYTE(STMP3770UARTDebugState, tx_pos),
+    NS_FLAG(STMP3770UARTDebugState, tx_shift_busy),
+    NS_FLAG(STMP3770UARTDebugState, rx_irq_level),
+    NS_FLAG(STMP3770UARTDebugState, tx_irq_level),
+    NS_FLAG(STMP3770UARTDebugState, tx_baud_timer_active),
+};
+static bool validate_uartdebug_state(const DeviceState* device) {
+    const STMP3770UARTDebugState* s = (const STMP3770UARTDebugState*)device;
+    return s->rx_pos < 16 && s->tx_pos < 16 && s->rx_count <= 16 && s->tx_count <= 16;
 }
 
 const NativeDeviceType native_type_stmp3770_uartdbg = {
@@ -513,5 +515,9 @@ const NativeDeviceType native_type_stmp3770_uartdbg = {
     .reset = uartdbg_reset,
     .finalize = uartdbg_instance_finalize,
     .unrealize = NULL,
-    .copy_state = copy_uartdebug_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = uartdebug_state_fields,
+    .state_field_count = ARRAY_SIZE(uartdebug_state_fields),
+    .state_version = 1,
+    .validate_state = validate_uartdebug_state,
 };

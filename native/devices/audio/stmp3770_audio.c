@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 Audio DAC/ADC emulation
@@ -761,42 +762,32 @@ static void audio_adc_init(Object* obj) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_audiodac_state(DeviceState* target, const DeviceState* source) {
-    STMP3770AudioDACState* dst = (STMP3770AudioDACState*)target;
-    const STMP3770AudioDACState* src = (const STMP3770AudioDACState*)source;
-    dst->ctrl0 = src->ctrl0;
-    dst->srr = src->srr;
-    dst->volume = src->volume;
-    dst->debug = src->debug;
-    dst->hpvol = src->hpvol;
-    dst->pwrdn = src->pwrdn;
-    dst->refctrl = src->refctrl;
-    dst->anactrl = src->anactrl;
-    dst->test = src->test;
-    dst->bistctrl = src->bistctrl;
-    dst->anaclk = src->anaclk;
-    dst->lineout = src->lineout;
-    memcpy(dst->fifo, src->fifo, sizeof(dst->fifo));
-    dst->fifo_count = src->fifo_count;
-    dst->dma_preq = src->dma_preq;
-    return true;
+static const NativeStateField audiodac_state_fields[] = {
+    NS_WORD(STMP3770AudioDACState, ctrl0),    NS_WORD(STMP3770AudioDACState, srr),
+    NS_WORD(STMP3770AudioDACState, volume),   NS_WORD(STMP3770AudioDACState, debug),
+    NS_WORD(STMP3770AudioDACState, hpvol),    NS_WORD(STMP3770AudioDACState, pwrdn),
+    NS_WORD(STMP3770AudioDACState, refctrl),  NS_WORD(STMP3770AudioDACState, anactrl),
+    NS_WORD(STMP3770AudioDACState, test),     NS_WORD(STMP3770AudioDACState, bistctrl),
+    NS_WORD(STMP3770AudioDACState, anaclk),   NS_WORD(STMP3770AudioDACState, lineout),
+    NS_WORD(STMP3770AudioDACState, fifo),     NS_WORD(STMP3770AudioDACState, fifo_count),
+    NS_FLAG(STMP3770AudioDACState, dma_preq),
+};
+static bool validate_audiodac_state(const DeviceState* device) {
+    const STMP3770AudioDACState* s = (const STMP3770AudioDACState*)device;
+    return s->fifo_count <= STMP3770_AUDIO_FIFO_WORDS;
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_audioadc_state(DeviceState* target, const DeviceState* source) {
-    STMP3770AudioADCState* dst = (STMP3770AudioADCState*)target;
-    const STMP3770AudioADCState* src = (const STMP3770AudioADCState*)source;
-    dst->ctrl0 = src->ctrl0;
-    dst->srr = src->srr;
-    dst->volume = src->volume;
-    dst->debug = src->debug;
-    dst->advol = src->advol;
-    dst->micline = src->micline;
-    dst->anaclk = src->anaclk;
-    memcpy(dst->fifo, src->fifo, sizeof(dst->fifo));
-    dst->fifo_count = src->fifo_count;
-    dst->dma_preq = src->dma_preq;
-    return true;
+static const NativeStateField audioadc_state_fields[] = {
+    NS_WORD(STMP3770AudioADCState, ctrl0),      NS_WORD(STMP3770AudioADCState, srr),
+    NS_WORD(STMP3770AudioADCState, volume),     NS_WORD(STMP3770AudioADCState, debug),
+    NS_WORD(STMP3770AudioADCState, advol),      NS_WORD(STMP3770AudioADCState, micline),
+    NS_WORD(STMP3770AudioADCState, anaclk),     NS_WORD(STMP3770AudioADCState, fifo),
+    NS_WORD(STMP3770AudioADCState, fifo_count), NS_FLAG(STMP3770AudioADCState, dma_preq),
+};
+static bool validate_audioadc_state(const DeviceState* device) {
+    const STMP3770AudioADCState* s = (const STMP3770AudioADCState*)device;
+    return s->fifo_count <= STMP3770_AUDIO_FIFO_WORDS;
 }
 
 const NativeDeviceType native_type_stmp3770_audio_dac = {
@@ -808,7 +799,11 @@ const NativeDeviceType native_type_stmp3770_audio_dac = {
     .reset = audio_dac_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_audiodac_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = audiodac_state_fields,
+    .state_field_count = ARRAY_SIZE(audiodac_state_fields),
+    .state_version = 1,
+    .validate_state = validate_audiodac_state,
 };
 
 const NativeDeviceType native_type_stmp3770_audio_adc = {
@@ -820,5 +815,9 @@ const NativeDeviceType native_type_stmp3770_audio_adc = {
     .reset = audio_adc_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_audioadc_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = audioadc_state_fields,
+    .state_field_count = ARRAY_SIZE(audioadc_state_fields),
+    .state_version = 1,
+    .validate_state = validate_audioadc_state,
 };

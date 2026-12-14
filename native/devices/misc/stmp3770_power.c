@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 Power Supply (POWER)
@@ -341,15 +342,12 @@ static void native_type_stmp3770_power_defaults(DeviceState* dev) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_power_state(DeviceState* target, const DeviceState* source) {
-    STMP3770PowerState* dst = (STMP3770PowerState*)target;
-    const STMP3770PowerState* src = (const STMP3770PowerState*)source;
-    memcpy(dst->regs, src->regs, sizeof(dst->regs));
-    dst->vbus_present = src->vbus_present;
-    dst->reset_unlock = src->reset_unlock;
-    dst->previous_vbus_status = src->previous_vbus_status;
-    return true;
-}
+static const NativeStateField power_state_fields[] = {
+    NS_WORD(STMP3770PowerState, regs),
+    NS_WORD(STMP3770PowerState, previous_vbus_status),
+    NS_HALF(STMP3770PowerState, reset_unlock),
+    NS_FLAG(STMP3770PowerState, vbus_present),
+};
 
 const NativeDeviceType native_type_stmp3770_power = {
     .name = TYPE_STMP3770_POWER,
@@ -360,5 +358,8 @@ const NativeDeviceType native_type_stmp3770_power = {
     .reset = stmp3770_power_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_power_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = power_state_fields,
+    .state_field_count = ARRAY_SIZE(power_state_fields),
+    .state_version = 1,
 };

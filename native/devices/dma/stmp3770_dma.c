@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 DMA controllers (APBH + APBX)
@@ -178,6 +179,9 @@ static void stmp3770_dma_reset_channel(STMP3770DMAState* s, int ch_idx) {
     ch->wait4endcmd_completion = false;
     ch->transfer_count = ch->transfer_offset = 0;
     ch->transfer_pending = ch->transfer_busy = false;
+    s->pending_channels &= ~(1u << ch_idx);
+    if (!s->pending_channels)
+        timer_del(s->continuation_timer);
 }
 
 static void stmp3770_dma_kick_channel(STMP3770DMAState* s, int ch_idx);
@@ -455,6 +459,12 @@ static void stmp3770_dma_service_request(STMP3770DMAState* s, int ch_idx) {
         }
         if (!done)
             return;
+        /* A peer request raised by this peripheral burst must be
+         * serviced before continuously draining the same channel. */
+        if (s->pending_channels & ~(1u << ch_idx)) {
+            s->pending_channels |= 1u << ch_idx;
+            return;
+        }
     }
 }
 
@@ -615,7 +625,7 @@ void stmp3770_dma_complete_channel_command(STMP3770DMAState* s, int ch_idx) {
         stmp3770_dma_retire_command(s, ch_idx);
 }
 
-static void stmp3770_dma_kick_channel(STMP3770DMAState* s, int ch_idx) {
+static void stmp3770_dma_service_channel(STMP3770DMAState* s, int ch_idx) {
     STMP3770DMAChannel* ch = &s->ch[ch_idx];
     uint32_t phore;
 
@@ -647,6 +657,48 @@ static void stmp3770_dma_kick_channel(STMP3770DMAState* s, int ch_idx) {
     if (stmp3770_dma_load_command(s, ch_idx)) {
         stmp3770_dma_run_channel(s, ch_idx);
     }
+}
+
+/* Retiring a descriptor used to call kick recursively, including through
+ * peripheral END callbacks. Drain queued channels iteratively instead.
+ * A long/cyclic chain yields to the native scheduler after a bounded
+ * service quantum. The continuation delay is a functional fairness
+ * interval, not a claim about AHB/APB cycle timing. */
+#define DMA_SERVICE_QUANTUM 256u
+#define DMA_CONTINUATION_NS 1000
+
+static void stmp3770_dma_drain(STMP3770DMAState* s) {
+    if (s->dispatching)
+        return;
+    s->dispatching = true;
+    unsigned budget = DMA_SERVICE_QUANTUM;
+    uint32_t served = 0;
+    while (s->pending_channels && budget--) {
+        if (!(s->pending_channels & ~served))
+            served = 0;
+        unsigned ch = ctz32(s->pending_channels & ~served);
+        served |= 1u << ch;
+        s->pending_channels &= ~(1u << ch);
+        stmp3770_dma_service_channel(s, (int)ch);
+    }
+    s->dispatching = false;
+    if (s->pending_channels) {
+        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        if (now <= INT64_MAX - DMA_CONTINUATION_NS)
+            timer_mod(s->continuation_timer, now + DMA_CONTINUATION_NS);
+    } else {
+        timer_del(s->continuation_timer);
+    }
+}
+
+static void stmp3770_dma_continue(void* opaque) {
+    stmp3770_dma_drain(STMP3770_DMA(opaque));
+}
+
+static void stmp3770_dma_kick_channel(STMP3770DMAState* s, int ch_idx) {
+    s->pending_channels |= 1u << ch_idx;
+    if (!s->dispatching && native_timer_deadline(s->continuation_timer) < 0)
+        stmp3770_dma_drain(s);
 }
 
 static uint64_t dma_read_subword(uint32_t value, hwaddr offset, unsigned size) {
@@ -876,6 +928,8 @@ static void stmp3770_dma_reset(DeviceState* dev) {
     s->ctrl1 = 0;
     s->devsel = 0;
     s->nand_owner = 0;
+    s->pending_channels = 0;
+    timer_del(s->continuation_timer);
 
     for (i = 0; i < STMP3770_DMA_NUM_CHANNELS; i++) {
         stmp3770_dma_reset_channel(s, i);
@@ -891,6 +945,7 @@ static void stmp3770_dma_init(Object* obj) {
 
     memory_region_init_io(&s->iomem, obj, &stmp3770_dma_ops, s, object_get_typename(obj), 0x2000);
     sysbus_init_mmio(sbd, &s->iomem);
+    s->continuation_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stmp3770_dma_continue, s);
 
     for (i = 0; i < STMP3770_DMA_NUM_CHANNELS; i++) {
         sysbus_init_irq(sbd, &s->irq[i]);
@@ -902,6 +957,7 @@ static void stmp3770_dma_init(Object* obj) {
 static void stmp3770_dma_finalize(Object* obj) {
     STMP3770DMAState* s = STMP3770_DMA(obj);
     int i;
+    timer_free(s->continuation_timer);
 
     for (i = 0; i < STMP3770_DMA_NUM_CHANNELS; i++) {
         g_free(s->ch[i].xfer_buf);
@@ -925,37 +981,171 @@ static void native_type_stmp3770_apbh_dma_defaults(DeviceState* dev) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_dma_state(DeviceState* target, const DeviceState* source) {
-    STMP3770DMAState* dst = (STMP3770DMAState*)target;
-    const STMP3770DMAState* src = (const STMP3770DMAState*)source;
-    dst->ctrl0 = src->ctrl0;
-    dst->ctrl1 = src->ctrl1;
-    dst->devsel = src->devsel;
-    dst->is_apbx = src->is_apbx;
-    dst->nand_owner = src->nand_owner;
-    /* Transfer buffers are synchronous scratch, overwritten before use. */
-    for (unsigned i = 0; i < STMP3770_DMA_NUM_CHANNELS; ++i) {
-        STMP3770DMAChannel* d = &dst->ch[i];
-        const STMP3770DMAChannel* s = &src->ch[i];
-        d->curcmdar = s->curcmdar;
-        d->nxtcmdar = s->nxtcmdar;
-        d->next_valid = s->next_valid;
-        d->cmd = s->cmd;
-        d->bar = s->bar;
-        d->sema = s->sema;
-        d->debug1 = s->debug1;
-        d->debug2 = s->debug2;
-        d->loaded_nxtcmdar = s->loaded_nxtcmdar;
-        d->loaded_cmd = s->loaded_cmd;
-        d->loaded_bar = s->loaded_bar;
-        d->num_pio_words = s->num_pio_words;
-        d->wait4endcmd_pending = s->wait4endcmd_pending;
-        d->wait4endcmd_completion = s->wait4endcmd_completion;
-        d->transfer_count = s->transfer_count;
-        d->transfer_offset = s->transfer_offset;
-        d->transfer_pending = s->transfer_pending;
-        memcpy(d->pio_words, s->pio_words, sizeof(d->pio_words));
-        dst->ch_handler[i].sense_capable = src->ch_handler[i].sense_capable;
+static const NativeStateField dma_state_fields[] = {
+    NS_WORD(STMP3770DMAState, ctrl0),
+    NS_WORD(STMP3770DMAState, ctrl1),
+    NS_WORD(STMP3770DMAState, devsel),
+    NS_WORD(STMP3770DMAState, nand_owner),
+    NS_WORD(STMP3770DMAState, pending_channels),
+    NS_WORD(STMP3770DMAState, ch[0].curcmdar),
+    NS_WORD(STMP3770DMAState, ch[0].nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[0].cmd),
+    NS_WORD(STMP3770DMAState, ch[0].bar),
+    NS_WORD(STMP3770DMAState, ch[0].sema),
+    NS_WORD(STMP3770DMAState, ch[0].debug1),
+    NS_WORD(STMP3770DMAState, ch[0].debug2),
+    NS_WORD(STMP3770DMAState, ch[0].loaded_nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[0].loaded_cmd),
+    NS_WORD(STMP3770DMAState, ch[0].loaded_bar),
+    NS_WORD(STMP3770DMAState, ch[0].pio_words),
+    NS_WORD(STMP3770DMAState, ch[0].num_pio_words),
+    NS_WORD(STMP3770DMAState, ch[0].transfer_count),
+    NS_WORD(STMP3770DMAState, ch[0].transfer_offset),
+    NS_WORD(STMP3770DMAState, ch[1].curcmdar),
+    NS_WORD(STMP3770DMAState, ch[1].nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[1].cmd),
+    NS_WORD(STMP3770DMAState, ch[1].bar),
+    NS_WORD(STMP3770DMAState, ch[1].sema),
+    NS_WORD(STMP3770DMAState, ch[1].debug1),
+    NS_WORD(STMP3770DMAState, ch[1].debug2),
+    NS_WORD(STMP3770DMAState, ch[1].loaded_nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[1].loaded_cmd),
+    NS_WORD(STMP3770DMAState, ch[1].loaded_bar),
+    NS_WORD(STMP3770DMAState, ch[1].pio_words),
+    NS_WORD(STMP3770DMAState, ch[1].num_pio_words),
+    NS_WORD(STMP3770DMAState, ch[1].transfer_count),
+    NS_WORD(STMP3770DMAState, ch[1].transfer_offset),
+    NS_WORD(STMP3770DMAState, ch[2].curcmdar),
+    NS_WORD(STMP3770DMAState, ch[2].nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[2].cmd),
+    NS_WORD(STMP3770DMAState, ch[2].bar),
+    NS_WORD(STMP3770DMAState, ch[2].sema),
+    NS_WORD(STMP3770DMAState, ch[2].debug1),
+    NS_WORD(STMP3770DMAState, ch[2].debug2),
+    NS_WORD(STMP3770DMAState, ch[2].loaded_nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[2].loaded_cmd),
+    NS_WORD(STMP3770DMAState, ch[2].loaded_bar),
+    NS_WORD(STMP3770DMAState, ch[2].pio_words),
+    NS_WORD(STMP3770DMAState, ch[2].num_pio_words),
+    NS_WORD(STMP3770DMAState, ch[2].transfer_count),
+    NS_WORD(STMP3770DMAState, ch[2].transfer_offset),
+    NS_WORD(STMP3770DMAState, ch[3].curcmdar),
+    NS_WORD(STMP3770DMAState, ch[3].nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[3].cmd),
+    NS_WORD(STMP3770DMAState, ch[3].bar),
+    NS_WORD(STMP3770DMAState, ch[3].sema),
+    NS_WORD(STMP3770DMAState, ch[3].debug1),
+    NS_WORD(STMP3770DMAState, ch[3].debug2),
+    NS_WORD(STMP3770DMAState, ch[3].loaded_nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[3].loaded_cmd),
+    NS_WORD(STMP3770DMAState, ch[3].loaded_bar),
+    NS_WORD(STMP3770DMAState, ch[3].pio_words),
+    NS_WORD(STMP3770DMAState, ch[3].num_pio_words),
+    NS_WORD(STMP3770DMAState, ch[3].transfer_count),
+    NS_WORD(STMP3770DMAState, ch[3].transfer_offset),
+    NS_WORD(STMP3770DMAState, ch[4].curcmdar),
+    NS_WORD(STMP3770DMAState, ch[4].nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[4].cmd),
+    NS_WORD(STMP3770DMAState, ch[4].bar),
+    NS_WORD(STMP3770DMAState, ch[4].sema),
+    NS_WORD(STMP3770DMAState, ch[4].debug1),
+    NS_WORD(STMP3770DMAState, ch[4].debug2),
+    NS_WORD(STMP3770DMAState, ch[4].loaded_nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[4].loaded_cmd),
+    NS_WORD(STMP3770DMAState, ch[4].loaded_bar),
+    NS_WORD(STMP3770DMAState, ch[4].pio_words),
+    NS_WORD(STMP3770DMAState, ch[4].num_pio_words),
+    NS_WORD(STMP3770DMAState, ch[4].transfer_count),
+    NS_WORD(STMP3770DMAState, ch[4].transfer_offset),
+    NS_WORD(STMP3770DMAState, ch[5].curcmdar),
+    NS_WORD(STMP3770DMAState, ch[5].nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[5].cmd),
+    NS_WORD(STMP3770DMAState, ch[5].bar),
+    NS_WORD(STMP3770DMAState, ch[5].sema),
+    NS_WORD(STMP3770DMAState, ch[5].debug1),
+    NS_WORD(STMP3770DMAState, ch[5].debug2),
+    NS_WORD(STMP3770DMAState, ch[5].loaded_nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[5].loaded_cmd),
+    NS_WORD(STMP3770DMAState, ch[5].loaded_bar),
+    NS_WORD(STMP3770DMAState, ch[5].pio_words),
+    NS_WORD(STMP3770DMAState, ch[5].num_pio_words),
+    NS_WORD(STMP3770DMAState, ch[5].transfer_count),
+    NS_WORD(STMP3770DMAState, ch[5].transfer_offset),
+    NS_WORD(STMP3770DMAState, ch[6].curcmdar),
+    NS_WORD(STMP3770DMAState, ch[6].nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[6].cmd),
+    NS_WORD(STMP3770DMAState, ch[6].bar),
+    NS_WORD(STMP3770DMAState, ch[6].sema),
+    NS_WORD(STMP3770DMAState, ch[6].debug1),
+    NS_WORD(STMP3770DMAState, ch[6].debug2),
+    NS_WORD(STMP3770DMAState, ch[6].loaded_nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[6].loaded_cmd),
+    NS_WORD(STMP3770DMAState, ch[6].loaded_bar),
+    NS_WORD(STMP3770DMAState, ch[6].pio_words),
+    NS_WORD(STMP3770DMAState, ch[6].num_pio_words),
+    NS_WORD(STMP3770DMAState, ch[6].transfer_count),
+    NS_WORD(STMP3770DMAState, ch[6].transfer_offset),
+    NS_WORD(STMP3770DMAState, ch[7].curcmdar),
+    NS_WORD(STMP3770DMAState, ch[7].nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[7].cmd),
+    NS_WORD(STMP3770DMAState, ch[7].bar),
+    NS_WORD(STMP3770DMAState, ch[7].sema),
+    NS_WORD(STMP3770DMAState, ch[7].debug1),
+    NS_WORD(STMP3770DMAState, ch[7].debug2),
+    NS_WORD(STMP3770DMAState, ch[7].loaded_nxtcmdar),
+    NS_WORD(STMP3770DMAState, ch[7].loaded_cmd),
+    NS_WORD(STMP3770DMAState, ch[7].loaded_bar),
+    NS_WORD(STMP3770DMAState, ch[7].pio_words),
+    NS_WORD(STMP3770DMAState, ch[7].num_pio_words),
+    NS_WORD(STMP3770DMAState, ch[7].transfer_count),
+    NS_WORD(STMP3770DMAState, ch[7].transfer_offset),
+    NS_FLAG(STMP3770DMAState, ch[0].next_valid),
+    NS_FLAG(STMP3770DMAState, ch[0].wait4endcmd_pending),
+    NS_FLAG(STMP3770DMAState, ch[0].wait4endcmd_completion),
+    NS_FLAG(STMP3770DMAState, ch[0].transfer_pending),
+    NS_FLAG(STMP3770DMAState, ch[1].next_valid),
+    NS_FLAG(STMP3770DMAState, ch[1].wait4endcmd_pending),
+    NS_FLAG(STMP3770DMAState, ch[1].wait4endcmd_completion),
+    NS_FLAG(STMP3770DMAState, ch[1].transfer_pending),
+    NS_FLAG(STMP3770DMAState, ch[2].next_valid),
+    NS_FLAG(STMP3770DMAState, ch[2].wait4endcmd_pending),
+    NS_FLAG(STMP3770DMAState, ch[2].wait4endcmd_completion),
+    NS_FLAG(STMP3770DMAState, ch[2].transfer_pending),
+    NS_FLAG(STMP3770DMAState, ch[3].next_valid),
+    NS_FLAG(STMP3770DMAState, ch[3].wait4endcmd_pending),
+    NS_FLAG(STMP3770DMAState, ch[3].wait4endcmd_completion),
+    NS_FLAG(STMP3770DMAState, ch[3].transfer_pending),
+    NS_FLAG(STMP3770DMAState, ch[4].next_valid),
+    NS_FLAG(STMP3770DMAState, ch[4].wait4endcmd_pending),
+    NS_FLAG(STMP3770DMAState, ch[4].wait4endcmd_completion),
+    NS_FLAG(STMP3770DMAState, ch[4].transfer_pending),
+    NS_FLAG(STMP3770DMAState, ch[5].next_valid),
+    NS_FLAG(STMP3770DMAState, ch[5].wait4endcmd_pending),
+    NS_FLAG(STMP3770DMAState, ch[5].wait4endcmd_completion),
+    NS_FLAG(STMP3770DMAState, ch[5].transfer_pending),
+    NS_FLAG(STMP3770DMAState, ch[6].next_valid),
+    NS_FLAG(STMP3770DMAState, ch[6].wait4endcmd_pending),
+    NS_FLAG(STMP3770DMAState, ch[6].wait4endcmd_completion),
+    NS_FLAG(STMP3770DMAState, ch[6].transfer_pending),
+    NS_FLAG(STMP3770DMAState, ch[7].next_valid),
+    NS_FLAG(STMP3770DMAState, ch[7].wait4endcmd_pending),
+    NS_FLAG(STMP3770DMAState, ch[7].wait4endcmd_completion),
+    NS_FLAG(STMP3770DMAState, ch[7].transfer_pending),
+};
+static bool validate_dma_state(const DeviceState* device) {
+    const STMP3770DMAState* s = (const STMP3770DMAState*)device;
+    if (s->pending_channels & ~0xffu ||
+        (s->nand_owner && (s->nand_owner < 4 || s->nand_owner >= 8)) ||
+        (s->parent_obj.base == 0x80024000u && s->nand_owner))
+        return false;
+    for (unsigned i = 0; i < ARRAY_SIZE(s->ch); ++i) {
+        const STMP3770DMAChannel* c = &s->ch[i];
+        if (c->num_pio_words > 15 || c->transfer_count > 65536 ||
+            c->transfer_offset > c->transfer_count ||
+            (c->transfer_pending &&
+             (c->transfer_offset == c->transfer_count || c->wait4endcmd_pending)) ||
+            (c->wait4endcmd_completion && !c->wait4endcmd_pending))
+            return false;
     }
     return true;
 }
@@ -969,7 +1159,11 @@ const NativeDeviceType native_type_stmp3770_apbh_dma = {
     .reset = stmp3770_dma_reset,
     .finalize = stmp3770_dma_finalize,
     .unrealize = NULL,
-    .copy_state = copy_dma_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = dma_state_fields,
+    .state_field_count = ARRAY_SIZE(dma_state_fields),
+    .state_version = 1,
+    .validate_state = validate_dma_state,
 };
 
 static void native_type_stmp3770_apbx_dma_defaults(DeviceState* dev) {
@@ -985,5 +1179,9 @@ const NativeDeviceType native_type_stmp3770_apbx_dma = {
     .reset = stmp3770_dma_reset,
     .finalize = stmp3770_dma_finalize,
     .unrealize = NULL,
-    .copy_state = copy_dma_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = dma_state_fields,
+    .state_field_count = ARRAY_SIZE(dma_state_fields),
+    .state_version = 1,
+    .validate_state = validate_dma_state,
 };

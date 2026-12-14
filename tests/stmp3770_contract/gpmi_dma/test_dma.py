@@ -476,3 +476,70 @@ async def test_dma_failed_descriptor_fetch_latches_error(machine, base):
     assert await machine.readl(base + 0x40) == 0
     await machine.writel(base + 0x18, 1 << 16)
     assert not (await machine.readl(base + 0x10)) & (1 << 16)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base", [APBH_BASE, APBX_BASE])
+async def test_long_dma_chain_yields_and_resumes(machine, base):
+    start, count, stride = SRAM_BASE + 0x10000, 600, 16
+    end = start + (count - 1) * stride
+    cur, nxt, sema = base + 0x40, base + 0x50, base + 0x80
+    for i in range(count):
+        address = start + i * stride
+        last = i == count - 1
+        await write_descriptor(
+            machine,
+            address,
+            0 if last else address + stride,
+            DMA_SEMAPHORE | DMA_IRQONCMPLT if last else DMA_CHAIN,
+        )
+    await machine.writel(base + 8, 0xC0000000)
+    await machine.writel(nxt, start)
+    await machine.writel(sema, 1)
+    partial = await machine.readl(cur)
+    assert start < partial < end
+    assert await machine.readl(sema) == 1 << 16
+    assert not (await machine.readl(base + 0x10)) & 1
+    await machine.writel(base + 4, 1)
+    await machine.clock_step(5000)
+    assert await machine.readl(cur) == partial
+    await machine.writel(base + 8, 1)
+    await machine.clock_step(5000)
+    assert await machine.readl(cur) == end
+    assert await machine.readl(sema) == 0
+    assert await machine.readl(base + 0x10) & 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base", [APBH_BASE, APBX_BASE])
+async def test_cyclic_dma_chain_remains_schedulable(machine, base):
+    first, second, other = (SRAM_BASE + offset for offset in (0x18000, 0x18010, 0x18020))
+    cur, nxt, sema = base + 0x40, base + 0x50, base + 0x80
+    await write_descriptor(machine, first, second, DMA_CHAIN)
+    await write_descriptor(machine, second, first, DMA_CHAIN | DMA_IRQONCMPLT)
+    await write_descriptor(machine, other, 0, DMA_SEMAPHORE | DMA_IRQONCMPLT)
+    await machine.writel(base + 8, 0xC0000000)
+    await machine.writel(nxt, first)
+    await machine.writel(sema, 1)
+    assert await machine.readl(cur) in (first, second)
+    assert await machine.readl(sema) == 1 << 16
+    # A concurrently queued channel must not be starved by the ring.
+    await machine.writel(base + 0xC0, other)
+    await machine.writel(base + 0xF0, 1)
+    await machine.clock_step(3000)
+    assert await machine.readl(base + 0xB0) == other
+    assert await machine.readl(base + 0xF0) == 0
+    assert await machine.readl(base + 0x10) & 3 == 3
+    assert await machine.readl(sema) == 1 << 16
+    # Replacing the next descriptor with a terminal command stops the
+    # running ring; then reset a new ring with a continuation pending.
+    await write_descriptor(machine, first, 0, DMA_SEMAPHORE | DMA_IRQONCMPLT)
+    await machine.clock_step(3000)
+    assert await machine.readl(cur) == first
+    assert await machine.readl(sema) == 0
+    await write_descriptor(machine, first, second, DMA_CHAIN)
+    await machine.writel(nxt, first)
+    await machine.writel(sema, 1)
+    await machine.writel(base + 4, 1 << 16)
+    await machine.clock_step(5000)
+    assert await machine.readl(cur) == await machine.readl(nxt) == await machine.readl(sema) == 0

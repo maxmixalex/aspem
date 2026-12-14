@@ -1025,3 +1025,24 @@ only two. The unmatched suffix and completion credit remain unchanged
 until software resets the channel. The existing serial DATA abstraction
 is retained; real external device responses, serial bit timing and
 full DMA termination semantics are not established by these tests.
+
+## Bounded DMA descriptor dispatch (2026-12-14)
+
+APBH/APBX descriptor retirement no longer recursively invokes the next
+descriptor on the host stack. A controller drains pending channels in
+bounded iterative service quanta, sharing opportunities among pending
+channels and deferring a long or cyclic chain to an ordinary scheduler
+timer. Descriptor addresses, semaphore credits, IRQ status, FIFO residue,
+NAND ownership and WAIT4ENDCMD semantics remain independent. Freeze,
+clock gate and channel reset prevent stale queued execution. Peer
+requests raised by an active data burst can be serviced before further
+bursts.
+
+The service quantum is 256 channel-service operations and the continuation
+delay is a nominal 1 microsecond. These are functional scheduling choices
+to keep the emulator responsive, not measured STMP3770 bus timing or an
+assertion of exact silicon arbitration priority. New APBH/APBX contracts
+cover 600-descriptor chains, cyclic non-decrementing chains, progress of
+a second channel, termination by changing the next descriptor, and reset
+while a continuation is pending. The prior peripheral/DMA tests remain
+passing. No new private original-firmware validation is claimed.

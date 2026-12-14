@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 Digital Radio Interface (DRI)
@@ -254,16 +255,12 @@ static void dri_realize(DeviceState* dev, Error** errp) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_dri_state(DeviceState* target, const DeviceState* source) {
-    STMP3770DRIState* dst = (STMP3770DRIState*)target;
-    const STMP3770DRIState* src = (const STMP3770DRIState*)source;
-    dst->dma_channel = src->dma_channel;
-    dst->ctrl = src->ctrl;
-    dst->timing = src->timing;
-    dst->debug0 = src->debug0;
-    dst->debug1 = src->debug1;
-    return true;
-}
+static const NativeStateField dri_state_fields[] = {
+    NS_WORD(STMP3770DRIState, ctrl),
+    NS_WORD(STMP3770DRIState, timing),
+    NS_WORD(STMP3770DRIState, debug0),
+    NS_WORD(STMP3770DRIState, debug1),
+};
 
 const NativeDeviceType native_type_stmp3770_dri = {
     .name = TYPE_STMP3770_DRI,
@@ -274,5 +271,8 @@ const NativeDeviceType native_type_stmp3770_dri = {
     .reset = dri_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_dri_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = dri_state_fields,
+    .state_field_count = ARRAY_SIZE(dri_state_fields),
+    .state_version = 1,
 };

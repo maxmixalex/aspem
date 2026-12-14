@@ -80,14 +80,36 @@ static bool write_scalar(uint8_t* p, NativeStateKind kind, uint64_t v) {
     return false;
 }
 
-bool native_device_copy_fields(DeviceState* dst, const DeviceState* src) {
-    if (!dst || !src || !src->type || dst->type != src->type || dst->base != src->base ||
-        !src->type->state_fields)
-        return false;
+static uint8_t* blob_data(const DeviceState* d, const NativeStateBlob* blob) {
+    uint8_t* data;
+    memcpy(&data, (const uint8_t*)d + blob->pointer_offset, sizeof(data));
+    return data;
+}
+
+static void copy_scalar_fields(DeviceState* dst, const DeviceState* src) {
     for (size_t i = 0; i < src->type->state_field_count; ++i) {
         const NativeStateField* f = &src->type->state_fields[i];
         memcpy((uint8_t*)dst + f->offset, (const uint8_t*)src + f->offset,
                f->count * host_width(f->kind));
+    }
+}
+
+bool native_device_copy_fields(DeviceState* dst, const DeviceState* src) {
+    if (!dst || !src || !src->type || dst->type != src->type || dst->base != src->base ||
+        !src->type->state_fields)
+        return false;
+    for (size_t i = 0; i < src->type->state_blob_count; ++i) {
+        const NativeStateBlob* b = &src->type->state_blobs[i];
+        size_t len = b->length(src);
+        if (len != b->length(dst) || (len && (!blob_data(src, b) || !blob_data(dst, b))))
+            return false;
+    }
+    copy_scalar_fields(dst, src);
+    for (size_t i = 0; i < src->type->state_blob_count; ++i) {
+        const NativeStateBlob* b = &src->type->state_blobs[i];
+        size_t len = b->length(src);
+        if (len)
+            memcpy(blob_data(dst, b), blob_data(src, b), len);
     }
     return true;
 }
@@ -102,6 +124,13 @@ size_t native_device_state_size(const DeviceState* d) {
     }
     for (unsigned i = 0; i < d->bank_count; ++i)
         size += 4 + d->banks[i].count;
+    for (size_t i = 0; i < d->type->state_blob_count; ++i) {
+        const NativeStateBlob* b = &d->type->state_blobs[i];
+        size_t len = b->length(d);
+        if (size > UINT32_MAX - 4u || len > UINT32_MAX - 4u - size || (len && !blob_data(d, b)))
+            return 0;
+        size += 4 + len;
+    }
     return size;
 }
 
@@ -134,6 +163,15 @@ bool native_device_save_state(const DeviceState* d, uint8_t* bytes, size_t size)
         out += 4;
         for (unsigned j = 0; j < d->banks[i].count; ++j)
             *out++ = d->banks[i].inputs[j].level != 0;
+    }
+    for (size_t i = 0; i < d->type->state_blob_count; ++i) {
+        const NativeStateBlob* b = &d->type->state_blobs[i];
+        size_t len = b->length(d);
+        stl_le_p(out, (uint32_t)len);
+        out += 4;
+        if (len)
+            memcpy(out, blob_data(d, b), len);
+        out += len;
     }
     return out == bytes + size;
 }
@@ -183,15 +221,33 @@ bool native_device_load_state(DeviceState* d, const uint8_t* bytes, size_t size)
             if (*in++ > 1)
                 ok = false;
     }
-    ok = ok && in == bytes + size && (!d->type->validate_state || d->type->validate_state(scratch));
-    if (ok)
-        ok = native_device_copy_fields(d, scratch);
+    for (size_t i = 0; ok && i < d->type->state_blob_count; ++i) {
+        const NativeStateBlob* b = &d->type->state_blobs[i];
+        size_t len = b->length(d);
+        if (ldl_le_p(in) != len || b->length(scratch) != len) {
+            ok = false;
+            break;
+        }
+        in += 4 + len;
+    }
+    ok = ok && in == bytes + size &&
+         (!d->type->validate_state || d->type->validate_state(scratch)) &&
+         (!d->type->state_compatible || d->type->state_compatible(d, scratch));
     if (ok) {
+        copy_scalar_fields(d, scratch);
         in = levels;
         for (unsigned i = 0; i < d->bank_count; ++i) {
             in += 4;
             for (unsigned j = 0; j < d->banks[i].count; ++j)
                 d->banks[i].inputs[j].level = *in++;
+        }
+        for (size_t i = 0; i < d->type->state_blob_count; ++i) {
+            const NativeStateBlob* b = &d->type->state_blobs[i];
+            size_t len = b->length(d);
+            in += 4;
+            if (len)
+                memcpy(blob_data(d, b), in, len);
+            in += len;
         }
     }
     free(scratch);

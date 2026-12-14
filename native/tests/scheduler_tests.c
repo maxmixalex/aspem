@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "machine_internal.h"
 #include "device_state.h"
+#include "hw/block/stmp3770_gpmi.h"
+#include "hw/i2c/stmp3770_i2c.h"
 #include "hw/rtc/stmp3770_rtc.h"
 
 typedef struct {
@@ -175,7 +177,7 @@ static void compare_device_components(NativeMachine* a, NativeMachine* b) {
         DeviceState* src = a->devices[i];
         DeviceState* dst = b->devices[i];
         size_t size = native_device_state_size(src);
-        if (!size)
+        if (!size || src->type->state_blob_count)
             continue;
         uint8_t* one = malloc(size);
         uint8_t* two = malloc(size);
@@ -228,7 +230,7 @@ static void test_portable_device_components(void) {
         DeviceState* src = a->devices[i];
         DeviceState* dst = b->devices[i];
         size_t size = native_device_state_size(src);
-        if (!size)
+        if (!size || src->type->state_blob_count)
             continue;
         ++supported;
         uint8_t* state = malloc(size);
@@ -275,7 +277,7 @@ static void test_portable_device_components(void) {
         free(state);
         free(readback);
     }
-    check(supported == 8, "seven device types / eight instances");
+    check(supported == 25, "25 fixed-field device instances");
     size_t size = native_scheduler_state_size(a);
     uint8_t* state = malloc(size);
     uint8_t rtc[128];
@@ -310,6 +312,178 @@ static void test_portable_device_components(void) {
               "both SSP instances preserved independently");
     }
     compare_device_components(a, b);
+    aspem_machine_destroy(b);
+    aspem_machine_destroy(a);
+}
+static void nand_send(NativeMachine* m, const uint8_t* bytes, unsigned size, unsigned address) {
+    for (unsigned i = 0; i < size; ++i)
+        check(aspem_machine_write(m, 0x8000c0a0, 1, bytes[i]), "NAND FIFO write");
+    wr(m, 0x8000c000, (1u << 29) | (1u << 23) | (address << 17) | (1u << 16) | size);
+}
+static void nand_command(NativeMachine* m, uint8_t command) {
+    nand_send(m, &command, 1, 1);
+}
+static void nand_row(NativeMachine* m, uint8_t command, uint16_t row) {
+    uint8_t addr[5] = {command, 0, 0, (uint8_t)row, (uint8_t)(row >> 8)};
+    nand_send(m, addr, sizeof(addr), 1);
+}
+static void test_gpmi_portable_component(void) {
+    AspemMachineConfig config = {.nand_profile = "h27u1g8f2b-cs0"};
+    NativeMachine* a = aspem_machine_create(&config);
+    NativeMachine* b = aspem_machine_create(&config);
+    check(a && b, "independent GPMI instances");
+    STMP3770GPMIState* ga = STMP3770_GPMI(a->gpmi);
+    STMP3770GPMIState* gb = STMP3770_GPMI(b->gpmi);
+    wr(a, 0x8000c000, 1u << 23);
+    const uint8_t first[] = {0x31, 0x42, 0x53, 0x64};
+    const uint8_t second[] = {0xa1, 0xb2, 0xc3, 0xd4};
+    nand_row(a, 0x80, 0);
+    nand_send(a, first, sizeof(first), 0);
+    nand_command(a, 0x10);
+    check(!memcmp(ga->storage, first, sizeof(first)), "program committed NAND page");
+    nand_row(a, 0x80, 1);
+    nand_send(a, second, sizeof(second), 0);
+    check(ga->storage[ga->page_size] == 0xff && ga->page_buf[0] == second[0],
+          "second page awaiting program confirm");
+
+    size_t size = native_device_state_size(a->gpmi);
+    uint8_t* saved = malloc(size);
+    check(size > ga->storage_size && saved, "GPMI media component buffer");
+    check(native_device_save_state(a->gpmi, saved, size), "encode GPMI media and command state");
+    size_t media_offset = size - (size_t)ga->storage_size - ga->page_buf_size - 8;
+    check(ldl_le_p(saved + media_offset) == ga->storage_size, "bounded NAND media length prefix");
+    saved[media_offset] ^= 1;
+    check(!native_device_load_state(b->gpmi, saved, size) && gb->storage[0] == 0xff,
+          "reject malformed media length without modifying target");
+    saved[media_offset] ^= 1;
+    /* Storage layout is the first scalar field after the device header. */
+    saved[32] ^= 1;
+    check(!native_device_load_state(b->gpmi, saved, size) && gb->storage[0] == 0xff,
+          "reject incompatible NAND geometry/layout");
+    saved[32] ^= 1;
+    check(!native_device_load_state(b->gpmi, saved, size - 1), "reject truncated NAND component");
+    check(native_device_load_state(b->gpmi, saved, size), "decode independent GPMI media");
+    check(gb->storage != ga->storage && gb->page_buf != ga->page_buf &&
+              !memcmp(gb->storage, ga->storage, (size_t)ga->storage_size) &&
+              !memcmp(gb->page_buf, ga->page_buf, ga->page_buf_size),
+          "exact NAND media and pending page contents");
+    free(saved);
+    nand_command(a, 0x10);
+    check(!memcmp(ga->storage + ga->page_size, second, sizeof(second)) &&
+              gb->storage[gb->page_size] == 0xff,
+          "source confirm does not affect restored NAND");
+    nand_command(b, 0x10);
+    check(!memcmp(gb->storage + gb->page_size, second, sizeof(second)),
+          "restored pending program commits correctly");
+    nand_row(b, 0, 1);
+    nand_command(b, 0x30);
+    wr(b, 0x8000c000, (1u << 29) | (1u << 23) | (1u << 24) | sizeof(second));
+    for (unsigned i = 0; i < sizeof(second); ++i) {
+        uint32_t v = 0;
+        check(aspem_machine_read(b, 0x8000c0a0, 1, &v) && v == second[i],
+              "guest NAND readback after portable restore");
+    }
+    aspem_machine_destroy(b);
+    aspem_machine_destroy(a);
+}
+static void test_dma_usb_lcd_continuation(void) {
+    NativeMachine* a = aspem_machine_create(NULL);
+    NativeMachine* b = aspem_machine_create(NULL);
+    check(a && b, "independent peripheral fixtures");
+    const uint32_t dma = 0x80024000, lcd = 0x80030000, usb = 0x80080000;
+    const uint32_t tx = 0x2000, buf = 0x2100;
+    const uint8_t frame[] = {0xa0, 0x20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+    wr(a, dma + 8, 0xc0000000);
+    for (unsigned i = 0; i < sizeof(frame); ++i)
+        check(aspem_machine_write(a, buf + i, 1, frame[i]), "I2C TX fixture");
+    wr(a, tx, 0);
+    wr(a, tx + 4, ((uint32_t)sizeof(frame) << 16) | 0x10ca);
+    wr(a, tx + 8, buf);
+    wr(a, tx + 12, (1u << 29) | (1u << 20) | (1u << 19) | (1u << 17) | (1u << 16) | sizeof(frame));
+    wr(a, dma + 0x1a0, tx);
+    wr(a, dma + 0x1d0, 1);
+    wr(a, dma + 4, 1u << 3);
+    uint32_t residue = rd(a, dma + 0x1f0);
+    check(residue && rd(a, dma + 0x1d0) == 0x10000, "frozen I2C descriptor");
+    /* A partially consumed panel DDRAM read, not a host LCD screenshot. */
+    wr(a, lcd + 8, 0xc0000000);
+    wr(a, lcd, 0x00030001);
+    check(aspem_machine_write(a, lcd + 0xb0, 1, 0x2c), "LCD memory write command");
+    wr(a, lcd, 0x00070004);
+    wr(a, lcd + 0xb0, 0x44332211);
+    wr(a, lcd, 0x00030001);
+    check(aspem_machine_write(a, lcd + 0xb0, 1, 0x2e), "LCD memory read command");
+    wr(a, lcd, 0x20030004);
+    uint32_t pixel = 0;
+    check(aspem_machine_read(a, lcd + 0xb0, 1, &pixel) && pixel == 0x11,
+          "consume first panel byte");
+
+    check(aspem_machine_set_usb_connected(a, true) && aspem_machine_set_usb_connected(b, true),
+          "matching virtual cable");
+    wr(a, usb + 0x140, 2);
+    wr(a, usb + 0x1a8, 2);
+    wr(a, usb + 0x140, 1);
+    check(aspem_machine_usb_reset(a, true, true) == ASPEM_USB_OK &&
+              aspem_machine_usb_reset(a, false, true) == ASPEM_USB_OK,
+          "USB high-speed reset");
+    check(aspem_machine_advance(a, 25000), "partial USB frame and I2C byte events");
+    uint32_t frame_index = rd(a, usb + 0x14c);
+    check(rd(a, dma + 0x1f0) == residue, "frozen DMA residue");
+
+    /* Restore components into a separately realized SoC, not a fork. */
+    for (unsigned i = 0; i < a->device_count; ++i) {
+        DeviceState* src = a->devices[i];
+        DeviceState* dst = b->devices[i];
+        size_t size = native_device_state_size(src);
+        if (!size || src->type->state_blob_count)
+            continue;
+        uint8_t* state = malloc(size);
+        check(state && native_device_save_state(src, state, size) &&
+                  native_device_load_state(dst, state, size),
+              src->type->name);
+        free(state);
+    }
+    size_t size = native_memory_state_size(a);
+    uint8_t* state = malloc(size);
+    check(state && native_memory_save(a, state, size) && native_memory_load(b, state, size),
+          "DMA SRAM continuation");
+    free(state);
+    uint8_t rtc[128];
+    check(stmp3770_rtc_save_state(STMP3770_RTC(a->rtc), rtc, sizeof(rtc)) &&
+              stmp3770_rtc_load_state(STMP3770_RTC(b->rtc), rtc, sizeof(rtc)),
+          "RTC continuation");
+    size = native_scheduler_state_size(a);
+    state = malloc(size);
+    check(state && native_scheduler_save(a, state, size) && native_scheduler_load(b, state, size),
+          "restore pending peripheral events");
+    free(state);
+    check(rd(b, dma + 0x1f0) == residue && rd(b, usb + 0x14c) == frame_index,
+          "restored residue and USB phase");
+    for (unsigned i = 0; i < 2; ++i) {
+        NativeMachine* m = i == 0 ? a : b;
+        for (uint32_t expected = 0x22; expected <= 0x44; expected += 0x11)
+            check(aspem_machine_read(m, lcd + 0xb0, 1, &pixel) && pixel == expected,
+                  "restored panel cursor and DDRAM");
+        check(aspem_machine_advance(m, 99999), "before USB microframe");
+        check(rd(m, usb + 0x14c) == frame_index, "USB frame not early");
+        check(aspem_machine_advance(m, 1), "USB microframe boundary");
+        check(rd(m, usb + 0x14c) == frame_index + 1, "restored USB microframe");
+    }
+    check(aspem_machine_write(b, buf + 11, 1, 0xab), "branch-specific unsent DMA byte");
+    for (unsigned i = 0; i < 2; ++i) {
+        NativeMachine* m = i == 0 ? a : b;
+        wr(m, dma + 8, 1u << 3);
+        check(aspem_machine_advance(m, 5000000), "continue I2C DMA");
+        check(rd(m, dma + 0x1d0) == 0 && rd(m, dma + 0x1f0) == 0, "I2C DMA completed");
+        STMP3770I2CState* i2c = NULL;
+        for (unsigned j = 0; j < m->device_count; ++j)
+            if (m->devices[j]->base == 0x80058000)
+                i2c = STMP3770_I2C(m->devices[j]);
+        check(i2c != NULL, "I2C component instance");
+        for (unsigned j = 0; j < sizeof(frame) - 2; ++j)
+            check(i2c->bus.bytes[0x20 + j] == (i && j == 9 ? 0xab : frame[j + 2]),
+                  "independent exact EEPROM write after portable restore");
+    }
     aspem_machine_destroy(b);
     aspem_machine_destroy(a);
 }
@@ -408,6 +582,8 @@ int main(void) {
     test_soc_scheduler();
     test_memory_and_rtc_components();
     test_portable_device_components();
+    test_gpmi_portable_component();
+    test_dma_usb_lcd_continuation();
     puts("PASS: scheduler codec, rational phase, tie ordering, gate and powered-off deadlines");
     return 0;
 }

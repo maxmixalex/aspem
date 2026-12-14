@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 Low-Resolution Analog-to-Digital Converter (LRADC)
@@ -706,29 +707,35 @@ static void native_type_stmp3770_lradc_defaults(DeviceState* dev) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_lradc_state(DeviceState* target, const DeviceState* source) {
-    STMP3770LRADCState* dst = (STMP3770LRADCState*)target;
-    const STMP3770LRADCState* src = (const STMP3770LRADCState*)source;
-    dst->ctrl0 = src->ctrl0;
-    dst->ctrl1 = src->ctrl1;
-    dst->ctrl2 = src->ctrl2;
-    dst->ctrl3 = src->ctrl3;
-    dst->ctrl4 = src->ctrl4;
-    dst->status = src->status;
-    memcpy(dst->channel, src->channel, sizeof(dst->channel));
-    memcpy(dst->delay, src->delay, sizeof(dst->delay));
-    dst->debug0 = src->debug0;
-    dst->debug1 = src->debug1;
-    dst->conversion = src->conversion;
-    dst->version = src->version;
-    dst->battery_adc_code = src->battery_adc_code;
-    memcpy(dst->delay_running, src->delay_running, sizeof(dst->delay_running));
-    memcpy(dst->delay_loop_remaining, src->delay_loop_remaining, sizeof(dst->delay_loop_remaining));
-    memcpy(dst->delay_remaining_ns, src->delay_remaining_ns, sizeof(dst->delay_remaining_ns));
-    memcpy(dst->sample_count, src->sample_count, sizeof(dst->sample_count));
-    dst->touch_detect = src->touch_detect;
-    dst->analog_powered = src->analog_powered;
-    dst->discard_remaining = src->discard_remaining;
+static const NativeStateField lradc_state_fields[] = {
+    NS_WORD(STMP3770LRADCState, ctrl0),
+    NS_WORD(STMP3770LRADCState, ctrl1),
+    NS_WORD(STMP3770LRADCState, ctrl2),
+    NS_WORD(STMP3770LRADCState, ctrl3),
+    NS_WORD(STMP3770LRADCState, ctrl4),
+    NS_WORD(STMP3770LRADCState, status),
+    NS_WORD(STMP3770LRADCState, channel),
+    NS_WORD(STMP3770LRADCState, delay),
+    NS_WORD(STMP3770LRADCState, debug0),
+    NS_WORD(STMP3770LRADCState, debug1),
+    NS_WORD(STMP3770LRADCState, conversion),
+    NS_WORD(STMP3770LRADCState, version),
+    NS_WORD(STMP3770LRADCState, battery_adc_code),
+    NS_BYTE(STMP3770LRADCState, delay_running),
+    NS_BYTE(STMP3770LRADCState, delay_loop_remaining),
+    NS_BYTE(STMP3770LRADCState, sample_count),
+    NS_BYTE(STMP3770LRADCState, discard_remaining),
+    NS_LONG(STMP3770LRADCState, delay_remaining_ns),
+    NS_FLAG(STMP3770LRADCState, touch_detect),
+    NS_FLAG(STMP3770LRADCState, analog_powered),
+};
+static bool validate_lradc_state(const DeviceState* device) {
+    const STMP3770LRADCState* s = (const STMP3770LRADCState*)device;
+    if (s->discard_remaining > 3)
+        return false;
+    for (unsigned i = 0; i < ARRAY_SIZE(s->delay_running); ++i)
+        if (s->delay_running[i] > 1 || s->delay_remaining_ns[i] < 0)
+            return false;
     return true;
 }
 
@@ -741,5 +748,9 @@ const NativeDeviceType native_type_stmp3770_lradc = {
     .reset = lradc_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_lradc_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = lradc_state_fields,
+    .state_field_count = ARRAY_SIZE(lradc_state_fields),
+    .state_version = 1,
+    .validate_state = validate_lradc_state,
 };

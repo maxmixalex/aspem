@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 SPDIF Transmitter
@@ -358,19 +359,15 @@ static void spdif_realize(DeviceState* dev, Error** errp) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_spdif_state(DeviceState* target, const DeviceState* source) {
-    STMP3770SPDIFState* dst = (STMP3770SPDIFState*)target;
-    const STMP3770SPDIFState* src = (const STMP3770SPDIFState*)source;
-    dst->dma_channel = src->dma_channel;
-    dst->ctrl = src->ctrl;
-    dst->framectrl = src->framectrl;
-    dst->srr = src->srr;
-    memcpy(dst->fifo, src->fifo, sizeof(dst->fifo));
-    dst->fifo_count = src->fifo_count;
-    dst->converting = src->converting;
-    dst->end_xfer = src->end_xfer;
-    dst->dma_preq = src->dma_preq;
-    return true;
+static const NativeStateField spdif_state_fields[] = {
+    NS_WORD(STMP3770SPDIFState, ctrl),       NS_WORD(STMP3770SPDIFState, framectrl),
+    NS_WORD(STMP3770SPDIFState, srr),        NS_WORD(STMP3770SPDIFState, fifo),
+    NS_WORD(STMP3770SPDIFState, fifo_count), NS_FLAG(STMP3770SPDIFState, converting),
+    NS_FLAG(STMP3770SPDIFState, end_xfer),   NS_FLAG(STMP3770SPDIFState, dma_preq),
+};
+static bool validate_spdif_state(const DeviceState* device) {
+    const STMP3770SPDIFState* s = (const STMP3770SPDIFState*)device;
+    return s->fifo_count <= ARRAY_SIZE(s->fifo);
 }
 
 const NativeDeviceType native_type_stmp3770_spdif = {
@@ -382,5 +379,9 @@ const NativeDeviceType native_type_stmp3770_spdif = {
     .reset = spdif_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_spdif_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = spdif_state_fields,
+    .state_field_count = ARRAY_SIZE(spdif_state_fields),
+    .state_version = 1,
+    .validate_state = validate_spdif_state,
 };

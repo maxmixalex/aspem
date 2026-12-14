@@ -149,3 +149,38 @@ arbitration, TIMROT expiry, a staged PWM period/edge and an in-flight
 UART byte, with both SSP instances independently preserved.
 The component API is internal; no whole-machine snapshot file is
 exposed yet.
+
+## Complete peripheral component coverage (same model build)
+
+All 27 realized device instances now have internal state codecs. The
+25 fixed-field instances use ASPDEV; RTC retains its explicit ASPRTC
+component, and GPMI uses ASPDEV with two dynamic byte regions. The fixed
+field set now includes APBH/APBX DMA residue, loaded descriptors and
+pending continuation mask; I2C FIFO, gate delays, bus/EEPROM; LCDIF panel
+command/cursor and DDRAM; USB controller and PHY; PMU, LRADC, DIGCTL,
+DCP, OCOTP, UARTDBG, BCH, AUDIO ADC/DAC, SPDIF and DRI.
+
+GPMI's scalar fields are followed by its input-bank data and two
+length-prefixed byte regions (uint32 little-endian length, then bytes):
+controller-owned NAND storage and pending page buffer. Their sizes must
+match the destination allocations. Decode validates geometry, layout,
+NAND profile, backend presence, addressable wait state and byte-region
+lengths before copying anything. Pointers, timer contexts and callback
+registrations remain realized host state. Native fork shares the same
+field and region declarations. The machine-owned mutable block backend
+is separate from the controller's media cache; an enclosing full
+snapshot must restore both, along with machine signals, boot identity,
+serial capture, memory, CPU, scheduler and frontend metadata.
+
+The DMA continuation timers are allocated in each realized controller;
+their deadlines are encoded by the scheduler. The pending-channel mask
+is device state. Dispatch reentrancy guards and temporary transfer
+buffers are not persistent.
+
+The component tests restore independent SoCs: 25 fixed-field device
+instances, an actual frozen I2C DMA operation including EEPROM state,
+a partially consumed LCDIF DDRAM read, and the next USB high-speed
+microframe. A separate GPMI test saves a programmed NAND page and an
+unconfirmed page, rejects invalid geometry and media length, then
+commits and reads back the pending page through the guest interface.
+No whole-machine or cross-process snapshot file is exposed yet.

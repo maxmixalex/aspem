@@ -76,8 +76,9 @@ virtual USB cable control, and the precise execution-budget contract.
 Masked register conditions and CPU data watchpoints are available. Stock HID
 catalog and Program read/export/import use independent native forks.
 Bounded actual instruction capture is available in Agent and Qt. The native
-CPU/MMU, scheduler, RAM/DFLPT, RTC and shared device state codecs are implemented; portable full-state
-snapshots remain future work.
+CPU/MMU, scheduler, RAM/DFLPT and all 27 peripheral instance codecs are
+implemented, including GPMI media and page-buffer state. The machine-level
+container and portable full-state snapshots remain future work.
 
 ## Desktop integration
 

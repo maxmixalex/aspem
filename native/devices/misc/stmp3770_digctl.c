@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 Digital Control and On-Chip RAM (DIGCTL)
@@ -793,40 +794,41 @@ static void native_type_stmp3770_digctl_defaults(DeviceState* dev) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_digctl_state(DeviceState* target, const DeviceState* source) {
-    STMP3770DIGCTLState* dst = (STMP3770DIGCTLState*)target;
-    const STMP3770DIGCTLState* src = (const STMP3770DIGCTLState*)source;
-    dst->chip_id = src->chip_id;
-    dst->ctrl = src->ctrl;
-    dst->status = src->status;
-    dst->ramctrl = src->ramctrl;
-    dst->ramrepair = src->ramrepair;
-    dst->romctrl = src->romctrl;
-    dst->writeonce = src->writeonce;
-    dst->writeonce_written = src->writeonce_written;
-    dst->entropy = src->entropy;
-    dst->entropy_latched = src->entropy_latched;
-    dst->sjtagdbg = src->sjtagdbg;
-    dst->microseconds = src->microseconds;
-    dst->microseconds_base_ns = src->microseconds_base_ns;
-    dst->microseconds_phase_ns = src->microseconds_phase_ns;
-    dst->microseconds_gated = src->microseconds_gated;
-    dst->hclkcount = src->hclkcount;
-    dst->hclk_hz = src->hclk_hz;
-    dst->hclkcount_base_ns = src->hclkcount_base_ns;
-    dst->hclkcount_remainder = src->hclkcount_remainder;
-    dst->ocram_bist_csr = src->ocram_bist_csr;
-    memcpy(dst->ocram_status, src->ocram_status, sizeof(dst->ocram_status));
-    memcpy(dst->scratch, src->scratch, sizeof(dst->scratch));
-    dst->armcache = src->armcache;
-    dst->debug_trap_addr_low = src->debug_trap_addr_low;
-    dst->debug_trap_addr_high = src->debug_trap_addr_high;
-    dst->ahb_stats_select = src->ahb_stats_select;
-    memcpy(dst->ahb_l_active, src->ahb_l_active, sizeof(dst->ahb_l_active));
-    memcpy(dst->ahb_l_stalled, src->ahb_l_stalled, sizeof(dst->ahb_l_stalled));
-    memcpy(dst->ahb_l_data, src->ahb_l_data, sizeof(dst->ahb_l_data));
-    memcpy(dst->mpte_loc, src->mpte_loc, sizeof(dst->mpte_loc));
-    return true;
+static const NativeStateField digctl_state_fields[] = {
+    NS_WORD(STMP3770DIGCTLState, chip_id),
+    NS_WORD(STMP3770DIGCTLState, ctrl),
+    NS_WORD(STMP3770DIGCTLState, status),
+    NS_WORD(STMP3770DIGCTLState, ramctrl),
+    NS_WORD(STMP3770DIGCTLState, ramrepair),
+    NS_WORD(STMP3770DIGCTLState, romctrl),
+    NS_WORD(STMP3770DIGCTLState, writeonce),
+    NS_WORD(STMP3770DIGCTLState, entropy),
+    NS_WORD(STMP3770DIGCTLState, entropy_latched),
+    NS_WORD(STMP3770DIGCTLState, sjtagdbg),
+    NS_WORD(STMP3770DIGCTLState, microseconds),
+    NS_WORD(STMP3770DIGCTLState, microseconds_phase_ns),
+    NS_WORD(STMP3770DIGCTLState, hclkcount),
+    NS_WORD(STMP3770DIGCTLState, hclk_hz),
+    NS_WORD(STMP3770DIGCTLState, ocram_bist_csr),
+    NS_WORD(STMP3770DIGCTLState, ocram_status),
+    NS_WORD(STMP3770DIGCTLState, scratch),
+    NS_WORD(STMP3770DIGCTLState, armcache),
+    NS_WORD(STMP3770DIGCTLState, debug_trap_addr_low),
+    NS_WORD(STMP3770DIGCTLState, debug_trap_addr_high),
+    NS_WORD(STMP3770DIGCTLState, ahb_stats_select),
+    NS_WORD(STMP3770DIGCTLState, ahb_l_active),
+    NS_WORD(STMP3770DIGCTLState, ahb_l_stalled),
+    NS_WORD(STMP3770DIGCTLState, ahb_l_data),
+    NS_WORD(STMP3770DIGCTLState, mpte_loc),
+    NS_LONG(STMP3770DIGCTLState, microseconds_base_ns),
+    NS_LONG(STMP3770DIGCTLState, hclkcount_base_ns),
+    NS_LONG(STMP3770DIGCTLState, hclkcount_remainder),
+    NS_FLAG(STMP3770DIGCTLState, writeonce_written),
+    NS_FLAG(STMP3770DIGCTLState, microseconds_gated),
+};
+static bool validate_digctl_state(const DeviceState* device) {
+    const STMP3770DIGCTLState* s = (const STMP3770DIGCTLState*)device;
+    return s->microseconds_phase_ns < 1000 && s->hclkcount_remainder < NANOSECONDS_PER_SECOND;
 }
 
 const NativeDeviceType native_type_stmp3770_digctl = {
@@ -838,7 +840,11 @@ const NativeDeviceType native_type_stmp3770_digctl = {
     .reset = stmp3770_digctl_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_digctl_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = digctl_state_fields,
+    .state_field_count = ARRAY_SIZE(digctl_state_fields),
+    .state_version = 1,
+    .validate_state = validate_digctl_state,
 };
 
 void native_digctl_chip_id(STMP3770DIGCTLState* s, uint32_t chip_id) {

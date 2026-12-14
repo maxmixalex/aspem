@@ -9,6 +9,11 @@ typedef struct NativeStateField {
     NativeStateKind kind;
 } NativeStateField;
 
+typedef struct NativeStateBlob {
+    size_t pointer_offset;
+    size_t (*length)(const DeviceState*);
+} NativeStateBlob;
+
 /* Explicit guest-field declarations; no struct padding or pointer values
  * enter the wire format. Arrays encode their elements in index order.
  * Exact-width integer fields (including signed ones) use their bit pattern. */

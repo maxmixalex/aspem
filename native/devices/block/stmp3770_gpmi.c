@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_state.h"
 #include "aspem_platform.h"
 /*
  * STMP3770 GPMI (General Purpose Memory Interface) NAND controller
@@ -1905,81 +1906,135 @@ static void bch_init(Object* obj) {
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
+static const NativeStateField gpmi_state_fields[] = {
+    NS_WORD(STMP3770GPMIState, storage_layout),
+    NS_WORD(STMP3770GPMIState, page_size),
+    NS_WORD(STMP3770GPMIState, pages_per_block),
+    NS_WORD(STMP3770GPMIState, num_blocks),
+    NS_WORD(STMP3770GPMIState, oob_size),
+    NS_WORD(STMP3770GPMIState, block_size),
+    NS_WORD(STMP3770GPMIState, total_size),
+    NS_WORD(STMP3770GPMIState, ctrl0),
+    NS_WORD(STMP3770GPMIState, compare),
+    NS_WORD(STMP3770GPMIState, eccctrl),
+    NS_WORD(STMP3770GPMIState, ecccount),
+    NS_WORD(STMP3770GPMIState, payload),
+    NS_WORD(STMP3770GPMIState, auxiliary),
+    NS_WORD(STMP3770GPMIState, ctrl1),
+    NS_WORD(STMP3770GPMIState, timing0),
+    NS_WORD(STMP3770GPMIState, timing1),
+    NS_WORD(STMP3770GPMIState, timing2),
+    NS_WORD(STMP3770GPMIState, stat),
+    NS_WORD(STMP3770GPMIState, debug),
+    NS_WORD(STMP3770GPMIState, fifo),
+    NS_WORD(STMP3770GPMIState, fifo_count),
+    NS_WORD(STMP3770GPMIState, nand_state),
+    NS_WORD(STMP3770GPMIState, nand_addr),
+    NS_WORD(STMP3770GPMIState, nand_addr_cycles),
+    NS_WORD(STMP3770GPMIState, nand_column),
+    NS_WORD(STMP3770GPMIState, nand_page),
+    NS_WORD(STMP3770GPMIState, nand_block),
+    NS_WORD(STMP3770GPMIState, nand_row),
+    NS_WORD(STMP3770GPMIState, data_count),
+    NS_WORD(STMP3770GPMIState, data_ptr),
+    NS_WORD(STMP3770GPMIState, page_buf_size),
+    NS_WORD(STMP3770GPMIState, active_dma_channel),
+    NS_WORD(STMP3770GPMIState, gpmi_clk_hz),
+    NS_WORD(STMP3770GPMIState, wait[0].cs),
+    NS_WORD(STMP3770GPMIState, wait[0].dma_channel),
+    NS_WORD(STMP3770GPMIState, wait[1].cs),
+    NS_WORD(STMP3770GPMIState, wait[1].dma_channel),
+    NS_WORD(STMP3770GPMIState, wait[2].cs),
+    NS_WORD(STMP3770GPMIState, wait[2].dma_channel),
+    NS_WORD(STMP3770GPMIState, wait[3].cs),
+    NS_WORD(STMP3770GPMIState, wait[3].dma_channel),
+    NS_LONG(STMP3770GPMIState, storage_size),
+    NS_LONG(STMP3770GPMIState, storage_file_size),
+    NS_LONG(STMP3770GPMIState, wait_deadline_ns),
+    NS_LONG(STMP3770GPMIState, page_read_cnt),
+    NS_LONG(STMP3770GPMIState, page_write_cnt),
+    NS_LONG(STMP3770GPMIState, block_erase_cnt),
+    NS_LONG(STMP3770GPMIState, ecc_complete_cnt),
+    NS_BYTE(STMP3770GPMIState, data_fifo),
+    NS_BYTE(STMP3770GPMIState, nand_cmd),
+    NS_BYTE(STMP3770GPMIState, nand_status),
+    NS_BYTE(STMP3770GPMIState, ready_state),
+    NS_FLAG(STMP3770GPMIState, single_chip_profile),
+    NS_FLAG(STMP3770GPMIState, hynix_profile),
+    NS_FLAG(STMP3770GPMIState, physical_ecc4),
+    NS_FLAG(STMP3770GPMIState, write_cmd_sent),
+    NS_FLAG(STMP3770GPMIState, data_dir_write),
+    NS_FLAG(STMP3770GPMIState, ecc_program),
+    NS_FLAG(STMP3770GPMIState, ecc_program_unsupported),
+    NS_FLAG(STMP3770GPMIState, wait[0].pending),
+    NS_FLAG(STMP3770GPMIState, wait[0].timeout),
+    NS_FLAG(STMP3770GPMIState, wait[0].dma_blocked),
+    NS_FLAG(STMP3770GPMIState, wait[1].pending),
+    NS_FLAG(STMP3770GPMIState, wait[1].timeout),
+    NS_FLAG(STMP3770GPMIState, wait[1].dma_blocked),
+    NS_FLAG(STMP3770GPMIState, wait[2].pending),
+    NS_FLAG(STMP3770GPMIState, wait[2].timeout),
+    NS_FLAG(STMP3770GPMIState, wait[2].dma_blocked),
+    NS_FLAG(STMP3770GPMIState, wait[3].pending),
+    NS_FLAG(STMP3770GPMIState, wait[3].timeout),
+    NS_FLAG(STMP3770GPMIState, wait[3].dma_blocked),
+};
+
+static size_t gpmi_state_storage_size(const DeviceState* device) {
+    return (size_t)((const STMP3770GPMIState*)device)->storage_size;
+}
+static size_t gpmi_state_page_size(const DeviceState* device) {
+    return ((const STMP3770GPMIState*)device)->page_buf_size;
+}
+static const NativeStateBlob gpmi_state_blobs[] = {
+    {offsetof(STMP3770GPMIState, storage), gpmi_state_storage_size},
+    {offsetof(STMP3770GPMIState, page_buf), gpmi_state_page_size},
+};
+
+static bool validate_gpmi_state(const DeviceState* device) {
+    const STMP3770GPMIState* s = (const STMP3770GPMIState*)device;
+    if ((unsigned)s->nand_state > NAND_STATE_WAIT_READY || s->fifo_count > ARRAY_SIZE(s->fifo) ||
+        s->active_dma_channel < -1 || s->active_dma_channel >= STMP3770_GPMI_NUM_CS)
+        return false;
+    for (unsigned i = 0; i < STMP3770_GPMI_NUM_CS; ++i) {
+        if (s->ready_state[i] > 1 || s->wait[i].cs >= STMP3770_GPMI_NUM_CS ||
+            s->wait[i].dma_channel < -1 || s->wait[i].dma_channel >= STMP3770_DMA_NUM_CHANNELS ||
+            s->wait_deadline_ns[i] < 0)
+            return false;
+    }
+    return true;
+}
+static bool gpmi_state_compatible(const DeviceState* target, const DeviceState* decoded) {
+    const STMP3770GPMIState* a = (const STMP3770GPMIState*)target;
+    const STMP3770GPMIState* b = (const STMP3770GPMIState*)decoded;
+    return a->storage_size == b->storage_size && a->page_buf_size == b->page_buf_size &&
+           a->storage_layout == b->storage_layout &&
+           a->single_chip_profile == b->single_chip_profile &&
+           a->hynix_profile == b->hynix_profile && a->physical_ecc4 == b->physical_ecc4 &&
+           a->page_size == b->page_size && a->pages_per_block == b->pages_per_block &&
+           a->num_blocks == b->num_blocks && a->oob_size == b->oob_size &&
+           a->block_size == b->block_size && a->total_size == b->total_size &&
+           (a->blk != NULL) == (b->storage_file_size != 0) &&
+           b->storage_file_size <=
+               b->storage_size + (b->storage_layout == GPMI_STORAGE_LAYOUT_APPENDED_OOB
+                                      ? sizeof(gpmi_appended_oob_magic)
+                                      : 0);
+}
+
+/* The mutable backend is a separate machine-level component. Fork still
+ * accepts the old normalized backend construction path with equal sizes. */
 static bool copy_gpmi_state(DeviceState* target, const DeviceState* source) {
     STMP3770GPMIState* dst = (STMP3770GPMIState*)target;
     const STMP3770GPMIState* src = (const STMP3770GPMIState*)source;
-    if (dst->storage_size != src->storage_size || dst->page_buf_size != src->page_buf_size ||
-        (dst->blk != NULL) != (src->blk != NULL))
-        return false;
-    dst->storage_size = src->storage_size;
-    dst->storage_file_size = src->storage_file_size;
-    dst->storage_layout = src->storage_layout;
-    dst->single_chip_profile = src->single_chip_profile;
-    dst->hynix_profile = src->hynix_profile;
-    dst->physical_ecc4 = src->physical_ecc4;
-    dst->page_size = src->page_size;
-    dst->pages_per_block = src->pages_per_block;
-    dst->num_blocks = src->num_blocks;
-    dst->oob_size = src->oob_size;
-    dst->block_size = src->block_size;
-    dst->total_size = src->total_size;
-    dst->ctrl0 = src->ctrl0;
-    dst->compare = src->compare;
-    dst->eccctrl = src->eccctrl;
-    dst->ecccount = src->ecccount;
-    dst->payload = src->payload;
-    dst->auxiliary = src->auxiliary;
-    dst->ctrl1 = src->ctrl1;
-    dst->timing0 = src->timing0;
-    dst->timing1 = src->timing1;
-    dst->timing2 = src->timing2;
-    dst->stat = src->stat;
-    dst->debug = src->debug;
-    memcpy(dst->fifo, src->fifo, sizeof(dst->fifo));
-    dst->fifo_count = src->fifo_count;
-    memcpy(dst->data_fifo, src->data_fifo, sizeof(dst->data_fifo));
-    dst->write_cmd_sent = src->write_cmd_sent;
-    dst->nand_state = src->nand_state;
-    dst->nand_cmd = src->nand_cmd;
-    dst->nand_status = src->nand_status;
-    dst->nand_addr = src->nand_addr;
-    dst->nand_addr_cycles = src->nand_addr_cycles;
-    dst->nand_column = src->nand_column;
-    dst->nand_page = src->nand_page;
-    dst->nand_block = src->nand_block;
-    dst->nand_row = src->nand_row;
-    dst->data_count = src->data_count;
-    dst->data_ptr = src->data_ptr;
-    dst->data_dir_write = src->data_dir_write;
-    dst->ecc_program = src->ecc_program;
-    dst->ecc_program_unsupported = src->ecc_program_unsupported;
-    dst->page_buf_size = src->page_buf_size;
-    dst->dma_channel_base = src->dma_channel_base;
-    dst->active_dma_channel = src->active_dma_channel;
-    dst->gpmi_clk_hz = src->gpmi_clk_hz;
-    memcpy(dst->ready_state, src->ready_state, sizeof(dst->ready_state));
-    memcpy(dst->wait, src->wait, sizeof(dst->wait));
-    memcpy(dst->wait_deadline_ns, src->wait_deadline_ns, sizeof(dst->wait_deadline_ns));
-    dst->page_read_cnt = src->page_read_cnt;
-    dst->page_write_cnt = src->page_write_cnt;
-    dst->block_erase_cnt = src->block_erase_cnt;
-    dst->ecc_complete_cnt = src->ecc_complete_cnt;
-    memcpy(dst->storage, src->storage, (size_t)src->storage_size);
-    memcpy(dst->page_buf, src->page_buf, src->page_buf_size);
-    return true;
+    return (dst->blk != NULL) == (src->blk != NULL) && native_device_copy_fields(target, source);
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
-static bool copy_bch_state(DeviceState* target, const DeviceState* source) {
-    STMP3770BCHState* dst = (STMP3770BCHState*)target;
-    const STMP3770BCHState* src = (const STMP3770BCHState*)source;
-    dst->ctrl = src->ctrl;
-    dst->status0 = src->status0;
-    dst->status1 = src->status1;
-    dst->debug0 = src->debug0;
-    dst->hclk_hz = src->hclk_hz;
-    return true;
-}
+static const NativeStateField bch_state_fields[] = {
+    NS_WORD(STMP3770BCHState, ctrl),    NS_WORD(STMP3770BCHState, status0),
+    NS_WORD(STMP3770BCHState, status1), NS_WORD(STMP3770BCHState, debug0),
+    NS_WORD(STMP3770BCHState, hclk_hz),
+};
 
 const NativeDeviceType native_type_stmp3770_gpmi = {
     .name = TYPE_STMP3770_GPMI,
@@ -1991,6 +2046,13 @@ const NativeDeviceType native_type_stmp3770_gpmi = {
     .finalize = NULL,
     .unrealize = gpmi_unrealize,
     .copy_state = copy_gpmi_state,
+    .state_fields = gpmi_state_fields,
+    .state_field_count = ARRAY_SIZE(gpmi_state_fields),
+    .state_version = 1,
+    .validate_state = validate_gpmi_state,
+    .state_blobs = gpmi_state_blobs,
+    .state_blob_count = ARRAY_SIZE(gpmi_state_blobs),
+    .state_compatible = gpmi_state_compatible,
 };
 
 const NativeDeviceType native_type_stmp3770_bch = {
@@ -2002,5 +2064,8 @@ const NativeDeviceType native_type_stmp3770_bch = {
     .reset = bch_reset,
     .finalize = NULL,
     .unrealize = NULL,
-    .copy_state = copy_bch_state,
+    .copy_state = native_device_copy_fields,
+    .state_fields = bch_state_fields,
+    .state_field_count = ARRAY_SIZE(bch_state_fields),
+    .state_version = 1,
 };
