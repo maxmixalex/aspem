@@ -543,3 +543,43 @@ async def test_cyclic_dma_chain_remains_schedulable(machine, base):
     await machine.writel(base + 4, 1 << 16)
     await machine.clock_step(5000)
     assert await machine.readl(cur) == await machine.readl(nxt) == await machine.readl(sema) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reuse_address", [False, True])
+async def test_gpmi_old_wait_does_not_block_reused_dma_channel(machine, reuse_address):
+    """The old WAIT_FOR_READY's END is not a new descriptor's END."""
+    cur, nxt, sema = (APBH_BASE + offset for offset in (0x200, 0x210, 0x240))
+    first = SRAM_BASE + 0x6600
+    new = first if reuse_address else first + 0x40
+    await machine.writel(CLKCTRL_BASE + 0x80, 1)
+    await machine.writel(GPMI_BASE, 0)
+    await machine.writel(APBH_BASE + 8, 0xC0000000)
+    await machine.set_irq_in("/machine/soc/gpmi", "rdy-busy", 0, 0)
+    await write_descriptor(
+        machine,
+        first,
+        0,
+        DMA_ONE_PIO_WORD | DMA_WAIT4ENDCMD | DMA_NANDWAIT4READY | DMA_SEMAPHORE | DMA_IRQONCMPLT,
+        0,
+        (3 << 24) | (1 << 23),
+    )
+    await machine.writel(nxt, first)
+    await machine.writel(sema, 1)
+    assert await machine.readl(sema) == 1 << 16
+    await machine.writel(APBH_BASE + 4, 1 << 20)
+    assert await machine.readl(sema) == 0
+    # This descriptor does not start a GPMI WAIT operation. It must not
+    # attach itself to the previous command merely because CH4 matches.
+    await write_descriptor(machine, new, 0, DMA_WAIT4ENDCMD | DMA_SEMAPHORE | DMA_IRQONCMPLT, 0)
+    await machine.writel(nxt, new)
+    await machine.writel(sema, 1)
+    assert await machine.readl(cur) == new
+    assert await machine.readl(sema) == 0
+    assert await machine.readl(APBH_BASE + 0x10) & (1 << 4)
+    await machine.writel(APBH_BASE + 0x18, 1 << 4)
+    await machine.set_irq_in("/machine/soc/gpmi", "rdy-busy", 0, 1)
+    await machine.clock_step(1000)
+    assert await machine.readl(cur) == new
+    assert await machine.readl(sema) == 0
+    assert not (await machine.readl(APBH_BASE + 0x10)) & (1 << 4)

@@ -1046,3 +1046,42 @@ cover 600-descriptor chains, cyclic non-decrementing chains, progress of
 a second channel, termination by changing the next descriptor, and reset
 while a continuation is pending. The prior peripheral/DMA tests remain
 passing. No new private original-firmware validation is claimed.
+
+## GPMI WAIT_FOR_READY clock and transaction lifetime (2026-12-14)
+
+STMP3770 data sheet v1.04, Table 603 (p. 412) defines the
+DEVICE_BUSY_TIMEOUT in groups of 4096 GPMI_CLK cycles:
+https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+
+Each GPMI wait now uses a one-shot input-cycle counter with fractional
+phase, preserving remaining cycles across local/source gate and clock
+rate changes. Zero timeout retains the existing no-expiry behavior.
+A ready input observed while gated completes only when clock operation
+resumes. For 8192 cycles, after 100020 ns at 24 MHz, 5791.52 cycles
+remain; the corresponding expiry at 12 MHz is 482627 ns after ungate.
+Local SFTRST cancels controller waits and resets controller registers,
+without resetting the external NAND's command/page-buffer state or
+forcing its ready input. Whole-machine reset retains the existing
+external NAND initialization behavior.
+
+A DMA descriptor generation is incremented on successful load and
+channel reset. GPMI associates the descriptor generation with a wait
+and checks ownership before blocking or delivering END. A reloaded
+channel (including reuse of the same descriptor address) no longer
+consumes an old completion. WAIT_FOR_READY does not mutate the
+external NAND command state; only the matching second-stage command
+is treated as confirmation, and a NAND RESET can abandon a prepared
+program. DMA/GPMI component schemas are version 2; the scheduler
+retains the new counter phases and device state retains generation
+tokens. The GPMI codec also now accepts the actual 64-byte DATA FIFO
+capacity rather than the old 16-word compatibility array size.
+
+Six added contracts cover clock gating/rate change, reset, descriptor
+reuse and NAND/controller command separation. A native fork completes
+one branch on Ready and the other at the exact retained timeout.
+The native portable component regression restores all 64 DATA bytes.
+These are functional controller-clock and transaction semantics, not
+a full asynchronous NAND-array model. Chip read/program/erase still
+complete synchronously; implementing independent NAND operation
+latencies (e.g. H27U1G8F2B Rev 1.2, Table 11) remains a priority.
+No new physical-timing or private original-firmware claim is made.

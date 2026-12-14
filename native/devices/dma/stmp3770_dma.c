@@ -161,6 +161,7 @@ static void stmp3770_dma_update_all_irqs(STMP3770DMAState* s) {
 static void stmp3770_dma_reset_channel(STMP3770DMAState* s, int ch_idx) {
     STMP3770DMAChannel* ch = &s->ch[ch_idx];
 
+    ++ch->generation;
     ch->curcmdar = 0;
     ch->nxtcmdar = 0;
     ch->next_valid = false;
@@ -304,6 +305,7 @@ static bool stmp3770_dma_load_command(STMP3770DMAState* s, int ch_idx) {
         s->nand_owner = ch_idx;
 
     /* Reflect loaded command in visible registers */
+    ++ch->generation;
     ch->curcmdar = addr;
     ch->cmd = ch->loaded_cmd;
     ch->bar = ch->loaded_bar;
@@ -1099,34 +1101,42 @@ static const NativeStateField dma_state_fields[] = {
     NS_WORD(STMP3770DMAState, ch[7].num_pio_words),
     NS_WORD(STMP3770DMAState, ch[7].transfer_count),
     NS_WORD(STMP3770DMAState, ch[7].transfer_offset),
+    NS_LONG(STMP3770DMAState, ch[0].generation),
     NS_FLAG(STMP3770DMAState, ch[0].next_valid),
     NS_FLAG(STMP3770DMAState, ch[0].wait4endcmd_pending),
     NS_FLAG(STMP3770DMAState, ch[0].wait4endcmd_completion),
     NS_FLAG(STMP3770DMAState, ch[0].transfer_pending),
+    NS_LONG(STMP3770DMAState, ch[1].generation),
     NS_FLAG(STMP3770DMAState, ch[1].next_valid),
     NS_FLAG(STMP3770DMAState, ch[1].wait4endcmd_pending),
     NS_FLAG(STMP3770DMAState, ch[1].wait4endcmd_completion),
     NS_FLAG(STMP3770DMAState, ch[1].transfer_pending),
+    NS_LONG(STMP3770DMAState, ch[2].generation),
     NS_FLAG(STMP3770DMAState, ch[2].next_valid),
     NS_FLAG(STMP3770DMAState, ch[2].wait4endcmd_pending),
     NS_FLAG(STMP3770DMAState, ch[2].wait4endcmd_completion),
     NS_FLAG(STMP3770DMAState, ch[2].transfer_pending),
+    NS_LONG(STMP3770DMAState, ch[3].generation),
     NS_FLAG(STMP3770DMAState, ch[3].next_valid),
     NS_FLAG(STMP3770DMAState, ch[3].wait4endcmd_pending),
     NS_FLAG(STMP3770DMAState, ch[3].wait4endcmd_completion),
     NS_FLAG(STMP3770DMAState, ch[3].transfer_pending),
+    NS_LONG(STMP3770DMAState, ch[4].generation),
     NS_FLAG(STMP3770DMAState, ch[4].next_valid),
     NS_FLAG(STMP3770DMAState, ch[4].wait4endcmd_pending),
     NS_FLAG(STMP3770DMAState, ch[4].wait4endcmd_completion),
     NS_FLAG(STMP3770DMAState, ch[4].transfer_pending),
+    NS_LONG(STMP3770DMAState, ch[5].generation),
     NS_FLAG(STMP3770DMAState, ch[5].next_valid),
     NS_FLAG(STMP3770DMAState, ch[5].wait4endcmd_pending),
     NS_FLAG(STMP3770DMAState, ch[5].wait4endcmd_completion),
     NS_FLAG(STMP3770DMAState, ch[5].transfer_pending),
+    NS_LONG(STMP3770DMAState, ch[6].generation),
     NS_FLAG(STMP3770DMAState, ch[6].next_valid),
     NS_FLAG(STMP3770DMAState, ch[6].wait4endcmd_pending),
     NS_FLAG(STMP3770DMAState, ch[6].wait4endcmd_completion),
     NS_FLAG(STMP3770DMAState, ch[6].transfer_pending),
+    NS_LONG(STMP3770DMAState, ch[7].generation),
     NS_FLAG(STMP3770DMAState, ch[7].next_valid),
     NS_FLAG(STMP3770DMAState, ch[7].wait4endcmd_pending),
     NS_FLAG(STMP3770DMAState, ch[7].wait4endcmd_completion),
@@ -1162,7 +1172,7 @@ const NativeDeviceType native_type_stmp3770_apbh_dma = {
     .copy_state = native_device_copy_fields,
     .state_fields = dma_state_fields,
     .state_field_count = ARRAY_SIZE(dma_state_fields),
-    .state_version = 1,
+    .state_version = 2,
     .validate_state = validate_dma_state,
 };
 
@@ -1182,6 +1192,6 @@ const NativeDeviceType native_type_stmp3770_apbx_dma = {
     .copy_state = native_device_copy_fields,
     .state_fields = dma_state_fields,
     .state_field_count = ARRAY_SIZE(dma_state_fields),
-    .state_version = 1,
+    .state_version = 2,
     .validate_state = validate_dma_state,
 };

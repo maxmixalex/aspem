@@ -163,3 +163,31 @@ async def test_nand_requires_erase_and_persists_data_and_oob(tmp_path: Path) -> 
         assert await status(machine) == b"\xc0"
         assert machine.nand_read((0) * PAGE_BYTES, PAGE_BYTES) == fresh
         assert machine.nand_read((BLOCK_PAGES) * PAGE_BYTES, PAGE_BYTES) == neighbor
+
+
+@pytest.mark.asyncio
+async def test_nand_controller_wait_and_reset_are_distinct():
+    async with with_machine(["-global", "stmp3770-gpmi.nand-profile=h27u1g8f2b-cs0"]) as machine:
+        await machine.writel(0x80040080, 1)
+        await machine.writel(GPMI, BYTE)
+        # Waiting for the already-ready pin is a controller operation.
+        # It cannot discard the external NAND program command.
+        await send(machine, b"\x80\x00\x00\x01\x00", 1)
+        await send(machine, b"\x25", 0)
+        await machine.writel(GPMI, RUN | BYTE | (3 << 24))
+        await send(machine, b"\x10", 1)
+        assert await page_byte(machine, 1) == b"\x25"
+        # An explicit NAND RESET must cancel a prepared program rather
+        # than being swallowed by the "awaiting confirm" state.
+        await send(machine, b"\x80\x00\x00\x02\x00", 1)
+        await send(machine, b"\x12", 0)
+        await send(machine, b"\xff", 1)
+        await send(machine, b"\x10", 1)
+        assert await page_byte(machine, 2) == b"\xff"
+        # GPMI local reset must not itself erase or reset the external chip.
+        await send(machine, b"\x80\x00\x00\x03\x00", 1)
+        await send(machine, b"\x39", 0)
+        await machine.writel(GPMI + 4, 1 << 31)
+        await machine.writel(GPMI, BYTE)
+        await send(machine, b"\x10", 1)
+        assert await page_byte(machine, 3) == b"\x39"

@@ -124,40 +124,41 @@ static void gpmi_update_busy(STMP3770GPMIState* s) {
     }
 }
 
+/* TIMING1 counts GPMI_CLK input cycles, in groups of 4096.
+ * Use the platform's phase-preserving timer, not a fixed ns deadline.
+ * A local or source clock gate pauses the remaining input cycles. */
+static uint32_t gpmi_wait_clock(const STMP3770GPMIState* s) {
+    return (s->ctrl0 & (GPMI_CTRL0_SFTRST | GPMI_CTRL0_CLKGATE)) ? 0 : s->gpmi_clk_hz;
+}
 static void gpmi_cancel_wait_timer(STMP3770GPMIState* s, unsigned int channel) {
-    if (channel >= STMP3770_GPMI_NUM_CS) {
+    if (channel < STMP3770_GPMI_NUM_CS && s->wait_timer[channel])
+        ptimer_stop(s->wait_timer[channel]);
+}
+static void gpmi_schedule_wait_timer(STMP3770GPMIState* s, unsigned int channel) {
+    if (channel >= STMP3770_GPMI_NUM_CS || !s->wait[channel].pending)
         return;
-    }
-
-    if (s->wait_timer[channel]) {
-        timer_del(s->wait_timer[channel]);
-    }
-    s->wait_deadline_ns[channel] = 0;
+    ptimer_state* timer = s->wait_timer[channel];
+    uint32_t cycles = (s->timing1 >> 16) * 4096u;
+    ptimer_transaction_begin(timer);
+    ptimer_stop(timer);
+    ptimer_set_freq(timer, gpmi_wait_clock(s));
+    ptimer_set_limit(timer, cycles, 1);
+    if (cycles)
+        ptimer_run(timer, 1);
+    ptimer_transaction_commit(timer);
+}
+static void gpmi_retime_waits(STMP3770GPMIState* s) {
+    for (unsigned i = 0; i < STMP3770_GPMI_NUM_CS; ++i)
+        if (s->wait[i].pending)
+            ptimer_set_freq(s->wait_timer[i], gpmi_wait_clock(s));
 }
 
-static void gpmi_schedule_wait_timer(STMP3770GPMIState* s, unsigned int channel) {
-    uint32_t timeout_cycles;
-    uint64_t timeout_ns;
-
-    if (channel >= STMP3770_GPMI_NUM_CS || !s->wait[channel].pending) {
-        return;
-    }
-
-    gpmi_cancel_wait_timer(s, channel);
-
-    timeout_cycles = s->timing1 >> 16;
-    if (timeout_cycles == 0 || s->gpmi_clk_hz == 0) {
-        return;
-    }
-
-    timeout_ns = (uint64_t)timeout_cycles * 4096ULL * 1000000000ULL;
-    timeout_ns = (timeout_ns + s->gpmi_clk_hz - 1) / s->gpmi_clk_hz;
-    if (timeout_ns == 0) {
-        timeout_ns = 1;
-    }
-
-    s->wait_deadline_ns[channel] = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + timeout_ns;
-    timer_mod(s->wait_timer[channel], s->wait_deadline_ns[channel]);
+/* Only the descriptor which initiated WAIT_FOR_READY can consume its
+ * eventual END. Reset/reload invalidates that association even if the
+ * new descriptor happens to occupy the same guest address. */
+static bool gpmi_wait_owns_dma(const STMP3770GPMIState* s, const STMP3770GPMIWaitState* w, int ch) {
+    return s->dma && ch >= 0 && ch < STMP3770_DMA_NUM_CHANNELS && w->dma_channel == ch &&
+           w->dma_generation == s->dma->ch[ch].generation;
 }
 
 static void gpmi_complete_wait_for_ready(STMP3770GPMIState* s, unsigned int channel, bool timeout) {
@@ -180,7 +181,7 @@ static void gpmi_complete_wait_for_ready(STMP3770GPMIState* s, unsigned int chan
     wait->pending = false;
     wait->timeout = timeout;
     gpmi_cancel_wait_timer(s, channel);
-    s->nand_state = NAND_STATE_IDLE;
+    /* Controller WAIT is independent of the external NAND protocol. */
     s->ctrl0 &= ~GPMI_CTRL0_RUN;
 
     if (timeout) {
@@ -199,17 +200,18 @@ static void gpmi_complete_wait_for_ready(STMP3770GPMIState* s, unsigned int chan
     gpmi_update_busy(s);
     gpmi_update_irq(s);
 
-    if (wait->dma_blocked && dma_channel >= 0 && s->dma) {
-        wait->dma_blocked = false;
-        wait->dma_channel = -1;
+    bool signal_dma = wait->dma_blocked && gpmi_wait_owns_dma(s, wait, dma_channel);
+    wait->dma_blocked = false;
+    wait->dma_channel = -1;
+    wait->dma_generation = 0;
+    if (signal_dma)
         stmp3770_dma_complete_channel_command(s->dma, dma_channel);
-    }
 }
 
 static void gpmi_check_wait_ready(STMP3770GPMIState* s, unsigned int cs) {
     unsigned int channel;
 
-    if (!gpmi_ready_active(s, cs)) {
+    if (!gpmi_wait_clock(s) || !gpmi_ready_active(s, cs)) {
         return;
     }
 
@@ -246,10 +248,11 @@ static void gpmi_start_wait_for_ready(STMP3770GPMIState* s, unsigned int cs, uns
     wait->cs = cs;
     wait->dma_channel =
         s->active_dma_channel >= 0 ? s->dma_channel_base + s->active_dma_channel : -1;
-    s->nand_state = NAND_STATE_WAIT_READY;
+    wait->dma_generation =
+        wait->dma_channel >= 0 && s->dma ? s->dma->ch[wait->dma_channel].generation : 0;
     gpmi_update_busy(s);
 
-    if (gpmi_ready_active(s, cs)) {
+    if (gpmi_wait_clock(s) && gpmi_ready_active(s, cs)) {
         gpmi_complete_wait_for_ready(s, channel, false);
         return;
     }
@@ -1083,8 +1086,9 @@ static void gpmi_handle_write_byte(STMP3770GPMIState* s, uint8_t byte) {
         if (!s->write_cmd_sent) {
             /* First byte on CLE is the command. */
             if (s->nand_state == NAND_STATE_CMD &&
-                (s->nand_cmd == NAND_CMD_READ_1ST || s->nand_cmd == NAND_CMD_PROGRAM_1ST ||
-                 s->nand_cmd == NAND_CMD_ERASE_1ST)) {
+                ((s->nand_cmd == NAND_CMD_READ_1ST && byte == NAND_CMD_READ_2ND) ||
+                 (s->nand_cmd == NAND_CMD_PROGRAM_1ST && byte == NAND_CMD_PROGRAM_2ND) ||
+                 (s->nand_cmd == NAND_CMD_ERASE_1ST && byte == NAND_CMD_ERASE_2ND))) {
                 gpmi_nand_second_command(s, byte);
             } else {
                 gpmi_nand_command(s, byte);
@@ -1310,6 +1314,8 @@ static uint64_t gpmi_read(void* opaque, hwaddr offset, unsigned size) {
     }
 }
 
+static void gpmi_controller_reset(STMP3770GPMIState* s);
+
 static void gpmi_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
     STMP3770GPMIState* s = STMP3770_GPMI(opaque);
     int sct = (offset >> 2) & 3;
@@ -1344,12 +1350,19 @@ static void gpmi_write(void* opaque, hwaddr offset, uint64_t value, unsigned siz
 
         s->ctrl0 = new_ctrl0;
 
-        /* Hardware ties CLKGATE to SFTRST */
+        /* Local reset cancels the controller's waits, not the DMA
+         * descriptor; software resets the DMA channel separately. */
         if (s->ctrl0 & GPMI_CTRL0_SFTRST) {
-            s->ctrl0 = GPMI_CTRL0_SFTRST | GPMI_CTRL0_CLKGATE;
-            gpmi_nand_reset_state(s);
-        } else {
-            s->ctrl0 &= ~GPMI_CTRL0_CLKGATE;
+            if (!(old_ctrl0 & GPMI_CTRL0_SFTRST))
+                gpmi_controller_reset(s);
+            else
+                s->ctrl0 = GPMI_CTRL0_SFTRST | GPMI_CTRL0_CLKGATE;
+            break;
+        }
+        if ((old_ctrl0 ^ s->ctrl0) & (GPMI_CTRL0_SFTRST | GPMI_CTRL0_CLKGATE)) {
+            gpmi_retime_waits(s);
+            for (unsigned cs = 0; cs < STMP3770_GPMI_NUM_CS; ++cs)
+                gpmi_check_wait_ready(s, cs);
         }
 
         /*
@@ -1437,8 +1450,7 @@ static bool gpmi_dma_pio_starts_command(uint32_t ctrl0) {
     return mode != GPMI_COMMAND_MODE_WRITE;
 }
 
-static void gpmi_reset(DeviceState* dev) {
-    STMP3770GPMIState* s = STMP3770_GPMI(dev);
+static void gpmi_controller_reset(STMP3770GPMIState* s) {
     unsigned int channel;
 
     s->ctrl0 = GPMI_CTRL0_SFTRST | GPMI_CTRL0_CLKGATE;
@@ -1454,27 +1466,32 @@ static void gpmi_reset(DeviceState* dev) {
     s->stat = GPMI_STAT_PRESENT | GPMI_STAT_FIFO_EMPTY;
     s->debug = 0;
     s->active_dma_channel = -1;
-    /* In the synchronous NAND model the chip is always ready; drive R/B#
-     * high so WAIT_FOR_READY completes immediately unless firmware explicitly
-     * clears it (e.g. via a NAND command that transitions to BUSY). */
-    memset(s->ready_state, 1, sizeof(s->ready_state));
+    s->write_cmd_sent = false;
     for (channel = 0; channel < STMP3770_GPMI_NUM_CS; channel++) {
         s->wait[channel].pending = false;
         s->wait[channel].timeout = false;
         s->wait[channel].dma_blocked = false;
         s->wait[channel].cs = channel;
         s->wait[channel].dma_channel = -1;
+        s->wait[channel].dma_generation = 0;
         gpmi_cancel_wait_timer(s, channel);
     }
     gpmi_fifo_clear(s);
-
-    gpmi_nand_reset_state(s);
     gpmi_update_ready_views(s);
     gpmi_update_busy(s);
     gpmi_update_irq(s);
 
     /* Progress counters are NOT reset on soft reset so they accumulate
      * across the entire QEMU session. */
+}
+
+static void gpmi_reset(DeviceState* dev) {
+    STMP3770GPMIState* s = STMP3770_GPMI(dev);
+    /* Machine reset initializes the abstract external NAND. A local
+     * GPMI SFTRST only resets the controller, not the chip. */
+    memset(s->ready_state, 1, sizeof(s->ready_state));
+    gpmi_nand_reset_state(s);
+    gpmi_controller_reset(s);
 }
 
 static void gpmi_init(Object* obj) {
@@ -1498,7 +1515,7 @@ static void gpmi_init(Object* obj) {
         s->wait_timer_ctx[channel].s = s;
         s->wait_timer_ctx[channel].channel = channel;
         s->wait_timer[channel] =
-            timer_new_ns(QEMU_CLOCK_VIRTUAL, gpmi_wait_timer_cb, &s->wait_timer_ctx[channel]);
+            ptimer_init(gpmi_wait_timer_cb, &s->wait_timer_ctx[channel], PTIMER_POLICY_LEGACY);
         s->wait[channel].dma_blocked = false;
         s->wait[channel].dma_channel = -1;
     }
@@ -1595,7 +1612,7 @@ static void gpmi_unrealize(DeviceState* dev) {
 
     for (channel = 0; channel < STMP3770_GPMI_NUM_CS; channel++) {
         gpmi_cancel_wait_timer(s, channel);
-        timer_free(s->wait_timer[channel]);
+        ptimer_free(s->wait_timer[channel]);
         s->wait_timer[channel] = NULL;
     }
 
@@ -1729,14 +1746,10 @@ static void stmp3770_gpmi_dma_completion_cb(STMP3770DMAState* dma, int channel, 
         return;
     }
 
-    if (s->wait[gpmi_channel].pending) {
-        s->wait[gpmi_channel].dma_blocked = true;
+    STMP3770GPMIWaitState* w = &s->wait[gpmi_channel];
+    if (w->pending && gpmi_wait_owns_dma(s, w, channel)) {
+        w->dma_blocked = true;
         return;
-    }
-
-    if (s->wait[gpmi_channel].dma_channel == channel) {
-        s->wait[gpmi_channel].dma_channel = -1;
-        s->wait[gpmi_channel].dma_blocked = false;
     }
 
     stmp3770_dma_complete_channel_command(dma, channel);
@@ -1771,14 +1784,10 @@ void stmp3770_bch_set_hclk_rate(void* opaque, uint32_t hclk_hz) {
 }
 
 void stmp3770_gpmi_set_gpmi_rate(STMP3770GPMIState* s, uint32_t gpmi_hz) {
-    unsigned int channel;
-
     s->gpmi_clk_hz = gpmi_hz;
-    for (channel = 0; channel < STMP3770_GPMI_NUM_CS; channel++) {
-        if (s->wait[channel].pending && s->wait_deadline_ns[channel] == 0) {
-            gpmi_schedule_wait_timer(s, channel);
-        }
-    }
+    gpmi_retime_waits(s);
+    for (unsigned cs = 0; cs < STMP3770_GPMI_NUM_CS; ++cs)
+        gpmi_check_wait_ready(s, cs);
 }
 
 /* BCH implementation */
@@ -1950,7 +1959,10 @@ static const NativeStateField gpmi_state_fields[] = {
     NS_WORD(STMP3770GPMIState, wait[3].dma_channel),
     NS_LONG(STMP3770GPMIState, storage_size),
     NS_LONG(STMP3770GPMIState, storage_file_size),
-    NS_LONG(STMP3770GPMIState, wait_deadline_ns),
+    NS_LONG(STMP3770GPMIState, wait[0].dma_generation),
+    NS_LONG(STMP3770GPMIState, wait[1].dma_generation),
+    NS_LONG(STMP3770GPMIState, wait[2].dma_generation),
+    NS_LONG(STMP3770GPMIState, wait[3].dma_generation),
     NS_LONG(STMP3770GPMIState, page_read_cnt),
     NS_LONG(STMP3770GPMIState, page_write_cnt),
     NS_LONG(STMP3770GPMIState, block_erase_cnt),
@@ -1993,13 +2005,14 @@ static const NativeStateBlob gpmi_state_blobs[] = {
 
 static bool validate_gpmi_state(const DeviceState* device) {
     const STMP3770GPMIState* s = (const STMP3770GPMIState*)device;
-    if ((unsigned)s->nand_state > NAND_STATE_WAIT_READY || s->fifo_count > ARRAY_SIZE(s->fifo) ||
-        s->active_dma_channel < -1 || s->active_dma_channel >= STMP3770_GPMI_NUM_CS)
+    if ((unsigned)s->nand_state > NAND_STATE_WAIT_READY ||
+        s->fifo_count > ARRAY_SIZE(s->data_fifo) || s->active_dma_channel < -1 ||
+        s->active_dma_channel >= STMP3770_GPMI_NUM_CS)
         return false;
     for (unsigned i = 0; i < STMP3770_GPMI_NUM_CS; ++i) {
         if (s->ready_state[i] > 1 || s->wait[i].cs >= STMP3770_GPMI_NUM_CS ||
             s->wait[i].dma_channel < -1 || s->wait[i].dma_channel >= STMP3770_DMA_NUM_CHANNELS ||
-            s->wait_deadline_ns[i] < 0)
+            (s->wait[i].dma_blocked && (!s->wait[i].pending || s->wait[i].dma_channel < 0)))
             return false;
     }
     return true;
@@ -2048,7 +2061,7 @@ const NativeDeviceType native_type_stmp3770_gpmi = {
     .copy_state = copy_gpmi_state,
     .state_fields = gpmi_state_fields,
     .state_field_count = ARRAY_SIZE(gpmi_state_fields),
-    .state_version = 1,
+    .state_version = 2,
     .validate_state = validate_gpmi_state,
     .state_blobs = gpmi_state_blobs,
     .state_blob_count = ARRAY_SIZE(gpmi_state_blobs),

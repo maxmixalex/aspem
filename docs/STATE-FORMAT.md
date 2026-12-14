@@ -184,3 +184,12 @@ microframe. A separate GPMI test saves a programmed NAND page and an
 unconfirmed page, rejects invalid geometry and media length, then
 commits and reads back the pending page through the guest interface.
 No whole-machine or cross-process snapshot file is exposed yet.
+## DMA/GPMI component schema v2
+
+DMA descriptors now include a 64-bit generation and GPMI wait records
+retain their associated DMA generation. The corresponding schemas
+are version 2. GPMI's four fixed-nanosecond wait deadlines have been
+replaced by cycle counters; the scheduler component contains their
+phase, remaining cycles and rate. The GPMI validator uses the actual
+64-byte DATA FIFO capacity. The new timer topology requires a matching
+realization; old component/scheduler combinations cannot be loaded.

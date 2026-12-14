@@ -346,6 +346,8 @@ static void test_gpmi_portable_component(void) {
     check(ga->storage[ga->page_size] == 0xff && ga->page_buf[0] == second[0],
           "second page awaiting program confirm");
 
+    for (unsigned i = 0; i < 64; ++i)
+        check(aspem_machine_write(a, 0x8000c0a0, 1, i), "fill GPMI FIFO");
     size_t size = native_device_state_size(a->gpmi);
     uint8_t* saved = malloc(size);
     check(size > ga->storage_size && saved, "GPMI media component buffer");
@@ -368,6 +370,12 @@ static void test_gpmi_portable_component(void) {
               !memcmp(gb->page_buf, ga->page_buf, ga->page_buf_size),
           "exact NAND media and pending page contents");
     free(saved);
+    for (unsigned i = 0; i < 64; ++i) {
+        uint32_t one = 0, two = 0;
+        check(aspem_machine_read(a, 0x8000c0a0, 1, &one) &&
+                  aspem_machine_read(b, 0x8000c0a0, 1, &two) && one == i && two == i,
+              "restore full 64-byte DATA FIFO");
+    }
     nand_command(a, 0x10);
     check(!memcmp(ga->storage + ga->page_size, second, sizeof(second)) &&
               gb->storage[gb->page_size] == 0xff,

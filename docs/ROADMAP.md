@@ -1,7 +1,7 @@
 # Aspem integration roadmap
 
-Current integration baseline: Aspem `fe2921b` plus complete peripheral
-component coverage and bounded DMA dispatch (2026-12-14). Historical Emu98 comparison:
+Current integration baseline: Aspem `e25ce14` plus GPMI cycle-counted
+WAIT_FOR_READY and DMA descriptor lifetimes (2026-12-14). Historical Emu98 comparison:
 `fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
@@ -202,6 +202,17 @@ including original firmware. Component coverage is not hardware
 fidelity coverage. Focus remaining hardware work on peripheral request,
 clock and termination semantics, and on representative original-system
 operation when the private matching input becomes available.
+
+## GPMI controller lifetime and clock checkpoint
+
+GPMI wait timeouts count active input cycles, preserving phase across
+gates and divider changes. DMA generations bind completion to the
+correct descriptor after reset/reload. Controller WAIT and SFTRST are
+separate from the external NAND command state, and the full DATA FIFO
+is portable. These are tested with independent Ready/timeout fork
+outcomes. Next model the NAND chip's own asynchronous read/program/
+erase/reset operations and their interaction with controller waits.
+Keep hardware and guest correctness ahead of new desktop features.
 
 ## First desktop checkpoint
 

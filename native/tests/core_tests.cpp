@@ -354,6 +354,60 @@ static void test_dma_deferred_completion_fork() {
     check(rd(m, cur) == first && rd(m, sema) == 0 && (rd(m, apbh + 0x10) & freeze),
           "original retires its preserved END");
 }
+static void test_gpmi_wait_clock_fork() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine a(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(a), "GPMI gated wait fixture");
+    const auto wr = [](AspemMachine* m, uint32_t addr, uint32_t value) {
+        check(aspem_machine_write(m, addr, 4, value), "GPMI wait register write");
+    };
+    const auto rd = [](AspemMachine* m, uint32_t addr) {
+        uint32_t value = 0;
+        check(aspem_machine_read(m, addr, 4, &value), "GPMI wait register read");
+        return value;
+    };
+    constexpr uint32_t gpmi = 0x8000c000, apbh = 0x80004000, clk = 0x80040080;
+    constexpr uint32_t wait = 0x6000, terminal = 0x6040;
+    auto* m = a.get();
+    wr(m, clk, 1);
+    wr(m, gpmi, 0);
+    check(aspem_machine_input(m, gpmi, "rdy-busy", 0, false), "external NAND busy");
+    wr(m, gpmi + 0x80, 2u << 16);
+    wr(m, apbh + 8, 0xc0000000);
+    wr(m, wait, terminal);
+    wr(m, wait + 4, 0x10a4);
+    wr(m, wait + 8, 0);
+    wr(m, wait + 12, (3u << 24) | (1u << 23) | (1u << 27));
+    wr(m, terminal, 0);
+    wr(m, terminal + 4, 0x48);
+    wr(m, terminal + 8, 0);
+    wr(m, apbh + 0x210, wait);
+    wr(m, apbh + 0x240, 1);
+    check(rd(m, apbh + 0x240) == 0x10000, "wait pending");
+    check(aspem_machine_advance(m, 100020), "partially elapsed input cycles");
+    wr(m, gpmi + 4, 1u << 30);
+    Machine b(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(b), "fork gated GPMI wait and descriptor lifetime");
+    for (auto* machine : {m, b.get()}) {
+        wr(machine, clk, 2);
+        check(aspem_machine_advance(machine, 1000000), "clock gated");
+        check(rd(machine, apbh + 0x240) == 0x10000, "gate retains credit");
+    }
+    check(aspem_machine_input(b.get(), gpmi, "rdy-busy", 0, true), "branch-specific ready input");
+    wr(b.get(), gpmi + 8, 1u << 30);
+    check(rd(b.get(), apbh + 0x200) == terminal && rd(b.get(), apbh + 0x240) == 0 &&
+              !(rd(b.get(), gpmi + 0x60) & (1u << 9)),
+          "branch completes on ready");
+    wr(m, gpmi + 8, 1u << 30);
+    check(aspem_machine_advance(m, 482626), "before retimed timeout");
+    check(rd(m, apbh + 0x240) == 0x10000, "source still pending before timeout");
+    check(aspem_machine_advance(m, 1), "timeout boundary");
+    check(rd(m, apbh + 0x200) == terminal && rd(m, apbh + 0x240) == 0 &&
+              (rd(m, gpmi + 0x60) & (1u << 9)),
+          "source retires on timeout");
+    check(aspem_machine_advance(b.get(), 1000000) && !(rd(b.get(), gpmi + 0x60) & (1u << 9)),
+          "old timer cancelled in branch");
+}
 static void test_dma_nand_lock_fork() {
     using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
     Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -1368,6 +1422,7 @@ int main() {
     test_icoll_arbitration_fork();
     test_dma_deferred_completion_fork();
     test_dma_nand_lock_fork();
+    test_gpmi_wait_clock_fork();
     test_rtc_copy_fork();
     test_rtc_seconds_power_fork();
     test_i2c_dma_request_fork();

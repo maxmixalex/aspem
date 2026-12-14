@@ -519,3 +519,70 @@ async def test_gpmi_run_word_length_xfer_count_contract(machine):
     assert (((half1 << 16) | half0) & 0xFFFFFFFF) == word, (
         f"GPMI READ must interpret XFER_COUNT as words whose width follows WORD_LENGTH: got 0x{word:x}"
     )
+
+
+@pytest.mark.asyncio
+async def test_gpmi_wait_timeout_preserves_clock_cycles(machine):
+    """A local clock gate and source divider change retain elapsed GPMI cycles."""
+    ctrl0 = (1 << 29) | (3 << 24) | (1 << 23) | (1 << 27)
+    await machine.writel(CLKCTRL_BASE + 0x80, 1)
+    await machine.writel(GPMI_BASE, 0)
+    await machine.set_irq_in("/machine/soc/gpmi", "rdy-busy", 0, 0)
+    await machine.writel(GPMI_BASE + 0x80, 2 << 16)
+    await machine.writel(GPMI_BASE, ctrl0)
+    # 8192 input cycles, of which 2400.48 elapse at 24 MHz.
+    await machine.clock_step(100_020)
+    await machine.writel(GPMI_BASE + 4, 1 << 30)
+    await machine.clock_step(1_000_000)
+    assert await machine.readl(GPMI_BASE) & (1 << 29)
+    assert await machine.readl(GPMI_BASE) & (1 << 30)
+    assert not (await machine.readl(GPMI_BASE + 0x60)) & (1 << 9)
+    await machine.writel(CLKCTRL_BASE + 0x80, 2)
+    await machine.writel(GPMI_BASE + 8, 1 << 30)
+    # 5791.52 cycles at 12 MHz, rounded up to a virtual ns.
+    await machine.clock_step(482_626)
+    assert await machine.readl(GPMI_BASE) & (1 << 29)
+    assert not (await machine.readl(GPMI_BASE + 0x60)) & (1 << 9)
+    await machine.clock_step(1)
+    assert not (await machine.readl(GPMI_BASE)) & (1 << 29)
+    assert await machine.readl(GPMI_BASE + 0x60) & (1 << 9)
+    assert await machine.readl(GPMI_BASE + 0xB0) & 0x101 == 0x101
+
+
+@pytest.mark.asyncio
+async def test_gpmi_ready_is_serviced_only_when_clock_resumes(machine):
+    await machine.writel(CLKCTRL_BASE + 0x80, 1)
+    await machine.writel(GPMI_BASE, 0)
+    await machine.set_irq_in("/machine/soc/gpmi", "rdy-busy", 0, 0)
+    await machine.writel(GPMI_BASE + 0x80, 1 << 16)
+    await machine.writel(GPMI_BASE, (1 << 29) | (3 << 24) | (1 << 23))
+    await machine.clock_step(50_000)
+    await machine.writel(CLKCTRL_BASE + 0x80, 0x80000001)
+    await machine.set_irq_in("/machine/soc/gpmi", "rdy-busy", 0, 1)
+    await machine.clock_step(500_000)
+    assert await machine.readl(GPMI_BASE) & (1 << 29)
+    assert not (await machine.readl(GPMI_BASE + 0x60)) & (1 << 9)
+    assert not (await machine.readl(GPMI_BASE + 0xC0)) & (1 << 24)
+    await machine.writel(CLKCTRL_BASE + 0x80, 1)
+    assert not (await machine.readl(GPMI_BASE)) & (1 << 29)
+    assert await machine.readl(GPMI_BASE + 0xC0) & (1 << 24)
+    await machine.clock_step(500_000)
+    assert not (await machine.readl(GPMI_BASE + 0x60)) & (1 << 9)
+
+
+@pytest.mark.asyncio
+async def test_gpmi_soft_reset_cancels_controller_wait(machine):
+    await machine.writel(CLKCTRL_BASE + 0x80, 1)
+    await machine.writel(GPMI_BASE, 0)
+    await machine.set_irq_in("/machine/soc/gpmi", "rdy-busy", 0, 0)
+    await machine.writel(GPMI_BASE + 0x80, 1 << 16)
+    await machine.writel(GPMI_BASE, (1 << 29) | (3 << 24) | (1 << 23))
+    await machine.clock_step(50_000)
+    await machine.writel(GPMI_BASE + 4, 1 << 31)
+    assert await machine.readl(GPMI_BASE) == 0xC0000000
+    assert await machine.readl(GPMI_BASE + 0x80) == 0
+    await machine.clock_step(500_000)
+    assert not (await machine.readl(GPMI_BASE + 0x60)) & (1 << 9)
+    assert not (await machine.readl(GPMI_BASE + 0xC0)) & ((1 << 24) | (1 << 7))
+    await machine.writel(GPMI_BASE + 8, 1 << 31)
+    assert await machine.readl(GPMI_BASE) == 1 << 30

@@ -198,6 +198,7 @@ typedef struct STMP3770GPMIWaitState {
     bool dma_blocked;
     unsigned int cs;
     int dma_channel;
+    uint64_t dma_generation;
 } STMP3770GPMIWaitState;
 
 typedef struct STMP3770GPMITimerCtx {
@@ -278,9 +279,8 @@ struct STMP3770GPMIState {
     uint32_t gpmi_clk_hz;
     uint8_t ready_state[STMP3770_GPMI_NUM_CS];
     STMP3770GPMIWaitState wait[STMP3770_GPMI_NUM_CS];
-    QEMUTimer* wait_timer[STMP3770_GPMI_NUM_CS];
+    ptimer_state* wait_timer[STMP3770_GPMI_NUM_CS];
     STMP3770GPMITimerCtx wait_timer_ctx[STMP3770_GPMI_NUM_CS];
-    int64_t wait_deadline_ns[STMP3770_GPMI_NUM_CS];
 
     /* BCH back-pointer for ECC completion IRQ/status */
     STMP3770BCHState* bch;

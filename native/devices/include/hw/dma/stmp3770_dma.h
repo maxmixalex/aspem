@@ -69,7 +69,8 @@ typedef struct STMP3770DMAChannel {
     uint32_t debug2;
 
     /* Internal state */
-    bool next_valid; /* Independent of the numeric next descriptor address. */
+    bool next_valid;     /* Independent of the numeric next descriptor address. */
+    uint64_t generation; /* Descriptor lifetime, invalidated by channel reset. */
     uint32_t loaded_nxtcmdar;
     uint32_t loaded_cmd;
     uint32_t loaded_bar;
