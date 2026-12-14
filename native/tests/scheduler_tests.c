@@ -583,6 +583,88 @@ static void test_audio_dma_fork(void) {
     aspem_machine_destroy(b);
     aspem_machine_destroy(a);
 }
+static void test_full_machine_snapshot(void) {
+    uint8_t seed[2048];
+    memset(seed, 0xff, sizeof(seed));
+    seed[100] = 0x42;
+    AspemMachineConfig config = {
+        .dram_bytes = 1024 * 1024,
+        .nand_profile = "h27u1g8f2b-cs0",
+        .nand_image = seed,
+        .nand_size = sizeof(seed),
+        .chip_id = 0x37b00002,
+    };
+    NativeMachine* a = aspem_machine_create(&config);
+    check(a != NULL, "snapshot with normalized NAND backend");
+    uint8_t rom[65536] = {0};
+    rom[0x20] = 0x58;
+    check(aspem_machine_attach_ocrom(a, rom, sizeof(rom)), "snapshot OCROM");
+    const uint8_t loop[] = {0x00, 0x00, 0xa0, 0xe3, 0x01, 0x00, 0x80, 0xe2, 0xfd, 0xff, 0xff, 0xea};
+    check(aspem_machine_load_sram(a, loop, sizeof(loop), 0) && aspem_machine_run(a, 21),
+          "snapshot live CPU");
+    a->dram[12345] = 0xa7;
+    check(aspem_machine_set_usb_connected(a, true) && aspem_machine_set_battery_adc(a, 2000),
+          "snapshot external input state");
+    wr(a, 0x8005c008, 0xc0000000);
+    /* Preserve media before and during a real pending page program. */
+    wr(a, 0x8000c000, 1u << 23);
+    const uint8_t payload[] = {0x15, 0x26, 0x37, 0x48};
+    nand_row(a, 0x80, 1);
+    nand_send(a, payload, sizeof(payload), 0);
+    nand_command(a, 0x10);
+    check(aspem_machine_advance(a, 74001), "partial NAND array operation");
+    const uint32_t uart = 0x8006c000;
+    wr(a, uart + 8, 0xc0000000);
+    wr(a, uart + 0x30, 0x00032c70);
+    wr(a, uart + 0x20, 0x00000381);
+    check(aspem_machine_write(a, uart + 0x60, 1, 0x53), "snapshot UART character");
+    check(aspem_machine_advance(a, 1000), "partial UART character");
+    wr(a, uart + 4, 1u << 30);
+    size_t size = aspem_machine_snapshot_size(a);
+    uint8_t* saved = malloc(size);
+    check(saved && size > a->nand.length, "full snapshot allocation");
+    check(!aspem_machine_snapshot_save(a, saved, size - 1), "snapshot refuses short destination");
+    check(aspem_machine_snapshot_save(a, saved, size), "encode all machine components");
+    check(aspem_machine_snapshot_restore(saved, size - 1) == NULL, "reject truncated machine");
+    uint8_t digest[32];
+    memcpy(digest, saved + 48, sizeof(digest));
+    NativeMachine* b = aspem_machine_snapshot_restore(saved, size);
+    check(b != NULL && b != a, "restore independently realized machine");
+    check(b->nand.length == a->nand.length && b->nand.data != a->nand.data &&
+              !memcmp(b->nand.data, a->nand.data, a->nand.length) && b->dram[12345] == 0xa7 &&
+              b->rom[0x20] == 0x58 && b->usb_connected,
+          "exact backend, RAM, ROM and cable state");
+    check(aspem_machine_snapshot_size(b) == size && aspem_machine_snapshot_save(b, saved, size) &&
+              !memcmp(saved + 48, digest, sizeof(digest)),
+          "canonical full snapshot roundtrip");
+    free(saved);
+    for (unsigned i = 0; i < 2; ++i) {
+        NativeMachine* m = i ? b : a;
+        wr(m, uart + 8, 1u << 30);
+        check(aspem_machine_advance(m, 2069), "before restored UART byte");
+        check(rd(m, uart + 0x70) & (1u << 24), "UART FIFO not early");
+        check(aspem_machine_advance(m, 1), "restored UART byte boundary");
+        check(rd(m, uart + 0x60) == 0x53, "restored UART byte readback");
+        check(aspem_machine_advance(m, 122928), "before restored NAND completion");
+        check(m->nand.data[2048] == 0xff, "backend unchanged before confirm completes");
+        check(aspem_machine_advance(m, 1), "NAND completes at preserved deadline");
+        check(!memcmp(m->nand.data + 2048, payload, sizeof(payload)),
+              "NAND backend receives actual programmed bytes");
+        uint8_t data[4];
+        check(aspem_machine_read_nand(m, 2048, data, sizeof(data)) &&
+                  !memcmp(data, payload, sizeof(data)),
+              "NAND controller copy agrees");
+        check(aspem_machine_run(m, 79), "continue restored CPU");
+        AspemArmState cpu;
+        aspem_machine_state(m, &cpu);
+        check(cpu.instructions == 100 && cpu.registers[0] == 50, "CPU continuation");
+    }
+    check(seed[100] == 0x42 && seed[0] == 0xff, "caller NAND input unchanged");
+    b->dram[12345] = 0;
+    check(a->dram[12345] == 0xa7, "independent machine state");
+    aspem_machine_destroy(b);
+    aspem_machine_destroy(a);
+}
 int main(void) {
     Fixture a, b;
     init(&a);
@@ -681,6 +763,7 @@ int main(void) {
     test_gpmi_portable_component();
     test_dma_usb_lcd_continuation();
     test_audio_dma_fork();
+    test_full_machine_snapshot();
     puts("PASS: scheduler codec, rational phase, tie ordering, gate and powered-off deadlines");
     return 0;
 }

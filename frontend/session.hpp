@@ -224,6 +224,40 @@ inline void write_new_file(const std::filesystem::path& path, std::span<const ui
         throw std::runtime_error("Output write failed; incomplete new file may remain");
 }
 
+// Bind the native machine image to the immutable launch inputs so a
+// resumed session retains the correct cold-restart baseline. The file
+// contains private guest RAM, ROM and NAND; never share it implicitly.
+inline constexpr std::string_view state_magic = "ASPFILE1";
+inline constexpr size_t state_header_size = 8 + 64;
+inline constexpr size_t max_state_size = 768ULL * 1024 * 1024 + state_header_size;
+
+inline void save_state(const AspemMachine* machine, const BootInputs& boot,
+                       const std::filesystem::path& path) {
+    const auto size = aspem_machine_snapshot_size(machine);
+    if (!size || size > max_state_size - state_header_size)
+        throw std::runtime_error("Cannot determine machine state size");
+    std::vector<uint8_t> bytes(state_header_size + size);
+    std::copy(state_magic.begin(), state_magic.end(), bytes.begin());
+    std::copy(boot.identity().begin(), boot.identity().end(), bytes.begin() + 8);
+    if (!aspem_machine_snapshot_save(machine, bytes.data() + state_header_size, size))
+        throw std::runtime_error("Cannot encode machine state");
+    write_new_file(path, bytes);
+}
+inline Machine restore_state(const BootInputs& boot, const std::filesystem::path& path) {
+    const auto bytes = read_image(path, max_state_size);
+    if (bytes.size() <= state_header_size ||
+        !std::equal(state_magic.begin(), state_magic.end(), bytes.begin()))
+        throw std::runtime_error("Invalid Aspem state file");
+    if (!std::equal(boot.identity().begin(), boot.identity().end(), bytes.begin() + 8))
+        throw std::runtime_error("State file does not match launch inputs");
+    Machine restored(aspem_machine_snapshot_restore(bytes.data() + state_header_size,
+                                                    bytes.size() - state_header_size),
+                     &aspem_machine_destroy);
+    if (!restored)
+        throw std::runtime_error("State file is corrupt or incompatible with this model");
+    return restored;
+}
+
 inline void export_nand(AspemMachine* machine, const std::filesystem::path& path) {
     const auto size = aspem_machine_nand_size(machine);
     std::vector<uint8_t> bytes(size);

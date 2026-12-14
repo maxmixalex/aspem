@@ -1,7 +1,7 @@
 # Aspem integration roadmap
 
-Current integration baseline: Aspem `3374fe5` plus USB packet-level
-dTD progress, retirement and endpoint lifetimes (2026-12-15). Historical Emu98 comparison:
+Current integration baseline: Aspem `e08e7ab` plus complete native
+state container, CLI portable state files, and UART character gating (2026-12-15). Historical Emu98 comparison:
 `fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
@@ -255,6 +255,21 @@ as a separate desktop feature. Continue USB clock/PHY and descriptor
 overlay fidelity, remaining peripheral completion semantics, and
 representative stock validation. The machine snapshot container
 remains open.
+
+## Native snapshot and gradual product integration
+
+The native full-machine state container now includes the CPU, RAM,
+all peripheral instances, scheduler, machine latches and exact
+mutable NAND backend. CLI --save-state and --restore-state use an
+immutable launch identity envelope; resumed execution budgets are
+relative to the restored state. The file is private and uncompressed,
+with SHA-256 corruption detection. Keep session metadata and GUI
+input-state coordination separate from guest machine state.
+
+UARTAPP preserves the remaining character delay across local clock
+gating and transmitter disable. Continue hardware correctness work,
+but resume useful CLI/Agent and Qt functionality in parallel. Do not
+introduce generalized skins or unrelated infrastructure.
 
 ## First desktop checkpoint
 

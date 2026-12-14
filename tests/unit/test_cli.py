@@ -288,3 +288,44 @@ def test_export_refuses_links_without_touching_target(cli: Path, tmp_path: Path)
     assert invoke(cli, "--sram", image, "1", "--frame", frame).returncode == 0
     if os.name == "posix":
         assert frame.stat().st_mode & 0o077 == 0
+
+
+def test_cli_portable_state_continuation(cli: Path, tmp_path: Path) -> None:
+    image = tmp_path / "counter.bin"
+    program = bytes.fromhex("0000a0e3010080e2fdffffea")
+    image.write_bytes(program)
+    statefile = tmp_path / "counter.aspstate"
+    first = invoke(
+        cli, "--sram", image, "101", "--usb", "50:on", "--save-state", statefile, "--json"
+    )
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert statefile.is_file()
+    with statefile.open("rb") as f:
+        header = f.read(152)
+    assert header[:8] == b"ASPFILE1"
+    assert header[72:80] == b"ASPSNAP\0"
+    resumed = invoke(cli, "--sram", image, "99", "--restore-state", statefile, "--json")
+    direct = invoke(cli, "--sram", image, "200", "--usb", "50:on", "--json")
+    assert resumed.returncode == direct.returncode == 0, resumed.stdout + resumed.stderr
+    a, b = json.loads(resumed.stdout), json.loads(direct.stdout)
+    assert a["completed_slots"] == 99
+    for key in ("cpu", "activity", "virtual_time_ns", "serial", "ocrom", "frame_levels"):
+        assert a[key] == b[key]
+    assert image.read_bytes() == program
+    assert invoke(cli, "--sram", image, "0", "--save-state", statefile).returncode == 1
+    # Binding rejects a different launch input without starting it.
+    image.write_bytes(bytes.fromhex("feffffea"))
+    wrong = invoke(cli, "--sram", image, "0", "--restore-state", statefile, "--json")
+    assert wrong.returncode == 1
+    assert "does not match" in json.loads(wrong.stdout)["error"]
+    image.write_bytes(program)
+    # Corrupt a payload byte, not the launch identity or magic.
+    with statefile.open("r+b") as f:
+        f.seek(-1, 2)
+        v = f.read(1)
+        f.seek(-1, 2)
+        f.write(bytes([v[0] ^ 1]))
+    bad = invoke(cli, "--sram", image, "0", "--restore-state", statefile, "--json")
+    assert bad.returncode == 1
+    assert "corrupt or incompatible" in json.loads(bad.stdout)["error"]
+    statefile.unlink()

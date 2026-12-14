@@ -226,3 +226,36 @@ suspend preserves it. Restore requires matching memory, device and
 scheduler state. Native fork is tested during a partially received
 packet sequence with the bus suspended. This is not yet an exported
 full-machine snapshot format.
+
+## Full machine snapshot v1
+
+The native API `aspem_machine_snapshot_size`, `aspem_machine_snapshot_save`
+and `aspem_machine_snapshot_restore` assemble all device components,
+CPU/MMU, RAM/DFLPT, scheduler, boot state, signal latches, serial capture,
+OCROM and the exact mutable NAND block backend. Restore realizes an
+independent machine and does not execute boot code or dispatch callbacks
+during decoding. All components must match the current model/schema.
+
+The ASPSNAP container starts with an 80-byte little-endian header:
+eight-byte magic, uint32 version, total byte length, model epoch, device
+count, DRAM length, NAND backend length, profile ID, physical ECC4 flag,
+OCROM length and metadata length, followed by a 32-byte SHA-256 digest
+over the first 48 header bytes and the payload. The payload contains
+the NAND backend, 240-byte machine metadata, optional OCROM, used
+serial capture bytes, and length-prefixed CPU, memory, scheduler and
+27 device records in realization order. Device records are keyed by
+MMIO base; RTC uses its separate codec. All lengths are bounded and
+the digest is verified before realization. This is a local trusted
+snapshot format, not a parser for arbitrary untrusted images, and the
+digest detects corruption rather than providing authentication.
+
+The CLI ASPFILE1 envelope prefixes the native container with the
+64-character immutable launch-identity digest. The same boot image,
+NAND/OCROM inputs and launch settings are required on restore. The
+machine state itself includes private RAM, NAND and OCROM contents.
+Files are uncompressed; in particular controller storage and its
+block backend are both retained. State output is an exclusive new
+file and never overwrites an existing image. A failed restore does
+not replace a running machine. Session/Qt debugger metadata and
+portable state compatibility across incompatible model revisions
+are not yet supported by this file workflow.

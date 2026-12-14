@@ -1206,3 +1206,16 @@ current-page overlay pointer updates. The related controller's packet
 rules are model assumptions, not measured STMP3770 silicon behavior.
 The existing 328 Python tests and all four CTest targets pass. No fresh
 private original-firmware or physical USB acceptance is claimed.
+
+## UARTAPP in-flight character gating (2026-12-15)
+
+The application UART now stops its pending transmit-byte event when
+the local clock gate is asserted or UARTEN/TXE is disabled. The
+remaining nominal character time is retained and resumes when the
+controller is enabled again. Reset discards the pending event.
+New baud configuration affects later characters, rather than
+retiming a byte already in flight. The receive callback does not
+admit host data while reset/gated or disabled. The new pause interval
+is part of UARTAPP device schema v2. Tests pause a 3070 ns character
+after 1000 ns and observe the resumed byte only after 2070 ns.
+This is functional byte-level timing, not bit-level signal fidelity.

@@ -57,6 +57,7 @@ struct STMP3770UARTAppState {
 
     QEMUTimer* tx_baud_timer;
     bool tx_baud_timer_active;
+    uint64_t tx_pause_ns; /* Remaining character time while transmission is gated. */
 
     struct STMP3770DMAState* dma;
     int tx_dma_channel;

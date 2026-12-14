@@ -270,6 +270,12 @@ static uint64_t uartapp_byte_time_ns(uint32_t linectrl) {
     return bit_time * frame_bits;
 }
 
+static bool uartapp_tx_allowed(const STMP3770UARTAppState* s) {
+    return !(s->ctrl0 & (UARTAPP_CTRL0_SFTRST | UARTAPP_CTRL0_CLKGATE)) &&
+           (s->ctrl2 & (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_TXE)) ==
+               (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_TXE);
+}
+
 static bool uartapp_tx_send_next(STMP3770UARTAppState* s) {
     uint8_t byte;
 
@@ -277,8 +283,7 @@ static bool uartapp_tx_send_next(STMP3770UARTAppState* s) {
         return false;
     }
 
-    if ((s->ctrl2 & (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_TXE)) !=
-        (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_TXE)) {
+    if (!uartapp_tx_allowed(s)) {
         return false;
     }
 
@@ -318,12 +323,14 @@ static void uartapp_tx_start_timer(STMP3770UARTAppState* s) {
     uint32_t linectrl = uartapp_tx_linectrl(s);
     uint64_t byte_time = uartapp_byte_time_ns(linectrl);
 
-    if (s->tx_baud_timer_active || s->tx_count == 0) {
+    if (!uartapp_tx_allowed(s) || !s->tx_count)
         return;
-    }
-
-    if ((s->ctrl2 & (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_TXE)) !=
-        (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_TXE)) {
+    if (s->tx_baud_timer_active) {
+        if (s->tx_pause_ns) {
+            int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+            timer_mod(s->tx_baud_timer, now + (int64_t)s->tx_pause_ns);
+            s->tx_pause_ns = 0;
+        }
         return;
     }
 
@@ -336,10 +343,26 @@ static void uartapp_tx_start_timer(STMP3770UARTAppState* s) {
     timer_mod(s->tx_baud_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + byte_time);
 }
 
+/* Preserve the already latched character's remaining nominal delay.
+ * Baud/framing writes apply to the next character, not an in-flight one. */
+static void uartapp_tx_update_clock(STMP3770UARTAppState* s) {
+    if (!uartapp_tx_allowed(s)) {
+        if (s->tx_baud_timer_active && !s->tx_pause_ns) {
+            int64_t deadline = native_timer_deadline(s->tx_baud_timer);
+            int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+            s->tx_pause_ns = deadline > now ? (uint64_t)(deadline - now) : 1;
+            timer_del(s->tx_baud_timer);
+        }
+    } else {
+        uartapp_tx_start_timer(s);
+    }
+}
+
 static void uartapp_tx_baud_cb(void* opaque) {
     STMP3770UARTAppState* s = STMP3770_UARTAPP(opaque);
 
     s->tx_baud_timer_active = false;
+    s->tx_pause_ns = 0;
     if (uartapp_tx_send_next(s)) {
         stmp3770_dma_request_channel(s->dma, s->tx_dma_channel);
         uartapp_tx_start_timer(s);
@@ -352,8 +375,7 @@ static void uartapp_tx_process(STMP3770UARTAppState* s) {
         return;
     }
 
-    if ((s->ctrl2 & (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_TXE)) !=
-        (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_TXE)) {
+    if (!uartapp_tx_allowed(s)) {
         return;
     }
 
@@ -525,6 +547,7 @@ static void uartapp_reset(DeviceState* dev) {
     s->tx_dma_wait4endcmd = false;
     s->rx_dma_wait4endcmd = false;
     s->tx_baud_timer_active = false;
+    s->tx_pause_ns = 0;
 
     if (s->tx_baud_timer) {
         timer_del(s->tx_baud_timer);
@@ -595,6 +618,7 @@ static void uartapp_write(void* opaque, hwaddr offset, uint64_t value, unsigned 
         if (s->ctrl0 & UARTAPP_CTRL0_SFTRST) {
             uartapp_reset(DEVICE(s));
         } else {
+            uartapp_tx_update_clock(s);
             uartapp_update_dma_requests(s);
         }
         break;
@@ -604,6 +628,7 @@ static void uartapp_write(void* opaque, hwaddr offset, uint64_t value, unsigned 
         break;
     case UARTAPP_CTRL2:
         uartapp_apply_sct(&s->ctrl2, value, sct, UARTAPP_CTRL2_RW_MASK);
+        uartapp_tx_update_clock(s);
         uartapp_update_dma_requests(s);
         uartapp_update_irq_full(s);
         break;
@@ -621,8 +646,7 @@ static void uartapp_write(void* opaque, hwaddr offset, uint64_t value, unsigned 
     case UARTAPP_DATA:
         if (sct == 0) {
             s->data = (uint32_t)value;
-            if ((s->ctrl2 & (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_TXE)) ==
-                (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_TXE)) {
+            if (uartapp_tx_allowed(s)) {
                 for (i = 0; i < size; i++) {
                     if (!uartapp_tx_push(s, (value >> (i * 8)) & 0xFF)) {
                         break;
@@ -660,6 +684,10 @@ static const MemoryRegionOps uartapp_ops = {
 static int uartapp_can_receive(void* opaque) {
     STMP3770UARTAppState* s = STMP3770_UARTAPP(opaque);
 
+    if ((s->ctrl0 & (UARTAPP_CTRL0_SFTRST | UARTAPP_CTRL0_CLKGATE)) ||
+        (s->ctrl2 & (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_RXE)) !=
+            (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_RXE))
+        return 0;
     return uartapp_fifo_depth(s) - s->rx_count;
 }
 
@@ -667,8 +695,9 @@ static void uartapp_receive(void* opaque, const uint8_t* buf, int size) {
     STMP3770UARTAppState* s = STMP3770_UARTAPP(opaque);
     int i;
 
-    if ((s->ctrl2 & (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_RXE)) !=
-        (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_RXE)) {
+    if ((s->ctrl0 & (UARTAPP_CTRL0_SFTRST | UARTAPP_CTRL0_CLKGATE)) ||
+        (s->ctrl2 & (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_RXE)) !=
+            (UARTAPP_CTRL2_UARTEN | UARTAPP_CTRL2_RXE)) {
         return;
     }
 
@@ -835,13 +864,16 @@ static const NativeStateField uartapp_state_fields[] = {
     NS_FLAG(STMP3770UARTAppState, tx_dma_wait4endcmd),
     NS_FLAG(STMP3770UARTAppState, rx_dma_wait4endcmd),
     NS_FLAG(STMP3770UARTAppState, tx_baud_timer_active),
+    NS_LONG(STMP3770UARTAppState, tx_pause_ns),
 };
 static bool validate_uartapp_state(const DeviceState* device) {
     const STMP3770UARTAppState* s = (const STMP3770UARTAppState*)device;
     return s->tx_count <= UARTAPP_FIFO_DEPTH && s->rx_count <= UARTAPP_FIFO_DEPTH &&
            s->tx_rptr < UARTAPP_FIFO_DEPTH && s->tx_wptr < UARTAPP_FIFO_DEPTH &&
            s->rx_rptr < UARTAPP_FIFO_DEPTH && s->rx_wptr < UARTAPP_FIFO_DEPTH &&
-           s->tx_xfer_count <= 65536u && s->rx_xfer_count <= 65536u;
+           s->tx_xfer_count <= 65536u && s->rx_xfer_count <= 65536u &&
+           s->tx_pause_ns <= INT64_MAX &&
+           (!s->tx_pause_ns || (s->tx_baud_timer_active && !uartapp_tx_allowed(s)));
 }
 
 const NativeDeviceType native_type_stmp3770_uartapp = {
@@ -856,6 +888,6 @@ const NativeDeviceType native_type_stmp3770_uartapp = {
     .copy_state = native_device_copy_fields,
     .state_fields = uartapp_state_fields,
     .state_field_count = ARRAY_SIZE(uartapp_state_fields),
-    .state_version = 1,
+    .state_version = 2,
     .validate_state = validate_uartapp_state,
 };

@@ -60,6 +60,7 @@ async def test_app_uart_register_contract(machine):
 @pytest.mark.asyncio
 async def test_app_uart_fifo_ifls_contract(machine):
     """Application UART FIFO IFLS threshold contract"""
+    await machine.writel(APPUART_BASE + 8, 0xC0000000)
     await machine.writel(APPUART_BASE + 0x030, 0x10)
     await machine.writel(APPUART_BASE + 0x020, 0x00220381)
     await machine.writel(APPUART_BASE + 0x050, 0x00200020)
@@ -169,6 +170,7 @@ async def test_app_uart_dma_fifo_contract(machine):
 @pytest.mark.asyncio
 async def test_app_uart_serial_timing_contract(machine):
     """Application UART serial timing contract"""
+    await machine.writel(APPUART_BASE + 8, 0xC0000000)
     # LINECTRL: FEN=1, WLEN=3 (8 bits), BAUD_DIVINT=3, BAUD_DIVFRAC=44
     # divisor = 3*64 + 44 = 0xEC (3.25 Mbit/s from 24 MHz UARTCLK)
     await machine.writel(APPUART_BASE + 0x030, 0x00032C70)
@@ -358,3 +360,31 @@ async def test_app_uart_dma_multififo_timed_loopback(machine):
     actual = bytes([await machine.readb(rx_buf + i) for i in range(n)])
     assert actual == payload
     assert await machine.readb(rx_buf + n) == 0xCC
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("control", ["gate", "disable"])
+async def test_app_uart_partial_character_pause_and_resume(machine, control):
+    await machine.writel(APPUART_BASE + 8, 0xC0000000)
+    await machine.writel(APPUART_BASE + 0x30, 0x00032C70)
+    await machine.writel(APPUART_BASE + 0x20, 0x00000381)
+    await machine.writeb(APPUART_BASE + 0x60, 0xA5)
+    await machine.clock_step(1000)
+    # The nominal character duration is floor(236e9 / 768e6) * 10 ns.
+    if control == "gate":
+        await machine.writel(APPUART_BASE + 4, 1 << 30)
+    else:
+        await machine.writel(APPUART_BASE + 0x28, 1 << 8)
+    await machine.clock_step(100_000)
+    assert await machine.readl(APPUART_BASE + 0x70) & (1 << 29)
+    assert await machine.readl(APPUART_BASE + 0x70) & (1 << 24)
+    if control == "gate":
+        await machine.writel(APPUART_BASE + 8, 1 << 30)
+    else:
+        await machine.writel(APPUART_BASE + 0x24, 1 << 8)
+    await machine.clock_step(2069)
+    assert await machine.readl(APPUART_BASE + 0x70) & (1 << 24)
+    await machine.clock_step(1)
+    assert not (await machine.readl(APPUART_BASE + 0x70)) & (1 << 24)
+    assert await machine.readb(APPUART_BASE + 0x60) == 0xA5
+    assert not (await machine.readl(APPUART_BASE + 0x70)) & (1 << 29)

@@ -99,3 +99,19 @@ In-memory running-state checkpoints are available in the Agent SDK and Qt
 workbench, with repeatable restore and raw LCD SHA-256 observations. See
 [Agent API](docs/AGENT-API.md). Portable disk snapshots and independent live
 session management remain follow-up work.
+
+### Portable machine state (CLI)
+
+Save a private state file at the end of a successful bounded run and
+continue in another process with the same launch inputs:
+
+```sh
+aspem-cli --sram program.bin 101 --save-state run.aspstate
+aspem-cli --sram program.bin 99 --restore-state run.aspstate --json
+```
+
+The output is a new, uncompressed file containing RAM, NAND and OCROM.
+Keep it private; a digest detects corruption, not authenticity. It is
+intended for the same compatible model build. The resumed step budget
+counts additional slots. Agent/Qt disk-state integration remains
+future work; their in-process checkpoints remain available.

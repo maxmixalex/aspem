@@ -37,6 +37,8 @@ void usage(std::ostream& out) {
            "  --entry NUMBER           SRAM entry address (bit 0 selects Thumb)\n"
            "  --frame FILE             Export LCD PGM (also on a diagnostic stop)\n"
            "  --export-nand FILE       Export virtual NAND in its selected layout\n"
+           "  --save-state FILE        Save full private machine state to a new file\n"
+           "  --restore-state FILE     Resume a state with matching launch inputs\n"
            "  --help / --version\n"
            "All source images are read-only; STEPS counts functional execution slots.\n";
 }
@@ -91,6 +93,7 @@ InputEvent parse_input(std::string_view value, InputKind kind) {
 struct Options {
     aspem::ImageKind kind{};
     std::filesystem::path image, nand, ocrom, frame, export_nand;
+    std::filesystem::path save_state, restore_state;
     std::string profile = "legacy", nand_format = "normalized";
     std::vector<KeyTap> keys;
     std::vector<InputEvent> events;
@@ -164,15 +167,26 @@ Options parse(int argc, char** argv) {
             options.frame = argument();
         } else if (flag == "--export-nand")
             options.export_nand = argument();
-        else if (!flag.starts_with("-") && options.frame.empty())
+        else if (flag == "--save-state") {
+            if (!options.save_state.empty())
+                throw std::invalid_argument("Duplicate state output");
+            options.save_state = argument();
+        } else if (flag == "--restore-state") {
+            if (!options.restore_state.empty())
+                throw std::invalid_argument("Duplicate state input");
+            options.restore_state = argument();
+        } else if (!flag.starts_with("-") && options.frame.empty())
             options.frame = flag; // Original positional frame argument.
         else
             throw std::invalid_argument("Unknown or duplicate option");
     }
     if (options.session &&
         (options.steps || options.json || options.usb_enumerate || !options.keys.empty() ||
-         !options.events.empty() || !options.frame.empty() || !options.export_nand.empty()))
+         !options.events.empty() || !options.frame.empty() || !options.export_nand.empty() ||
+         !options.save_state.empty() || !options.restore_state.empty()))
         throw std::invalid_argument("Session requires zero steps and no one-shot actions");
+    if (!options.restore_state.empty() && options.usb_enumerate)
+        throw std::invalid_argument("USB enumeration requires a fresh boot, not a state restore");
     if (options.usb_enumerate && !options.usb_attach_slot &&
         (!options.keys.empty() || !options.events.empty()))
         throw std::invalid_argument(
@@ -359,11 +373,16 @@ Result execute(const Options& options) {
         const aspem::BootInputs boot_inputs({options.kind, options.image, options.nand,
                                              options.ocrom, options.profile, options.nand_format,
                                              options.chip_id, options.entry});
-        machine = boot_inputs.create();
-        if (options.usb_enumerate && !options.usb_attach_slot &&
-            !aspem_machine_set_usb_connected(machine.get(), true))
-            throw std::runtime_error("Cannot attach virtual USB host");
-        result.loaded = boot_inputs.load(machine.get(), &result.boot);
+        if (options.restore_state.empty()) {
+            machine = boot_inputs.create();
+            if (options.usb_enumerate && !options.usb_attach_slot &&
+                !aspem_machine_set_usb_connected(machine.get(), true))
+                throw std::runtime_error("Cannot attach virtual USB host");
+            result.loaded = boot_inputs.load(machine.get(), &result.boot);
+        } else {
+            machine = aspem::restore_state(boot_inputs, options.restore_state);
+            result.loaded = true;
+        }
         aspem_machine_boot_progress(machine.get(), &result.progress);
         auto verify_ocrom = [&] {
             aspem_machine_ocrom_status(machine.get(), &result.ocrom);
@@ -472,6 +491,8 @@ Result execute(const Options& options) {
         }
         if (!options.export_nand.empty())
             aspem::export_nand(machine.get(), options.export_nand);
+        if (!options.save_state.empty() && result.completed)
+            aspem::save_state(machine.get(), boot_inputs, options.save_state);
     } catch (const std::exception& error) {
         result.completed = false;
         result.error = error.what();

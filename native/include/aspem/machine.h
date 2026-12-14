@@ -41,6 +41,14 @@ void aspem_machine_destroy(AspemMachine* machine);
  * file is opened or written; caller owns the returned machine. NULL on
  * incompatible device topology or failed construction. Not a disk format. */
 AspemMachine* aspem_machine_fork(const AspemMachine* machine);
+/* Versioned, uncompressed, self-contained machine state at a completed
+ * host-call boundary. Includes private ROM/NAND contents. Restore creates
+ * a new machine, without booting or mutating any live instance. Intended
+ * for trusted locally produced snapshots, not untrusted downloaded files.
+ * The digest detects accidental corruption, not authenticity. */
+size_t aspem_machine_snapshot_size(const AspemMachine* machine);
+bool aspem_machine_snapshot_save(const AspemMachine* machine, uint8_t* bytes, size_t size);
+AspemMachine* aspem_machine_snapshot_restore(const uint8_t* bytes, size_t size);
 bool aspem_machine_load_sram(AspemMachine* machine, const uint8_t* data, size_t length,
                              uint32_t entry);
 /* Attach exactly 64 KiB of caller-supplied OCROM before loading a boot
