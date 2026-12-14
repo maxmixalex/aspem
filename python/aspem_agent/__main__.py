@@ -77,6 +77,7 @@ def main() -> int:
     parser.add_argument("--nand-format", default="normalized")
     parser.add_argument("--chip-id", type=lambda text: int(text, 0))
     parser.add_argument("--entry", type=lambda text: int(text, 0))
+    parser.add_argument("--restore-state")
     parser.add_argument("--timeout", type=float, default=30)
     args = parser.parse_args()
     kind = next(kind for kind in ("nand", "sram", "rom", "sb") if getattr(args, kind) is not None)
@@ -91,6 +92,7 @@ def main() -> int:
             nand_format=args.nand_format,
             chip_id=args.chip_id,
             entry=args.entry,
+            restore_state=args.restore_state,
             timeout=args.timeout,
         ) as calculator:
             serve(calculator)

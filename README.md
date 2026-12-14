@@ -57,7 +57,7 @@ modeled reset configuration and executes bounded guest CALL/JUMP operations.
 It is not a hardware secure-boot implementation. Exact ARM926 cache/MMU corner cases,
 Jazelle, execution of the original mask ROM, arbitrary stock applications,
 ECC8 NAND, arbitrary USB object formats, sound/serial host transport,
-portable disk snapshots and advanced trace/exception-event functionality
+advanced trace/exception-event functionality
 remain unqualified or unimplemented. Original Rev 17818 HOME, power-cycle
 persistence, physical ECC4 NAND, both cold and normal-OS USB enumeration,
 suspend/resume, sustained HID object transfer and exact 16 KiB Program
@@ -78,7 +78,7 @@ catalog and Program read/export/import use independent native forks.
 Bounded actual instruction capture is available in Agent and Qt. The native
 CPU/MMU, scheduler, RAM/DFLPT and all 27 peripheral instance codecs are
 implemented, including GPMI media and page-buffer state. The machine-level
-container and portable full-state snapshots remain future work.
+container supports portable full-state snapshots.
 
 ## Desktop integration
 
@@ -86,7 +86,7 @@ Open a virtual calculator in the Qt6 frontend, selecting the owned boot image,
 matching OCROM, NAND hardware/format and CHIPID. The desktop shares the native
 Agent execution policy, with run/pause/step, CPU and memory inspection, PC
 breakpoints, data watchpoints, and virtual USB cable control. See [integration roadmap](docs/ROADMAP.md)
-for the staged Emu98 parity plan. Portable full-machine snapshots remain unfinished. The desktop targets one
+for the staged Emu98 parity plan. The desktop targets one
 built-in HP 39gII panel, not a multi-model skin engine.
 The object browser and new-Program import use the shared stock HID client.
 Calculator and Developer workbench layouts retain separate dock arrangements
@@ -97,8 +97,7 @@ editing debugger fields does not feed host keys into the calculator.
 
 In-memory running-state checkpoints are available in the Agent SDK and Qt
 workbench, with repeatable restore and raw LCD SHA-256 observations. See
-[Agent API](docs/AGENT-API.md). Portable disk snapshots and independent live
-session management remain follow-up work.
+[Agent API](docs/AGENT-API.md). Independent live session management remains follow-up work.
 
 ### Portable machine state (CLI)
 
@@ -113,12 +112,12 @@ aspem-cli --sram program.bin 99 --restore-state run.aspstate --json
 The output is a new, uncompressed file containing RAM, NAND and OCROM.
 Keep it private; a digest detects corruption, not authenticity. It is
 intended for the same compatible model build. The resumed step budget
-counts additional slots. Agent/Qt disk-state integration remains
-future work; their in-process checkpoints remain available.
+counts additional slots. In-process checkpoints also remain available.
 
 ### Interactive portable state
 
 The CLI, Agent SDK and Qt desktop share the same private `.aspstate` format.
 Use `snapshot.save` / `snapshot.restore`, or start `Calculator` with
-`restore_state=...`. Qt offers File → Save machine state / Restore machine state
+`restore_state=...`. The JSONL entry point accepts `--restore-state FILE`.
+Qt offers File → Save machine state / Restore machine state
 for the loaded calculator. See [Agent API](docs/AGENT-API.md) for restore semantics.

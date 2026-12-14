@@ -1,7 +1,7 @@
 # Aspem integration roadmap
 
-Current integration baseline: Aspem `e08e7ab` plus complete native
-state container, CLI portable state files, and UART character gating (2026-12-15). Historical Emu98 comparison:
+Current integration baseline: Aspem `4d69300` plus shared CLI/Agent/Qt
+portable state integration (2026-12-15). Historical Emu98 comparison:
 `fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
@@ -19,12 +19,12 @@ until the desktop is complete.
 | Milestone | Current state | Completion target |
 | --- | --- | --- |
 | Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Exception/data trace events, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
-| Portable snapshots | Independent native forks, immutable in-memory checkpoints, canonical launch identity and CPU/MMU, scheduler, RAM/DFLPT and all 27 realized peripheral component codecs | Machine signals, mutable NAND block backend, serial capture, baseline-bound container and session metadata. Validate imports before replacing a running session; demonstrate exact continuation across processes and independent forks. |
+| Portable snapshots | Native forks, immutable in-memory checkpoints and launch-bound full-machine disk states shared by CLI, Agent and Qt; synthetic cross-process continuation | Original-firmware continuation, file size and load/save performance, and optional session metadata. Preserve transactional restore. |
 | Desktop and Agent | Qt persistent per-preset calculator/developer layouts, recent calculator configurations, native keypad feedback, debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, one built-in HP 39gII panel and responsive workbench. Structured automation, no frontend-specific emulator. |
 | Guest storage | Stock HID catalog, exact Program read/export and verified new Program import via independent forks | Expand confirmed object formats and management operations through the guest protocol; verify data across normal OFF/ON and export. |
 | Release | Native core and Qt build/test infrastructure | Windows/Linux packages, localization, reproducible assets and original-firmware desktop acceptance; no proprietary images bundled. |
 
-The debugger and portable snapshot codec are immediate priorities;
+The debugger and original-firmware qualification are immediate priorities;
 desktop work may proceed alongside them. Snapshot completeness, rather
 than an indefinite hardware audit, is the dependency for durable state
 experiments. A working new feature needs focused contracts and ordinary

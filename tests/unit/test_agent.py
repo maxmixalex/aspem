@@ -107,9 +107,7 @@ def test_checkpoint_branching_and_display_digest(program: Path, executable: Path
         assert c.call("checkpoint.list") == []
 
 
-def test_portable_snapshot_cross_frontend(
-    program: Path, executable: Path, tmp_path: Path
-) -> None:
+def test_portable_snapshot_cross_frontend(program: Path, executable: Path, tmp_path: Path) -> None:
     state_file = tmp_path / "state with spaces.aspstate"
     with Calculator(program, executable=executable, kind="sram") as c:
         c.run(3)
@@ -175,6 +173,28 @@ def test_portable_snapshot_cross_frontend(
         assert c.initial_state["keys_down"] == ["shift"]
         assert c.initial_state["usb_connected"] is True
         assert c.initial_state["battery_adc"] == 2000
+
+    # The public JSONL executable can also open the saved machine directly.
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "python")}
+    p = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "aspem_agent",
+            "--exe",
+            str(executable),
+            "--sram",
+            str(program),
+            "--restore-state",
+            str(state_file),
+        ],
+        input=b'{"id":1,"method":"machine.status"}\n',
+        capture_output=True,
+        env=env,
+        timeout=30,
+        check=True,
+    )
+    assert json.loads(p.stdout) == {"id": 1, "result": start}
 
 
 def test_keyboard_capture_restart_and_nand(program: Path, executable: Path, tmp_path: Path) -> None:

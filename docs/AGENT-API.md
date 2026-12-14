@@ -118,7 +118,7 @@ The `aspem.launch.v1` encoding uses little-endian 64-bit lengths for the
 schema tag, profile, format and three input byte arrays (boot, separate NAND,
 OCROM); kind, effective CHIPID and entry are little-endian 64-bit scalars in
 that order immediately after the schema tag. This is an integrity identity,
-not authentication and not a portable snapshot yet.
+not authentication. Portable snapshots use the same baseline identity.
 
 A budget exhaustion is normal, not a successful OS boot signal. The caller
 should observe `display.capture` and the status before deciding the next action.
@@ -276,6 +276,8 @@ The file is private, uncompressed, and created exclusively. Its digest is
 not authentication; only restore locally trusted files. For desktop use,
 open the matching calculator and use File → Restore machine state.
 Hardware → Release all guest keys clears held inputs restored from a file.
+The JSONL process accepts `--restore-state FILE` alongside the matching
+boot arguments; it starts at the restored guest state.
 
 ## Repeated experiments (in-memory checkpoints)
 

@@ -688,10 +688,11 @@ class Window final : public QMainWindow {
         step_->trigger();
         restore_portable(portable);
         refresh();
-        if (aspem_machine_slots(machine_.get()) != portable_slots ||
-            controls_->generation() != 3 || !controls_->key_pressed(shift) ||
-            !key_buttons_[shift]->guest_pressed() || !usb_->isChecked() ||
-            !controls_->usb_connected() || timer_.isActive())
+        if (aspem_machine_slots(machine_.get()) != portable_slots || controls_->generation() != 3)
+            return false;
+        if (!controls_->key_pressed(shift) || !key_buttons_[shift]->guest_pressed())
+            return false;
+        if (!usb_->isChecked() || !controls_->usb_connected() || timer_.isActive())
             return false;
         release_keys_->trigger();
         if (controls_->key_pressed(shift) || key_buttons_[shift]->guest_pressed())
