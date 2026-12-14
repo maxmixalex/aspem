@@ -888,3 +888,30 @@ Clang 18 Release passes both CTests, 40 GPMI/DMA tests and all 278 Python
 tests. No private original NAND/OCROM images were found in the retained
 Aspem sandbox workspaces, so a new stock boot/USB acceptance run is not
 claimed.
+
+## RTC copy transactions and alarm domain (2026-12-14)
+
+STMP3770 data sheet v1.04, Chapter 19, Figure 92, pp. 618–624:
+https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+
+The copy controller retains its active register and its nominal
+375 us transfer deadline when another register is written. A local
+SFTRST resets the digital RTC state and queues a shadow refresh from
+the preserved analog masters; pending, uncommitted shadow writes can
+be lost. The digital milliseconds/watchdog state resets independently.
+The alarm compares the committed analog masters; the rising match
+generates a digital status/interrupt only with the digital block
+operating, or the existing analog wake request when powered down and
+wake is enabled. The 1 ms status latches independently of its mask;
+CLKGATE suppresses delivery without clearing the latched status.
+The digital seconds counter follows the shared nominal 1 Hz pulse
+rather than replacing an uncommitted shadow value with the analog
+counter on every pulse.
+
+All four new RTC contracts fail on the earlier implementation and pass
+after these changes. The native fork regression preserves active
+copy selection, deadline and queued writes independently in each
+branch. The model still uses a nominal 1 ms tick and an approximate
+copy duration; detailed oscillator-presence/selection, power-down
+clock behavior, copy gate and reset-cycle latency are not qualified.
+No new stock-firmware or physical-hardware timing claim is made.

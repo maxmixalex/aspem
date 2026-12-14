@@ -57,6 +57,11 @@ struct AspemArm {
     AspemArmBus bus;
     AspemArmStop stop;
     bool irq, fiq;
+    /* Optional host-only observer, installed only for a bounded debug run.
+     * It is never serialized or copied to a machine fork. */
+    void (*observe_data)(void* opaque, uint32_t va, uint32_t pa, unsigned width, uint32_t value,
+                         bool write);
+    void* observe_opaque;
 };
 void o_zero(void* p, size_t size);
 void o_copy(void* dst, const void* src, size_t size);

@@ -67,6 +67,15 @@ METHODS: dict[str, dict[str, Any]] = {
     "debug.breakpoint.list": {},
     "debug.breakpoint.details": {},
     "debug.breakpoint.clear": {},
+    "debug.watchpoint.add": {
+        "address": "uint32",
+        "length": "uint32 > 0",
+        "access": "read|write|read_write",
+        "space?": "virtual|physical",
+    },
+    "debug.watchpoint.remove": {"address": "uint32", "space?": "virtual|physical"},
+    "debug.watchpoint.list": {},
+    "debug.watchpoint.clear": {},
     "usb.connect": {},
     "usb.disconnect": {},
     "power.battery": {"adc": "uint:0..4095"},
@@ -92,6 +101,8 @@ NO_ARGS = {
     "debug.breakpoint.list": "breakpoints",
     "debug.breakpoint.details": "bp-details",
     "debug.breakpoint.clear": "bp-clear",
+    "debug.watchpoint.list": "wp-list",
+    "debug.watchpoint.clear": "wp-clear",
     "usb.connect": "usb on",
     "usb.disconnect": "usb off",
 }
@@ -387,6 +398,18 @@ class Calculator:
                 )
             op = "bp-add" if method.endswith(".add") else "bp-remove"
             return self._native(f"{op} {address}")
+        if method in {"debug.watchpoint.add", "debug.watchpoint.remove"}:
+            address = _uint(params["address"], 0xFFFFFFFF)
+            space = params.get("space", "virtual")
+            if space not in ("virtual", "physical"):
+                raise AgentError("invalid_params", "Unknown watchpoint address space")
+            if method.endswith(".remove"):
+                return self._native(f"wp-remove {address} {space}")
+            length = _uint(params["length"], 0xFFFFFFFF, 1)
+            access = params["access"]
+            if address + length > 0x100000000 or access not in ("read", "write", "read_write"):
+                raise AgentError("invalid_params", "Invalid watchpoint range or access")
+            return self._native(f"wp-add {address} {space} {length} {access}")
         if method == "power.battery":
             return self._native(f"battery {_uint(params['adc'], 4095)}")
         if method == "storage.list":

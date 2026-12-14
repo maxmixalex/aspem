@@ -512,8 +512,35 @@ class Window final : public QMainWindow {
         if (!code_->toPlainText().contains("mov r0, #0x7"))
             return false;
         refresh();
-        return aspem_machine_slots(machine_.get()) == before &&
-               lcd_->image().size() == QSize(256, 128);
+        if (aspem_machine_slots(machine_.get()) != before ||
+            lcd_->image().size() != QSize(256, 128))
+            return false;
+        options.image = host_path(temporary.filePath("watch.bin"));
+        const std::array<uint8_t, 20> watch_program{0x80, 0,    0xa0, 0xe3, 0x2a, 0x10, 0xa0,
+                                                    0xe3, 0,    0x10, 0x80, 0xe5, 0,    0x20,
+                                                    0x90, 0xe5, 0xfe, 0xff, 0xff, 0xea};
+        {
+            std::ofstream file(options.image, std::ios::binary);
+            file.write(reinterpret_cast<const char*>(watch_program.data()), watch_program.size());
+        }
+        load(options, false);
+        controls_->change_watchpoint({0x81, 1, 2, true}, true);
+        const auto watched = controls_->run(100, true);
+        if (!watched.hit || !watched.watch.hit || watched.used != 3 || watched.watch.pc != 8 ||
+            watched.watch.physical_address != 0x80 || watched.watch.value != 42 ||
+            !watched.watch.write)
+            return false;
+        debug_dock_->show();
+        refresh();
+        if (!registers_->toPlainText().contains("Watch hit: Write") ||
+            !statusBar()->currentMessage().contains("Watchpoint"))
+            return false;
+        auto watched_child = fork_window();
+        if (watched_child->controls_->watchpoints().size() != 1 ||
+            watched_child->controls_->last_watch_hit().hit)
+            return false;
+        watched_child->controls_->clear_watchpoints();
+        return controls_->watchpoints().size() == 1;
     }
 
   protected:
@@ -817,6 +844,55 @@ class Window final : public QMainWindow {
                 refresh();
             }
         });
+        auto* watch_row = new QHBoxLayout;
+        auto* add_watch = new QPushButton("Watch data…", panel);
+        auto* clear_watch = new QPushButton("Clear watches", panel);
+        watch_row->addWidget(add_watch);
+        watch_row->addWidget(clear_watch);
+        layout->addLayout(watch_row);
+        connect(add_watch, &QPushButton::clicked, this, [this] {
+            if (!controls_)
+                return;
+            pause();
+            QDialog dialog(this);
+            dialog.setWindowTitle("Data watchpoint");
+            auto* form = new QFormLayout(&dialog);
+            auto* address = new QLineEdit(address_->text(), &dialog);
+            auto* length = new QLineEdit("4", &dialog);
+            auto* space = new QComboBox(&dialog);
+            space->addItems({"Virtual", "Physical"});
+            auto* access = new QComboBox(&dialog);
+            access->addItems({"Read", "Write", "Read or write"});
+            access->setCurrentIndex(2);
+            form->addRow("Start address", address);
+            form->addRow("Bytes", length);
+            form->addRow("Address space", space);
+            form->addRow("Access", access);
+            auto* buttons =
+                new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+            auto* remove = buttons->addButton("Remove", QDialogButtonBox::ActionRole);
+            form->addRow(buttons);
+            connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+            connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+            connect(remove, &QPushButton::clicked, &dialog, [&dialog] { dialog.done(2); });
+            const auto result = dialog.exec();
+            if (result == QDialog::Accepted || result == 2)
+                guarded([&] {
+                    AspemWatchpoint watch{parse_address(address->text()), 0, 0,
+                                          space->currentIndex() == 1};
+                    if (result == QDialog::Accepted) {
+                        watch.length = parse_address(length->text());
+                        watch.access = static_cast<uint32_t>(access->currentIndex() + 1);
+                    }
+                    controls_->change_watchpoint(watch, result == QDialog::Accepted);
+                });
+        });
+        connect(clear_watch, &QPushButton::clicked, this, [this] {
+            if (controls_) {
+                controls_->clear_watchpoints();
+                refresh();
+            }
+        });
         debug_dock_->setWidget(panel);
         code_dock_ = new QDockWidget("Instructions", this);
         auto* code_dock = code_dock_;
@@ -938,12 +1014,27 @@ class Window final : public QMainWindow {
                         " & " + hex32(bp.mask) + ") == " + hex32(bp.value);
             info += '\n';
         }
+        info += "Data watchpoints:\n";
+        for (const auto& watch : controls_->watchpoints())
+            info += QStringLiteral("%1 %2 +%3 (%4)\n")
+                        .arg(watch.physical ? "PA" : "VA", hex32(watch.address))
+                        .arg(watch.length)
+                        .arg(aspem::SessionControls::watch_access_name(watch.access));
+        const auto& hit = controls_->last_watch_hit();
+        if (hit.hit)
+            info += QStringLiteral("Watch hit: %1 %2 bytes at PC %3\nVA %4  PA %5  value %6\n")
+                        .arg(hit.write ? "Write" : "Read")
+                        .arg(hit.width)
+                        .arg(hex32(hit.pc), hex32(hit.virtual_address), hex32(hit.physical_address),
+                             hex32(hit.value));
         if (debug_dock_->isVisible() && registers_->toPlainText() != info)
             registers_->setPlainText(info);
         // Follow the stopped PC without adding work to every running frame.
         refresh_code();
         const QString mode = !ready ? QString::fromStdString(controls_->fault())
-                                    : (timer_.isActive() ? "Running" : "Paused");
+                                    : (timer_.isActive() ? "Running"
+                                       : hit.hit         ? "Watchpoint"
+                                                         : "Paused");
         statusBar()->showMessage(mode + " | PC " + hex32(cpu.registers[15]) +
                                  (aspem_machine_powered_off(machine_.get()) ? " | Guest OFF" : "") +
                                  (controls_->usb_connected() ? " | Virtual USB" : ""));

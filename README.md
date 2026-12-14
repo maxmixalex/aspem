@@ -57,7 +57,7 @@ modeled reset configuration and executes bounded guest CALL/JUMP operations.
 It is not a hardware secure-boot implementation. Exact ARM926 cache/MMU corner cases,
 Jazelle, execution of the original mask ROM, arbitrary stock applications,
 ECC8 NAND, arbitrary USB object formats, sound/serial host transport,
-portable disk snapshots, data watchpoints and advanced trace functionality
+portable disk snapshots and advanced trace functionality
 remain unqualified or unimplemented. Original Rev 17818 HOME, power-cycle
 persistence, physical ECC4 NAND, both cold and normal-OS USB enumeration,
 suspend/resume, sustained HID object transfer and exact 16 KiB Program
@@ -73,16 +73,16 @@ The optional standard-library Python 3.11+ SDK exposes persistent, deterministic
 native sessions through versioned JSONL. See [Agent API](docs/AGENT-API.md)
 for discovery, input, display capture, memory observation, PC breakpoints,
 virtual USB cable control, and the precise execution-budget contract.
-Masked register conditions are available for PC breakpoints. Stock HID
+Masked register conditions and CPU data watchpoints are available. Stock HID
 catalog and Program read/export/import use independent native forks.
-Portable full-state snapshots and data watchpoints remain future work.
+Portable full-state snapshots and bounded instruction traces remain future work.
 
 ## Desktop integration
 
 Open a virtual calculator in the Qt6 frontend, selecting the owned boot image,
 matching OCROM, NAND hardware/format and CHIPID. The desktop shares the native
 Agent execution policy, with run/pause/step, CPU and memory inspection, PC
-breakpoints, and virtual USB cable control. See [integration roadmap](docs/ROADMAP.md)
+breakpoints, data watchpoints, and virtual USB cable control. See [integration roadmap](docs/ROADMAP.md)
 for the staged Emu98 parity plan. Portable snapshots and HP-specific skins are not yet part of the desktop.
 The object browser and new-Program import use the shared stock HID client.
 

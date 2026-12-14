@@ -436,3 +436,84 @@ def test_cpsr_breakpoint_and_invalid_conditions(program: Path, executable: Path)
         assert c.call("debug.breakpoint.details")[0]["condition"]["mask"] == 0xFFFFFFFF
         c.call("machine.restart")
         assert c.call("debug.breakpoint.details") == []
+
+
+def test_data_watchpoints(executable: Path, tmp_path: Path) -> None:
+    image = tmp_path / "data.bin"
+    # MOV R0,#0x80; MOV R1,#42; STR R1,[R0]; LDR R2,[R0]; B .
+    image.write_bytes(bytes.fromhex("8000a0e32a10a0e3001080e5002090e5feffffea"))
+    with Calculator(image, executable=executable, kind="sram") as c:
+        wp = {"address": 0x81, "length": 1, "access": "write", "space": "physical"}
+        assert c.call("debug.watchpoint.add", wp) == [wp]
+        saved = c.call("checkpoint.create")
+        result = c.run(100)
+        assert result["reason"] == "watchpoint" and result["completed_slots"] == 3
+        assert result["state"]["cpu"]["pc"] == 12
+        assert result["watchpoint"] == {
+            "index": 0,
+            "pc": 8,
+            "virtual_address": 0x80,
+            "physical_address": 0x80,
+            "width": 4,
+            "value": 42,
+            "access": "write",
+        }
+        assert c.call("memory.read", {"address": 0x80, "count": 4})["hex"] == "2a000000"
+        assert c.call("machine.status") == result["state"]
+        read = {"address": 0x80, "length": 4, "access": "read", "space": "virtual"}
+        assert c.call("debug.watchpoint.add", read) == [wp, read]
+        hit = c.run(100)
+        assert hit["reason"] == "watchpoint" and hit["completed_slots"] == 1
+        assert hit["state"]["cpu"]["registers"][2] == 42
+        assert hit["watchpoint"]["pc"] == 12 and hit["watchpoint"]["index"] == 1
+        assert hit["watchpoint"]["access"] == "read"
+        # Fetching the branch instruction must not trigger a CPU data watch.
+        c.call("debug.watchpoint.add", {"address": 16, "length": 4, "access": "read"})
+        assert c.run(5)["reason"] == "budget"
+        c.call("checkpoint.restore", {"id": saved["id"]})
+        assert c.call("debug.watchpoint.list") == [wp]
+        assert c.run(2)["reason"] == "budget"
+        # Explicit stepping ignores the watchpoint, without skipping the store.
+        step = c.call("machine.step")
+        assert step["reason"] == "budget" and "watchpoint" not in step
+        assert step["state"]["cpu"]["pc"] == 12
+        assert c.call("memory.read", {"address": 0x80, "count": 4})["hex"] == "2a000000"
+        assert c.call("debug.watchpoint.remove", {"address": 0x81, "space": "physical"}) == []
+        assert c.run(10)["reason"] == "budget"
+
+
+def test_watchpoint_validation_and_conditional_run(executable: Path, tmp_path: Path) -> None:
+    image = tmp_path / "data.bin"
+    image.write_bytes(bytes.fromhex("8000a0e32a10a0e3001080e5002090e5feffffea"))
+    with Calculator(image, executable=executable, kind="sram") as c:
+        initial = c.call("machine.status")
+        base = {"address": 0x80, "length": 4, "access": "read_write"}
+        expected = {**base, "space": "virtual"}
+        assert c.call("debug.watchpoint.add", base) == [expected]
+        for invalid in (
+            {**base, "length": 0},
+            {**base, "length": True},
+            {**base, "address": 0xFFFFFFFF},
+            {**base, "access": "execute"},
+            {**base, "space": "other"},
+        ):
+            with pytest.raises(AgentError):
+                c.call("debug.watchpoint.add", invalid)
+            assert c.call("machine.status") == initial
+            assert c.call("debug.watchpoint.list") == [expected]
+        c.call("debug.breakpoint.add", {"address": 8})
+        bp = c.run(100)
+        assert bp["reason"] == "breakpoint" and bp["completed_slots"] == 2
+        c.call("debug.breakpoint.clear")
+        result = c.call("machine.run_until", {"slots": 100, "condition": "display_changed"})
+        assert result["reason"] == "watchpoint" and result["completed_slots"] == 1
+        assert result["watchpoint"]["access"] == "write"
+        # A tap stops at the watchpoint and releases the synthetic key.
+        result = c.call("keyboard.tap", {"key": "home", "hold_slots": 10, "settle_slots": 10})
+        assert result["reason"] == "watchpoint" and result["completed_slots"] == 1
+        assert result["watchpoint"]["access"] == "read"
+        assert result["state"]["keys_down"] == []
+        assert c.call("debug.watchpoint.clear") == []
+        c.call("debug.watchpoint.add", base)
+        c.call("machine.restart")
+        assert c.call("debug.watchpoint.list") == []

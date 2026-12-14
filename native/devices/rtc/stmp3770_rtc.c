@@ -134,12 +134,21 @@ static uint32_t* stmp3770_rtc_analog_reg(STMP3770RTCState* s, unsigned reg) {
     return &s->analog_seconds;
 }
 
+static void stmp3770_rtc_check_alarm(STMP3770RTCState* s);
+static void stmp3770_rtc_reset(DeviceState* dev);
+
+/* A transfer already in progress keeps its register and its deadline when
+ * other shadow writes arrive (RM 19.3). Each subsequent transfer is selected
+ * from the pending register bitmap. */
 static void stmp3770_rtc_rearm_copy_timer(STMP3770RTCState* s) {
-    if (s->copy_to_shadow || s->copy_to_analog) {
-        timer_mod(s->copy_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + RTC_COPY_INTERVAL_NS);
-    } else {
-        timer_del(s->copy_timer);
-    }
+    if (native_timer_deadline(s->copy_timer) >= 0)
+        return;
+    uint32_t pending = s->copy_to_shadow | s->copy_to_analog;
+    if (!pending)
+        return;
+    s->copy_reg = ctz32(pending);
+    s->copy_shadow = (s->copy_to_shadow & (1U << s->copy_reg)) != 0;
+    timer_mod(s->copy_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + RTC_COPY_INTERVAL_NS);
 }
 
 static void stmp3770_rtc_queue_shadow_refresh(STMP3770RTCState* s) {
@@ -160,17 +169,9 @@ static void stmp3770_rtc_queue_shadow_write(STMP3770RTCState* s, unsigned reg) {
 
 static void stmp3770_rtc_copy_step(void* opaque) {
     STMP3770RTCState* s = STMP3770_RTC(opaque);
-    uint8_t pending = s->copy_to_shadow | s->copy_to_analog;
-    unsigned reg;
-    uint32_t bit;
-
-    if (!pending) {
-        return;
-    }
-
-    reg = ctz32(pending);
-    bit = 1U << reg;
-    if (s->copy_to_shadow & bit) {
+    unsigned reg = s->copy_reg;
+    uint32_t bit = 1U << reg;
+    if (s->copy_shadow) {
         *stmp3770_rtc_shadow_reg(s, reg) = *stmp3770_rtc_analog_reg(s, reg);
         s->copy_to_shadow &= ~bit;
         s->copy_to_analog &= ~bit;
@@ -180,6 +181,8 @@ static void stmp3770_rtc_copy_step(void* opaque) {
         *stmp3770_rtc_analog_reg(s, reg) = *stmp3770_rtc_shadow_reg(s, reg);
         s->copy_to_analog &= ~bit;
         s->stat &= ~(bit << STAT_NEW_REGS_SHIFT);
+        if (reg == 0 || reg >= 6)
+            stmp3770_rtc_check_alarm(s);
     }
 
     stmp3770_rtc_rearm_copy_timer(s);
@@ -189,8 +192,8 @@ static void stmp3770_rtc_update_irq(STMP3770RTCState* s) {
     bool alarm = (s->ctrl & CTRL_ALARM_IRQ) && (s->ctrl & CTRL_ALARM_IRQ_EN);
     bool msec = (s->ctrl & CTRL_ONEMSEC_IRQ) && (s->ctrl & CTRL_ONEMSEC_IRQ_EN);
 
-    qemu_set_irq(s->alarm_irq, alarm);
-    qemu_set_irq(s->onemsec_irq, msec);
+    qemu_set_irq(s->alarm_irq, alarm && stmp3770_rtc_enabled(s));
+    qemu_set_irq(s->onemsec_irq, msec && stmp3770_rtc_enabled(s));
 }
 
 /* Only the analog RTC domain remains active during functional power off. */
@@ -203,7 +206,16 @@ void stmp3770_rtc_power_off(STMP3770RTCState* s) {
 }
 
 static void stmp3770_rtc_check_alarm(STMP3770RTCState* s) {
-    if ((s->persistent[0] & PERSISTENT0_ALARM_EN) && s->seconds == s->alarm) {
+    bool match =
+        (s->analog_persistent[0] & PERSISTENT0_ALARM_EN) && s->analog_seconds == s->analog_alarm;
+    bool event = match && !s->alarm_match;
+    s->alarm_match = match;
+    if (!event)
+        return;
+    if (s->power_off) {
+        if ((s->analog_persistent[0] & PERSISTENT0_ALARM_WAKE_EN) && native_request_poweron())
+            s->analog_persistent[0] |= PERSISTENT0_ALARM_WAKE;
+    } else if (stmp3770_rtc_enabled(s)) {
         s->ctrl |= CTRL_ALARM_IRQ;
         stmp3770_rtc_update_irq(s);
     }
@@ -216,16 +228,12 @@ static void stmp3770_rtc_tick(void* opaque) {
     if (s->analog_msec_phase == 1000) {
         s->analog_msec_phase = 0;
         s->analog_seconds++;
-        /* RM 19.8.7: detection and wake must both be enabled in the
-         * analog copy. ALARM_WAKE records a power-on, not a live IRQ. */
-        uint32_t wake_mask = PERSISTENT0_ALARM_EN | PERSISTENT0_ALARM_WAKE_EN;
-        if ((s->analog_persistent[0] & wake_mask) == wake_mask &&
-            s->analog_seconds == s->analog_alarm && native_request_poweron())
-            s->analog_persistent[0] |= PERSISTENT0_ALARM_WAKE;
-        if (stmp3770_rtc_enabled(s)) {
-            s->seconds = s->analog_seconds;
-            stmp3770_rtc_check_alarm(s);
-        }
+        /* The digital and analog seconds counters share a nominal 1 Hz
+         * pulse but are separate registers (Figure 92). A pending digital
+         * write must not be overwritten by the current analog value. */
+        if (stmp3770_rtc_enabled(s) && !(s->stat & (1U << (STAT_STALE_REGS_SHIFT + 7))))
+            s->seconds++;
+        stmp3770_rtc_check_alarm(s);
     }
 
     /* AUTO_RESTART is a functional 180 ms analog delay. */
@@ -240,11 +248,8 @@ static void stmp3770_rtc_tick(void* opaque) {
         s->milliseconds++;
     }
 
-    if (s->ctrl & CTRL_ONEMSEC_IRQ_EN) {
+    if (!(s->ctrl & CTRL_ONEMSEC_IRQ)) {
         s->ctrl |= CTRL_ONEMSEC_IRQ;
-    }
-
-    if (s->ctrl & CTRL_ONEMSEC_IRQ_EN) {
         stmp3770_rtc_update_irq(s);
     }
 
@@ -369,10 +374,12 @@ static void stmp3770_rtc_write(void* opaque, hwaddr offset, uint64_t value, unsi
     case REG_CTRL:
         old_ctrl = s->ctrl;
         stmp3770_rtc_apply_write(&s->ctrl, CTRL_WRITABLE_MASK, (uint32_t)value, sct, offset, size);
-        /*
-         * Hardware ties CLKGATE to SFTRST: asserting reset automatically
-         * gates the clock, so firmware polls CLKGATE after setting SFTRST.
-         */
+        /* Local soft reset resets the digital state only. The crystal
+         * domain and its phase survive, just as on a chip-wide reset. */
+        if ((s->ctrl & CTRL_SFTRST) && !(old_ctrl & CTRL_SFTRST)) {
+            stmp3770_rtc_reset(DEVICE(s));
+            return;
+        }
         if (s->ctrl & CTRL_SFTRST) {
             s->ctrl |= CTRL_CLKGATE;
         }
@@ -392,14 +399,12 @@ static void stmp3770_rtc_write(void* opaque, hwaddr offset, uint64_t value, unsi
         if (!((s->persistent[0] | s->analog_persistent[0]) & PERSISTENT0_LCK_SECS)) {
             stmp3770_rtc_apply_write(&s->seconds, 0xFFFFFFFF, (uint32_t)value, sct, offset, size);
             stmp3770_rtc_queue_shadow_write(s, 7);
-            stmp3770_rtc_check_alarm(s);
         }
         return;
 
     case REG_ALARM:
         stmp3770_rtc_apply_write(&s->alarm, 0xFFFFFFFF, (uint32_t)value, sct, offset, size);
         stmp3770_rtc_queue_shadow_write(s, 6);
-        stmp3770_rtc_check_alarm(s);
         return;
 
     case REG_WATCHDOG:
@@ -478,6 +483,8 @@ static void stmp3770_rtc_reset(DeviceState* dev) {
     }
     s->copy_to_shadow = 0;
     s->copy_to_analog = 0;
+    s->copy_reg = 0;
+    s->copy_shadow = false;
     s->debug = 0;
     s->version = 0x02000000; /* RTC Block v2.0 */
     stmp3770_rtc_queue_shadow_refresh(s);
@@ -507,6 +514,7 @@ static void stmp3770_rtc_finalize(Object* obj) {
     STMP3770RTCState* s = STMP3770_RTC(obj);
 
     timer_free(s->copy_timer);
+    ptimer_free(s->tick);
 }
 
 /* In-memory fork: preserve the destination's host connections and callbacks. */
@@ -527,11 +535,14 @@ static bool copy_rtc_state(DeviceState* target, const DeviceState* source) {
     memcpy(dst->analog_persistent, src->analog_persistent, sizeof(dst->analog_persistent));
     dst->analog_initialized = src->analog_initialized;
     dst->power_off = src->power_off;
+    dst->alarm_match = src->alarm_match;
     dst->off_msec = src->off_msec;
     dst->analog_msec_phase = src->analog_msec_phase;
     dst->msec_resolution_phase = src->msec_resolution_phase;
     dst->copy_to_shadow = src->copy_to_shadow;
     dst->copy_to_analog = src->copy_to_analog;
+    dst->copy_reg = src->copy_reg;
+    dst->copy_shadow = src->copy_shadow;
     return true;
 }
 

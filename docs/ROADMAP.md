@@ -1,24 +1,24 @@
 # Aspem integration roadmap
 
-Current integration baseline: Aspem `764fd20` plus the shared conditional
-breakpoint milestone below (2026-12-14). Historical Emu98 comparison:
+Current integration baseline: Aspem `0640561` plus the shared CPU data
+watchpoint and RTC milestones below (2026-12-14). Historical Emu98 comparison:
 `fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
 
 ## Delivery priorities
 
-**Product integration resumes now.** TIMROT, PWM, fixed and XBUS clock
-domains, ICOLL arbitration, DMA retirement, and NAND ownership have
-received focused fidelity corrections. Do not require a cycle-accurate
-STMP3770 before delivering user features. Hardware fidelity remains a
-parallel track: fix demonstrable defects, prioritize issues blocking
-guest behavior or new features, and preserve native fork/continuation
-semantics. Record unsupported silicon details without guessing.
+**Three concurrent development tracks:** hardware fidelity, core tooling
+and product experience. Neither fidelity nor feature integration must
+finish before the other progresses. Coordinate by actual dependencies,
+keep the shared native core authoritative, and deliver useful changes
+across tracks when feasible. Do not require cycle-accurate STMP3770
+before continuing frontend work, or defer substantive hardware research
+until the desktop is complete.
 
 | Milestone | Current state | Completion target |
 | --- | --- | --- |
-| Shared debugger | Native PC breakpoints, masked register conditions, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Data watchpoints, bounded trace, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
+| Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Bounded trace, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
 | Portable snapshots | Independent native forks, immutable in-memory checkpoints, canonical launch identity | Versioned field codecs for CPU/MMU, memory, event/clock state, devices, USB, NAND and session metadata. Validate imports before replacing a running session; demonstrate exact continuation across processes and independent forks. |
 | Desktop and Agent | Qt calculator/debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, persistent settings/layout, native HP-specific skin and responsive workbench. Structured automation, no frontend-specific emulator. |
 | Guest storage | Stock HID catalog, exact Program read/export and verified new Program import via independent forks | Expand confirmed object formats and management operations through the guest protocol; verify data across normal OFF/ON and export. |
@@ -63,6 +63,22 @@ arbitrary expressions and instruction tracing are not implemented here.
 Clang 18 Release: all 280 Python tests, 13 Agent tests and 3 CTests
 including the offscreen Qt smoke pass. No new physical or private-stock
 acceptance is claimed for this debugger-only milestone.
+
+## Parallel debugger and RTC checkpoint
+
+Native CPU data watchpoints now match overlapping virtual or physical
+data ranges and report the first successful transfer after its slot.
+Agent returns a structured watchpoint stop and Qt provides a range
+editor, removal, listing, and access details. Checkpoint/fork copies
+the configuration; host inspection and instruction fetches do not
+trigger it. In parallel, RTC digital reset, analog alarm comparison,
+interrupt delivery and active copy transaction scheduling were revised
+against Chapter 19. Both tracks have directed regression coverage.
+
+The next core-tooling target remains portable snapshots and bounded
+instruction tracing; desktop resources/layout and DMA/RTC/clock/MMU
+research continue in parallel as feasible. Original matching private
+firmware is still needed for new stock-system acceptance.
 
 ## First desktop checkpoint
 

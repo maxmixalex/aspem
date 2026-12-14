@@ -396,6 +396,42 @@ static void test_dma_nand_lock_fork() {
     check(rd(m, apbh + 0x200) == 0 && rd(m, apbh + 0x270) == other,
           "owner reset releases original queue");
 }
+static void test_rtc_copy_fork() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "RTC copy fork fixture");
+    constexpr uint32_t rtc = 0x8005c000;
+    const auto wr = [](AspemMachine* m, uint32_t a, uint32_t v) {
+        check(aspem_machine_write(m, a, 4, v), "RTC write");
+    };
+    const auto rd = [](AspemMachine* m, uint32_t a) {
+        uint32_t v = 0;
+        check(aspem_machine_read(m, a, 4, &v), "RTC read");
+        return v;
+    };
+    auto* m = original.get();
+    wr(m, rtc + 8, 0xc0000000);
+    check(aspem_machine_advance(m, 3000000), "RTC initial shadow refresh");
+    wr(m, rtc + 0x70, 0x11223344);
+    check(aspem_machine_advance(m, 250000), "partial P1 copy");
+    wr(m, rtc + 0x60, 0x100);
+    Machine branch(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(branch), "fork active RTC copy with lower-index queued write");
+    auto* b = branch.get();
+    wr(b, rtc + 0x80, 0x12345678);
+    for (auto* item : {m, b}) {
+        check(aspem_machine_advance(item, 124999), "before RTC copy deadline");
+        check(rd(item, rtc + 0x10) & (2U << 8), "P1 remains pending");
+        check(aspem_machine_advance(item, 1), "RTC copy deadline");
+        check(!(rd(item, rtc + 0x10) & (2U << 8)), "P1 completes first");
+        check(rd(item, rtc + 0x10) & (1U << 8), "P0 still queued");
+        check(aspem_machine_advance(item, 375000), "P0 copy deadline");
+    }
+    check(((rd(m, rtc + 0x10) >> 8) & 0xff) == 0, "original copy queue drained");
+    check(((rd(b, rtc + 0x10) >> 8) & 0xff) == 4, "branch P2 remains pending");
+    check(aspem_machine_advance(b, 375000), "branch-specific P2 copy");
+    check(rd(m, rtc + 0x80) == 0 && rd(b, rtc + 0x80) == 0x12345678, "independent RTC shadow data");
+}
 static void test_pwm_phase_fork() {
     using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
     Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -1232,6 +1268,7 @@ int main() {
     test_icoll_arbitration_fork();
     test_dma_deferred_completion_fork();
     test_dma_nand_lock_fork();
+    test_rtc_copy_fork();
     test_pwm_phase_fork();
     test_ocrom_backing();
     test_ecc4_codec();

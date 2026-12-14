@@ -216,6 +216,9 @@ static bool load(AspemArm* m, uint32_t address, unsigned width, bool user, uint3
             o_fault(&m->cpu, address, 8, 0, false);
         return false;
     }
+    if (m->observe_data)
+        m->observe_data(m->observe_opaque, address & ~(width - 1u), physical & ~(width - 1u), width,
+                        *value, false);
     if (rotate && width == 4)
         *value = o_ror(*value, (address & 3u) * 8u);
     return true;
@@ -240,6 +243,9 @@ bool o_store(AspemArm* m, uint32_t address, unsigned width, bool user, uint32_t 
             o_fault(&m->cpu, address, 8, 0, false);
         return false;
     }
+    if (m->observe_data)
+        m->observe_data(m->observe_opaque, address & ~(width - 1u), physical & ~(width - 1u), width,
+                        value, true);
     return true;
 }
 bool o_cp15(AspemArm* m, uint32_t op) {

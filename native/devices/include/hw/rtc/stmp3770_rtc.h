@@ -43,12 +43,14 @@ struct STMP3770RTCState {
     uint32_t analog_seconds;
     uint32_t analog_alarm;
     uint32_t analog_persistent[STMP3770_RTC_NUM_PERSISTENT];
-    bool analog_initialized, power_off;
+    bool analog_initialized, power_off, alarm_match;
     unsigned off_msec;
     uint16_t analog_msec_phase;
     uint8_t msec_resolution_phase;
     uint8_t copy_to_shadow;
     uint8_t copy_to_analog;
+    uint8_t copy_reg;
+    bool copy_shadow;
 
     /* 1 kHz tick timer (drives ms counter, watchdog, seconds, alarm) */
     ptimer_state* tick;

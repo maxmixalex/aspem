@@ -72,6 +72,23 @@ typedef struct {
 bool aspem_machine_run_until_breakpoints(AspemMachine* machine, uint64_t steps,
                                          const AspemBreakpoint* breakpoints, size_t count,
                                          bool* hit);
+/* CPU data watchpoints only: successful aligned virtual/physical data
+ * transfers, excluding instruction fetches, page-table walks, DMA and
+ * host inspection. access bit 0 = read, bit 1 = write. Ranges overlap by
+ * byte. Report the first matching transfer, stop after its scheduler slot
+ * (including remaining transfers of the same instruction). */
+typedef struct {
+    uint32_t address, length, access;
+    bool physical;
+} AspemWatchpoint;
+typedef struct {
+    bool hit, write;
+    uint32_t index, pc, virtual_address, physical_address, width, value;
+} AspemWatchHit;
+bool aspem_machine_run_debug(AspemMachine* machine, uint64_t steps,
+                             const AspemBreakpoint* breakpoints, size_t count, bool* hit,
+                             const AspemWatchpoint* watches, size_t watch_count,
+                             AspemWatchHit* watch_hit);
 /* Read one aligned ARM (4-byte) or Thumb (2-byte) instruction from guest
  * backing memory. Virtual inspection uses current fetch permissions and TLB,
  * but never mutates the live CPU, TLB, peripheral registers or scheduler. */

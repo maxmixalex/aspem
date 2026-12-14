@@ -38,6 +38,42 @@ class SessionControls {
     static std::string breakpoint_register_name(uint32_t index) {
         return index == 16 ? "cpsr" : "r" + std::to_string(index);
     }
+    const std::vector<AspemWatchpoint>& watchpoints() const {
+        return watchpoints_;
+    }
+    const AspemWatchHit& last_watch_hit() const {
+        return last_watch_;
+    }
+    static const char* watch_access_name(uint32_t access) {
+        return access == 1 ? "read" : access == 2 ? "write" : "read_write";
+    }
+    void change_watchpoint(AspemWatchpoint watch, bool add) {
+        const auto it =
+            std::find_if(watchpoints_.begin(), watchpoints_.end(), [&](const auto& entry) {
+                return entry.address == watch.address && entry.physical == watch.physical;
+            });
+        if (!add) {
+            if (it != watchpoints_.end())
+                watchpoints_.erase(it);
+            last_watch_ = {};
+            return;
+        }
+        if (!watch.length || !watch.access || watch.access > 3 ||
+            uint64_t{watch.address} + watch.length > UINT64_C(0x100000000))
+            throw std::invalid_argument("Invalid watchpoint range or access");
+        if (it != watchpoints_.end())
+            *it = watch;
+        else {
+            if (watchpoints_.size() == 128)
+                throw std::invalid_argument("Watchpoint limit reached");
+            watchpoints_.push_back(watch);
+        }
+        last_watch_ = {};
+    }
+    void clear_watchpoints() {
+        watchpoints_.clear();
+        last_watch_ = {};
+    }
     unsigned generation() const {
         return generation_;
     }
@@ -65,8 +101,8 @@ class SessionControls {
             throw std::runtime_error("Native machine fork failed");
         const auto id = next_checkpoint_;
         const auto elapsed_slots = aspem_machine_slots(copy.get());
-        checkpoints_.push_back({id, std::move(copy), keys_, breakpoints_, fault_, usb_connected_,
-                                battery_adc_, battery_set_});
+        checkpoints_.push_back({id, std::move(copy), keys_, breakpoints_, watchpoints_, fault_,
+                                usb_connected_, battery_adc_, battery_set_});
         ++next_checkpoint_;
         return {id, elapsed_slots};
     }
@@ -77,10 +113,13 @@ class SessionControls {
             throw std::runtime_error("Native checkpoint restore failed");
         // Allocate host metadata before replacing the current machine.
         auto breakpoints = entry.breakpoints;
+        auto watchpoints = entry.watchpoints;
         auto fault = entry.fault;
         machine_ = std::move(copy);
         keys_ = entry.keys;
         breakpoints_ = std::move(breakpoints);
+        watchpoints_ = std::move(watchpoints);
+        last_watch_ = {};
         fault_ = std::move(fault);
         usb_connected_ = entry.usb_connected;
         battery_adc_ = entry.battery_adc;
@@ -96,10 +135,13 @@ class SessionControls {
         if (!copy)
             throw std::runtime_error("Native machine fork failed");
         auto breakpoints = breakpoints_;
+        auto watchpoints = watchpoints_;
         auto fault = fault_;
         target.machine_ = std::move(copy);
         target.keys_ = keys_;
         target.breakpoints_ = std::move(breakpoints);
+        target.watchpoints_ = std::move(watchpoints);
+        target.last_watch_ = {};
         target.fault_ = std::move(fault);
         target.usb_connected_ = usb_connected_;
         target.battery_adc_ = battery_adc_;
@@ -117,6 +159,7 @@ class SessionControls {
         fault_.clear();
         keys_.fill(false);
         breakpoints_.clear();
+        clear_watchpoints();
         usb_connected_ = battery_set_ = false;
         ++generation_;
     }
@@ -153,6 +196,7 @@ class SessionControls {
         auto key = item.key();
         auto next = StockStorage(machine()).import_new_program(item);
         machine_ = std::move(next);
+        last_watch_ = {};
         ++generation_;
         return key;
     }
@@ -213,6 +257,10 @@ class SessionControls {
     struct RunResult {
         uint64_t used{};
         bool hit{};
+        AspemWatchHit watch{};
+        const char* reason() const {
+            return watch.hit ? "watchpoint" : hit ? "breakpoint" : "budget";
+        }
     };
     RunResult run(uint64_t slots, bool honor_breakpoints) {
         if (slots > max_run_slots)
@@ -222,22 +270,27 @@ class SessionControls {
         AspemOcromStatus rom{};
         aspem_machine_ocrom_status(machine(), &rom);
         bool hit = false;
+        last_watch_ = {};
         while (aspem_machine_slots(machine()) - before < slots && !hit) {
             const auto remaining = slots - (aspem_machine_slots(machine()) - before);
             const auto budget = std::min(remaining, rom.backed ? max_run_slots : UINT64_C(1000000));
             const auto old = aspem_machine_slots(machine());
+            bool pc_hit = false;
+            const bool debug =
+                honor_breakpoints && (!breakpoints_.empty() || !watchpoints_.empty());
             const bool ok =
-                honor_breakpoints && !breakpoints_.empty()
-                    ? aspem_machine_run_until_breakpoints(machine(), budget, breakpoints_.data(),
-                                                          breakpoints_.size(), &hit)
-                    : aspem_machine_run(machine(), budget);
+                debug ? aspem_machine_run_debug(machine(), budget, breakpoints_.data(),
+                                                breakpoints_.size(), &pc_hit, watchpoints_.data(),
+                                                watchpoints_.size(), &last_watch_)
+                      : aspem_machine_run(machine(), budget);
             check_execution(ok);
+            hit = pc_hit || last_watch_.hit;
             if (!hit && aspem_machine_slots(machine()) == old) {
                 fault_ = "Native execution made no progress";
                 throw std::runtime_error(fault_);
             }
         }
-        return {aspem_machine_slots(machine()) - before, hit};
+        return {aspem_machine_slots(machine()) - before, hit, last_watch_};
     }
     static constexpr size_t max_taps = 32;
     struct Tap {
@@ -248,6 +301,7 @@ class SessionControls {
         uint64_t requested{}, used{};
         size_t completed{};
         bool hit{};
+        AspemWatchHit watch{};
     };
     SequenceResult sequence(std::span<const Tap> taps) {
         require_running();
@@ -274,6 +328,7 @@ class SessionControls {
                 result.used += held.used + settled.used;
                 if (held.hit || settled.hit) {
                     result.hit = true;
+                    result.watch = held.hit ? held.watch : settled.watch;
                     break;
                 }
                 ++result.completed;
@@ -290,6 +345,7 @@ class SessionControls {
     struct ConditionalResult {
         uint64_t used{};
         const char* reason = "budget";
+        AspemWatchHit watch{};
     };
     ConditionalResult run_until(uint64_t budget, uint64_t poll, RunCondition condition) {
         require_running();
@@ -319,7 +375,8 @@ class SessionControls {
             const auto part = run(std::min(poll, budget - result.used), true);
             result.used += part.used;
             if (part.hit) {
-                result.reason = "breakpoint";
+                result.reason = part.reason();
+                result.watch = part.watch;
                 break;
             }
         }
@@ -343,6 +400,7 @@ class SessionControls {
         Machine state;
         std::array<bool, 81> keys;
         std::vector<AspemBreakpoint> breakpoints;
+        std::vector<AspemWatchpoint> watchpoints;
         std::string fault;
         bool usb_connected;
         unsigned battery_adc;
@@ -363,6 +421,8 @@ class SessionControls {
     std::function<void()> restart_;
     std::array<bool, 81> keys_{};
     std::vector<AspemBreakpoint> breakpoints_;
+    std::vector<AspemWatchpoint> watchpoints_;
+    AspemWatchHit last_watch_{};
     std::string fault_;
     bool usb_connected_{};
     unsigned generation_{};

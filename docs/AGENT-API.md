@@ -53,9 +53,9 @@ than leaving an ambiguously running request.
 | `machine.info` | none | Machine, SoC, boot kind, NAND configuration, CHIPID |
 | `machine.status` | none | Current CPU, slots, virtual time, inputs, power, LCD and fault state |
 | `machine.run` | `slots` (0–50000000) | Requested/completed slots, stop reason, current state |
-| `machine.step` | none | One functional slot, ignoring breakpoints |
-| `machine.run_until` | `slots`, `condition`, optional `poll_slots` | Bounded sampled LCD change / PMU shutdown or breakpoint |
-| `machine.restart` | none | Cold restart from retained inputs and current virtual NAND; reset transient state and breakpoints |
+| `machine.step` | none | One functional slot, ignoring breakpoints and data watchpoints |
+| `machine.run_until` | `slots`, `condition`, optional `poll_slots` | Bounded LCD change / PMU shutdown / breakpoint / watchpoint |
+| `machine.restart` | none | Cold restart from retained inputs and current virtual NAND; reset transient state and debugger points |
 | `keyboard.keys` | none | Canonical names and key codes |
 | `keyboard.down`, `keyboard.up` | `key` | Current state; held keys persist across requests |
 | `keyboard.tap` | `key`, optional `hold_slots`, `settle_slots` | Press, advance, release, settle; returns execution result |
@@ -73,6 +73,9 @@ than leaving an ambiguously running request.
 | `debug.breakpoint.remove` | `address` | Remove PC breakpoint; returns sorted address list |
 | `debug.breakpoint.list`, `.clear` | none | Sorted address list / empty list |
 | `debug.breakpoint.details` | none | Sorted objects containing address and optional register condition |
+| `debug.watchpoint.add` | `address`, `length`, `access`, optional `space` | Add or replace CPU data range; returns range list |
+| `debug.watchpoint.remove` | `address`, optional `space` | Remove matching range; returns range list |
+| `debug.watchpoint.list`, `.clear` | none | Range list / empty list |
 | `usb.connect`, `usb.disconnect` | none | Virtual cable state only |
 | `power.battery` | `adc` (0–4095) | Raw virtual battery ADC input, not a percentage |
 | `storage.export_nand` | `path` | Export current virtual NAND to a new local file; byte count |
@@ -88,7 +91,7 @@ not imply automatic guest-level knowledge.
 A slot advances functional virtual time by 20 ns; it does not imply a retired
 instruction or physical cycle accuracy. `machine.status` reports the absolute
 scheduler slot count, including bootloader work. `machine.run` reports the
-per-request actual slot count, with reason `budget` or `breakpoint`. A breakpoint
+per-request actual slot count, with reason `budget`, `breakpoint`, or `watchpoint`. A breakpoint
 matches the virtual PC before a runnable CPU slot, not a physical memory address;
 `machine.step` can advance past a hit. `memory.read` is a separate physical
 backing operation for SRAM mirrors, DRAM, and provided OCROM. It refuses MMIO,
@@ -102,7 +105,7 @@ for opcode, physical address and mnemonic. Observation does not mutate the
 live TLB, fault registers, counters or devices. The conservative preview
 recognizes common ARMv5TE and Thumb-1 instructions; unknown encodings stay
 `.word` or `.hword`, including isolated Thumb BL/BLX halves. It is not a full
-assembler or control-flow analyzer. Watchpoints remain unimplemented.
+assembler or control-flow analyzer. CPU data watchpoints are described below.
 
 `machine.info.baseline_sha256` is a canonical SHA-256 binding to the retained
 launch inputs and hardware options, not their filenames or mutable NAND.
@@ -117,7 +120,7 @@ should observe `display.capture` and the status before deciding the next action.
 Status, display capture, memory reads and breakpoint bookkeeping do not advance
 the virtual clock. Guest faults latch until cold restart or restoration of a healthy checkpoint; inspection remains
 available. A cold restart retains the current virtual NAND but discards volatile
-CPU/device state, held keys, cable state, battery overrides and breakpoints.
+CPU/device state, held keys, cable state, battery overrides and debugger points.
 It increments `generation`. It is not an original-OS graceful shutdown; save in
 the guest first if that matters. Source files are never written by the emulator.
 `storage.export_nand` explicitly exports the guest's current NAND (not a full
@@ -139,7 +142,7 @@ with Calculator("program.bin", executable="build/native/aspem-cli", kind="sram")
 optional native `state`. A separate `Calculator` owns a separate process and
 independent guest state. No proprietary input is embedded in the SDK or tests.
 
-Portable full-state serialization, data watchpoints and arbitrary condition
+Portable full-state serialization, instruction traces and arbitrary condition
 expressions remain future work. See the object browsing section for the
 currently supported stock USB operations.
 
@@ -166,6 +169,42 @@ one returns reason `breakpoint` without executing that slot. Explicit
 step still ignores breakpoints. Checkpoint restoration and a Qt live
 fork copy the complete condition, whereas cold restart clears the list.
 This is masked register equality, not a general expression language.
+
+## CPU data watchpoints
+
+The same native debugger supports range-based CPU data watchpoints in
+Agent and Qt. `debug.watchpoint.add` accepts `address` (uint32),
+`length` (positive uint32, no wrap), `access` (`read`, `write`, or
+`read_write`), and optional `space` (`virtual` default, or `physical`).
+A matching address/space replaces the existing range; at most 128 ranges
+are retained. List, add, remove and clear return the ranges in insertion
+order. Removal takes address and optional space.
+
+```jsonl
+{"id":1,"method":"debug.watchpoint.add","params":{"address":128,"length":4,"access":"write","space":"physical"}}
+{"id":2,"method":"machine.run","params":{"slots":100}}
+```
+
+Matching occurs on successful ARM/Thumb data transfers, after address
+translation. The watched byte range may overlap any part of the actual
+aligned transfer. A hit stops **after the scheduler slot** containing
+the access, unlike a PC breakpoint which stops before its slot.
+For a multiple-transfer instruction, the first matching access is
+reported; the remaining operations of that instruction still execute.
+Instruction fetches, page-table reads, DMA, USB host operations and
+debugger inspection are not data watchpoint events. The result includes
+`reason: "watchpoint"` and a `watchpoint` object: `index` (zero-based
+list index), `pc` (accessing instruction), `virtual_address`,
+`physical_address`, `width` in bytes, raw transfer `value`, and
+`access` ("read" or "write"). The returned machine state is the
+post-slot state. Unaligned rotated ARM loads report aligned transfer
+addresses and the raw bus word. No additional guest memory read is made.
+
+The stop reason also propagates through bounded run-until, tap and key
+sequences. Explicit step ignores both PC breakpoints and data watchpoints.
+Checkpoints and live forks retain the watchpoint list, not stale last-hit
+display metadata. Cold restart clears the list. Watchpoint setup and
+inspection do not advance guest time.
 
 ## Repeated experiments (in-memory checkpoints)
 
@@ -201,7 +240,7 @@ The list contains 1–32 taps, using the ordinary tap defaults and key aliases.
 The sum of every hold and settle must fit one 50-million-slot request. Both
 layers validate the entire list; an invalid later tap does not execute earlier
 ones. The result includes `completed_taps`, `completed_slots`, `reason` and
-`state`. A breakpoint or fault releases the active synthetic tap and prevents
+`state`. A breakpoint, watchpoint or fault releases the active synthetic tap and prevents
 later taps; it does not roll back earlier completed operations. For rollback,
 use a checkpoint. Held modifiers outside the sequence are preserved.
 
@@ -209,11 +248,11 @@ use a checkpoint. Held modifiers outside the sequence are preserved.
 `powered_off`) and optional `poll_slots` (50,000–50,000,000; default 1,000,000).
 It compares the visible LCD with the initial frame or checks PMU shutdown,
 without consuming guest time for observation. It stops on a matching sample,
-a PC breakpoint, or the exact total budget. A frame change that appears and
+a PC breakpoint, a data watchpoint, or the exact total budget. A frame change that appears and
 disappears between samples may be missed. There is no expression evaluation,
 shell, wall-clock polling or implicit infinite run. The response uses the same
 run-result schema; `reason` is `display_changed`, `powered_off`, `breakpoint`
-or `budget`.
+or `watchpoint` or `budget`.
 
 JSONL is strictly UTF-8 JSON; nonstandard numeric constants and duplicate keys
 are rejected. The native response reader bounds each line to 262,144 characters.

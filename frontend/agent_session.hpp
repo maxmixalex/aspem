@@ -171,11 +171,34 @@ class AgentSession : private SessionControls {
         out << "]}";
         return out.str();
     }
+    static std::string watch_hit_json(const AspemWatchHit& hit) {
+        if (!hit.hit)
+            return {};
+        return ",\"watchpoint\":{\"index\":" + std::to_string(hit.index) +
+               ",\"pc\":" + std::to_string(hit.pc) +
+               ",\"virtual_address\":" + std::to_string(hit.virtual_address) +
+               ",\"physical_address\":" + std::to_string(hit.physical_address) +
+               ",\"width\":" + std::to_string(hit.width) +
+               ",\"value\":" + std::to_string(hit.value) +
+               ",\"access\":" + quote(hit.write ? "write" : "read") + '}';
+    }
+    std::string watchpoints_json() const {
+        std::string result = "[";
+        for (const auto& watch : watchpoints()) {
+            if (result.size() > 1)
+                result += ',';
+            result += "{\"address\":" + std::to_string(watch.address) +
+                      ",\"length\":" + std::to_string(watch.length) +
+                      ",\"access\":" + quote(watch_access_name(watch.access)) +
+                      ",\"space\":" + quote(watch.physical ? "physical" : "virtual") + '}';
+        }
+        return result + ']';
+    }
     std::string run_result(uint64_t requested, RunResult r) const {
         return "{\"requested_slots\":" + std::to_string(requested) +
                ",\"completed_slots\":" + std::to_string(r.used) +
-               ",\"reason\":" + quote(r.hit ? "breakpoint" : "budget") + ",\"state\":" + status() +
-               '}';
+               ",\"reason\":" + quote(r.reason()) + watch_hit_json(r.watch) +
+               ",\"state\":" + status() + '}';
     }
     static std::string checkpoint_json(CheckpointInfo info) {
         return "{\"id\":" + std::to_string(info.id) +
@@ -224,7 +247,8 @@ class AgentSession : private SessionControls {
             const auto result = run_until(budget, number(args[3], max_run_slots), condition);
             return "{\"requested_slots\":" + std::to_string(budget) +
                    ",\"completed_slots\":" + std::to_string(result.used) +
-                   ",\"reason\":" + quote(result.reason) + ",\"state\":" + status() + '}';
+                   ",\"reason\":" + quote(result.reason) + watch_hit_json(result.watch) +
+                   ",\"state\":" + status() + '}';
         }
         if (op == "restart") {
             arity(0);
@@ -287,12 +311,14 @@ class AgentSession : private SessionControls {
                                 number(args[i + 2], max_run_slots)});
             const auto result = sequence(taps);
             if (op == "tap")
-                return run_result(result.requested, {result.used, result.hit});
+                return run_result(result.requested, {result.used, result.hit, result.watch});
             return "{\"requested_slots\":" + std::to_string(result.requested) +
                    ",\"completed_slots\":" + std::to_string(result.used) +
-                   ",\"completed_taps\":" + std::to_string(result.completed) +
-                   ",\"reason\":" + quote(result.hit ? "breakpoint" : "budget") +
-                   ",\"state\":" + status() + '}';
+                   ",\"completed_taps\":" + std::to_string(result.completed) + ",\"reason\":" +
+                   quote(result.watch.hit ? "watchpoint"
+                         : result.hit     ? "breakpoint"
+                                          : "budget") +
+                   watch_hit_json(result.watch) + ",\"state\":" + status() + '}';
         }
         if (op == "frame") {
             arity(0);
@@ -349,6 +375,33 @@ class AgentSession : private SessionControls {
             return "{\"address\":" + std::to_string(address) +
                    ",\"count\":" + std::to_string(count) + ",\"hex\":\"" +
                    hex(bytes.data(), bytes.size()) + "\"}";
+        }
+        if (op == "wp-list" || op == "wp-clear") {
+            arity(0);
+            if (op == "wp-clear")
+                clear_watchpoints();
+            return watchpoints_json();
+        }
+        if (op == "wp-add" || op == "wp-remove") {
+            bool add = op == "wp-add";
+            arity(add ? 4 : 2);
+            auto address = static_cast<uint32_t>(number(args[1], UINT32_MAX));
+            if (args[2] != "virtual" && args[2] != "physical")
+                throw std::invalid_argument("Unknown watchpoint address space");
+            AspemWatchpoint watch{address, 0, 0, args[2] == "physical"};
+            if (add) {
+                watch.length = static_cast<uint32_t>(number(args[3], UINT32_MAX));
+                if (args[4] == "read")
+                    watch.access = 1;
+                else if (args[4] == "write")
+                    watch.access = 2;
+                else if (args[4] == "read_write")
+                    watch.access = 3;
+                else
+                    throw std::invalid_argument("Unknown watchpoint access");
+            }
+            change_watchpoint(watch, add);
+            return watchpoints_json();
         }
         if (op == "bp-details") {
             arity(0);

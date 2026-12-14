@@ -593,14 +593,56 @@ bool aspem_machine_next_event(AspemMachine* m) {
     native_advance(m, MAX(m->now, m->next_deadline));
     return complete(m, true);
 }
-bool aspem_machine_run_until_breakpoints(AspemMachine* m, uint64_t steps,
-                                         const AspemBreakpoint* breakpoints, size_t count,
-                                         bool* hit) {
+typedef struct {
+    const AspemWatchpoint* watches;
+    size_t count;
+    AspemWatchHit* result;
+    uint32_t pc;
+} WatchObservation;
+
+static void observe_data_transfer(void* opaque, uint32_t va, uint32_t pa, unsigned width,
+                                  uint32_t value, bool write) {
+    WatchObservation* observer = opaque;
+    if (observer->result->hit)
+        return;
+    for (size_t i = 0; i < observer->count; ++i) {
+        const AspemWatchpoint* watch = &observer->watches[i];
+        uint32_t address = watch->physical ? pa : va;
+        if (!(watch->access & (write ? 2u : 1u)) || (uint64_t)address + width <= watch->address ||
+            (uint64_t)watch->address + watch->length <= address)
+            continue;
+        uint32_t mask = width == 4 ? UINT32_MAX : (1u << (8 * width)) - 1u;
+        *observer->result = (AspemWatchHit){
+            .hit = true,
+            .write = write,
+            .index = (uint32_t)i,
+            .pc = observer->pc,
+            .virtual_address = va,
+            .physical_address = pa,
+            .width = width,
+            .value = value & mask,
+        };
+        return;
+    }
+}
+
+bool aspem_machine_run_debug(AspemMachine* m, uint64_t steps, const AspemBreakpoint* breakpoints,
+                             size_t count, bool* hit, const AspemWatchpoint* watches,
+                             size_t watch_count, AspemWatchHit* watch_hit) {
     if (hit)
         *hit = false;
-    if (!m || !m->boot_loaded || steps > 100000000 || count > 128 ||
-        (count && (!breakpoints || !hit)))
+    if (watch_hit)
+        *watch_hit = (AspemWatchHit){0};
+    if (!m || !m->boot_loaded || steps > 100000000 || count > 128 || watch_count > 128 ||
+        (count && (!breakpoints || !hit)) || (watch_count && (!watches || !watch_hit)))
         return false;
+    for (size_t i = 0; i < watch_count; ++i) {
+        const AspemWatchpoint* watch = &watches[i];
+        if (!watch->length || !watch->access || watch->access > 3 ||
+            (uint64_t)watch->address + watch->length > UINT64_C(0x100000000))
+            return false;
+    }
+    WatchObservation observer = {watches, watch_count, watch_hit, 0};
     for (size_t i = 0; i < count; ++i) {
         const AspemBreakpoint* bp = &breakpoints[i];
         if (bp->register_index > 16 || (bp->value & ~bp->mask))
@@ -653,9 +695,21 @@ bool aspem_machine_run_until_breakpoints(AspemMachine* m, uint64_t steps,
             aspem_arm_wake(m->cpu);
         if (!m->clock_permitted && aspem_arm_waiting(m->cpu)) {
             ++m->gated_slots;
-        } else if (!aspem_arm_step(m->cpu)) {
-            ok = false;
-            break;
+        } else {
+            if (watch_count) {
+                observer.pc = m->cpu->cpu.r[15];
+                m->cpu->observe_data = observe_data_transfer;
+                m->cpu->observe_opaque = &observer;
+            }
+            bool step_ok = aspem_arm_step(m->cpu);
+            if (watch_count) {
+                m->cpu->observe_data = NULL;
+                m->cpu->observe_opaque = NULL;
+            }
+            if (!step_ok) {
+                ok = false;
+                break;
+            }
         }
         if (m->now > INT64_MAX - 20) {
             ok = false;
@@ -671,8 +725,15 @@ bool aspem_machine_run_until_breakpoints(AspemMachine* m, uint64_t steps,
         }
         if (m->reset_pending)
             reset_machine(m);
+        if (watch_hit && watch_hit->hit)
+            break;
     }
     return complete(m, ok);
+}
+bool aspem_machine_run_until_breakpoints(AspemMachine* m, uint64_t steps,
+                                         const AspemBreakpoint* breakpoints, size_t count,
+                                         bool* hit) {
+    return aspem_machine_run_debug(m, steps, breakpoints, count, hit, NULL, 0, NULL);
 }
 bool aspem_machine_run_until(AspemMachine* m, uint64_t steps, const uint32_t* addresses,
                              size_t count, bool* hit) {

@@ -195,3 +195,76 @@ async def test_rtc_msec_resolution_contract(machine):
         assert await machine.readl(RTC_BASE + 0x020) == before + 8, (
             f"RTC MSEC_RES={resolution} must advance the counter once per {resolution} ms"
         )
+
+
+@pytest.mark.asyncio
+async def test_rtc_copy_in_progress_preserves_register_and_deadline(machine):
+    await machine.writel(RTC_BASE + 8, 0xC0000000)
+    await machine.clock_step(3_000_000)
+    await machine.writel(RTC_BASE + 0x070, 0x12345678)
+    await machine.clock_step(250_000)
+    await machine.writel(RTC_BASE + 0x060, 0x100)
+    assert (await machine.readl(RTC_BASE + 0x010) >> 8) & 0xFF == 3
+    await machine.clock_step(124_999)
+    assert (await machine.readl(RTC_BASE + 0x010) >> 8) & 0xFF == 3
+    await machine.clock_step(1)
+    assert (await machine.readl(RTC_BASE + 0x010) >> 8) & 0xFF == 1
+    await machine.clock_step(375_000)
+    assert (await machine.readl(RTC_BASE + 0x010) >> 8) & 0xFF == 0
+
+
+@pytest.mark.asyncio
+async def test_rtc_soft_reset_discards_uncopied_shadow_writes(machine):
+    await machine.writel(RTC_BASE + 8, 0xC0000000)
+    await machine.clock_step(3_000_000)
+    await machine.writel(RTC_BASE + 0x070, 0x12345678)
+    await machine.clock_step(375_000)
+    await machine.writel(RTC_BASE + 0x070, 0xBAD)
+    await machine.writel(RTC_BASE + 0x020, 99)
+    await machine.writel(RTC_BASE + 0x050, 42)
+    await machine.writel(RTC_BASE + 4, 1 << 31)
+    assert await machine.readl(RTC_BASE) == 0xC0000000
+    assert await machine.readl(RTC_BASE + 0x020) == 0
+    assert await machine.readl(RTC_BASE + 0x050) == 0xFFFFFFFF
+    assert (await machine.readl(RTC_BASE + 0x010) >> 16) & 0xFF == 0xFF
+    await machine.writel(RTC_BASE + 8, 0xC0000000)
+    await machine.clock_step(3_000_000)
+    assert await machine.readl(RTC_BASE + 0x070) == 0x12345678
+
+
+@pytest.mark.asyncio
+async def test_rtc_msec_status_independent_of_mask_and_gate(machine):
+    await machine.writel(RTC_BASE + 8, 0xC0000000)
+    await machine.clock_step(1_000_000)
+    assert await machine.readl(RTC_BASE) & 8
+    assert not (await machine.readl(ICOLL_BASE + 0x050)) & (1 << 16)
+    await machine.writel(RTC_BASE + 4, 2)
+    assert await machine.readl(ICOLL_BASE + 0x050) & (1 << 16)
+    await machine.writel(RTC_BASE + 4, 1 << 30)
+    assert await machine.readl(RTC_BASE) & 8
+    assert not (await machine.readl(ICOLL_BASE + 0x050)) & (1 << 16)
+    await machine.writel(RTC_BASE + 8, 1 << 30)
+    assert await machine.readl(ICOLL_BASE + 0x050) & (1 << 16)
+    await machine.writel(RTC_BASE + 8, 8)
+    assert not (await machine.readl(ICOLL_BASE + 0x050)) & (1 << 16)
+
+
+@pytest.mark.asyncio
+async def test_rtc_alarm_compares_master_not_uncommitted_shadow(machine):
+    await machine.writel(RTC_BASE + 8, 0xC0000000)
+    await machine.clock_step(3_000_000)
+    await machine.writel(RTC_BASE + 0x040, 10)
+    await machine.writel(RTC_BASE + 0x064, 4)
+    await machine.clock_step(750_000)
+    await machine.writel(RTC_BASE + 4, 1)
+    await machine.writel(RTC_BASE + 0x030, 10)
+    assert not (await machine.readl(RTC_BASE)) & 4
+    await machine.clock_step(374_999)
+    assert not (await machine.readl(RTC_BASE)) & 4
+    await machine.clock_step(1)
+    assert await machine.readl(RTC_BASE) & 4
+    assert await machine.readl(ICOLL_BASE + 0x040) & (1 << 22)
+    await machine.writel(RTC_BASE + 8, 4)
+    await machine.clock_step(100_000_000)
+    assert not (await machine.readl(RTC_BASE)) & 4
+    assert not (await machine.readl(RTC_BASE + 0x060)) & 0x80
