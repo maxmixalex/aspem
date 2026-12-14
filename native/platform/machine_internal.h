@@ -16,6 +16,7 @@ struct NativePTimer {
     void (*callback)(void*);
     void* opaque;
     uint64_t count, limit, started_ns;
+    uint32_t phase; /* Fraction of one input tick, in billionths. */
     uint32_t freq;
     unsigned policy;
     bool running, oneshot, transaction;

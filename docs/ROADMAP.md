@@ -107,3 +107,22 @@ import stages changes on a fork, verifies catalog identities and exact source,
 then commits the detached fork. Normal guest OFF is required to persist data;
 instantaneous cold restart is not a substitute. Broader object support and
 portable snapshot encoding remain unfinished; no raw native structs are written.
+
+## Hardware fidelity as a parallel development track
+
+Emu98's hardware review (`4aa187c`, `69b8072`, `87052c5`) illustrates the need
+for exact nominal clock ratios, preserved timer phase, applied rather than
+merely staged clock configuration, and explicit interrupt lifetimes. Apply
+those principles to STMP3770, not SH-specific register values or OS-specific
+workarounds. A working original OS alone does not establish hardware accuracy.
+
+The first focused correction is the common fractional tick phase and TIMROT
+read, IRQ-enable, and gate semantics. See the corresponding directed register
+contracts and stock validation. Next review the applied PWM clock/pending
+configuration, clock-tree propagation and gating, then DMA completion/IRQ
+ordering, RTC and peripheral transfer timing. Test modeled register behavior
+against the appropriate STMP3770 reference and distinguish synthetic contracts
+from stock OS acceptance and physical observations. Keep checkpoint coverage
+in sync with timing state. The CPU execution slot remains a 20 ns functional
+scheduler unit; it is not an instruction-specific ARM926 hardware cycle model.
+The existing desktop/Agent feature roadmap remains in scope.

@@ -665,3 +665,35 @@ Shift/ON-C OFF, confirmed powered-off state, and fresh ON/C boot read back all
 from persistence, reports the guest shutdown requirement, and does not silently
 restart the guest after import. No imported Program was executed. Other object
 formats are not qualified for import/export.
+
+## TIMROT and common clock phase correction (2026-12-14)
+
+The native timer service previously recovered its running count from a rounded
+nanosecond deadline. A non-integral input tick could therefore read one count
+higher immediately after reload. The TIMROT read path also stopped and rearmed
+the timer, IRQ_EN changes reconfigured it, and CLKGATE lost its logical running
+state. Repeated fractional periods accumulated the nanosecond rounding error.
+The common service now retains the fractional tick phase, rounds only the event
+deadline, and carries the residual across reload periods and native forks.
+TIMROT RUNNING_COUNT reads are observational, IRQ_EN changes affect delivery
+without reloading the count, and gate-only transitions pause/resume an active
+channel without reviving an expired one-shot. Relative ROTCOUNT retains its
+existing read-to-clear behavior. Existing USB GPTIMER visible-count semantics
+are retained. These are corrections to the functional clock model, not a new
+claim about exact silicon clock-domain crossings or the TIMROT reload offset.
+
+Four new directed cases failed before the fix. The revised contract covers
+initial/countdown observations, masked/pending/acknowledged interrupts on ICOLL
+source 28, gate pause and fractional-phase continuation, and exact nominal
+periods at six clock/prescale combinations. In particular 1024 modeled periods
+at 32768 Hz expire at 31,250,000 ns, and 2400 at 24 MHz at 100,000 ns. A native
+fork taken during a gated partial tick reaches the same expiry boundary in
+both branches. These are simulated register/event observations, not measured
+crystal accuracy on a physical calculator.
+
+The matching private Rev 17818 NAND/OCROM booted HOME; the LCD showed `2+3=5`
+after 835,172,242 slots. The normal stock storage API listed 58 entries without
+changing the live status or LCD digest; a 72-byte new Program imported and read
+back exactly, increasing the count to 59. No unbacked OCROM reads occurred and
+both source-image digests remained unchanged. This run verifies immediate
+runtime object readback, not durable save of the newly imported Program.

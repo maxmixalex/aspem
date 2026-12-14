@@ -297,10 +297,6 @@ static uint32_t stmp3770_timer_get_freq(STMP3770TimerState* s, int idx) {
     int prescale;
     uint32_t f;
 
-    if (s->rotctrl & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) {
-        return 0;
-    }
-
     select = (t->timctrl >> TIMCTRL_SELECT_SHIFT) & TIMCTRL_SELECT_MASK;
     prescale = 1 << ((t->timctrl >> TIMCTRL_PRESCALE_SHIFT) & TIMCTRL_PRESCALE_MASK);
 
@@ -401,6 +397,7 @@ static void stmp3770_timer_configure(STMP3770TimerState* s, int idx, bool reload
     uint32_t limit = t->fixed_count;
     bool periodic = (t->timctrl & TIMCTRL_RELOAD) != 0;
     bool external = stmp3770_timer_external_source(t);
+    bool gated = (s->rotctrl & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) != 0;
 
     ptimer_transaction_begin(t->ptimer);
 
@@ -422,15 +419,17 @@ static void stmp3770_timer_configure(STMP3770TimerState* s, int idx, bool reload
         }
         ptimer_set_freq(t->ptimer, freq);
         ptimer_set_limit(t->ptimer, 1, 1);
-        ptimer_run(t->ptimer, 0);
+        if (gated)
+            ptimer_stop(t->ptimer);
+        else
+            ptimer_run(t->ptimer, 0);
         t->running = true;
         ptimer_transaction_commit(t->ptimer);
         return;
     }
 
-    /* ptimer_set_freq samples the old running count. Do it before an
-     * UPDATE reload, otherwise it silently overwrites the new count. */
-    uint64_t current_count = ptimer_get_count(t->ptimer);
+    /* The transaction captured the current count and fractional phase.
+     * An explicit UPDATE reload starts a new phase. */
     if (!external) {
         ptimer_set_freq(t->ptimer, freq);
     }
@@ -441,7 +440,6 @@ static void stmp3770_timer_configure(STMP3770TimerState* s, int idx, bool reload
     } else {
         /* Preserve the current count while changing limit or frequency */
         ptimer_set_limit(t->ptimer, limit, 0);
-        ptimer_set_count(t->ptimer, current_count);
     }
 
     if (external) {
@@ -460,6 +458,9 @@ static void stmp3770_timer_configure(STMP3770TimerState* s, int idx, bool reload
     if (limit == 0) {
         ptimer_stop(t->ptimer);
         t->running = false;
+    } else if (gated) {
+        ptimer_stop(t->ptimer);
+        t->running = true;
     } else if (periodic) {
         ptimer_run(t->ptimer, 0); /* periodic mode */
         t->running = true;
@@ -556,11 +557,8 @@ static uint64_t stmp3770_timer_read(void* opaque, hwaddr offset, unsigned size) 
         if (stmp3770_timer_is_duty_cycle(t, idx)) {
             value = ((uint32_t)s->duty_low_count << 16) | s->duty_high_count;
         } else {
-            uint32_t running;
-
-            ptimer_transaction_begin(t->ptimer);
-            running = (uint32_t)ptimer_get_count(t->ptimer);
-            ptimer_transaction_commit(t->ptimer);
+            /* RUNNING_COUNT is observational, unlike relative ROTCOUNT. */
+            uint32_t running = (uint32_t)ptimer_get_count(t->ptimer);
             value = ((running & 0xFFFF) << 16) | (t->fixed_count & 0xFFFF);
         }
 
@@ -597,10 +595,19 @@ static void stmp3770_timer_write_rotctrl(STMP3770TimerState* s, int sct, uint32_
         s->rotctrl |= ROTCTRL_SFTRST;
     }
 
-    if ((old ^ s->rotctrl) & ROTCTRL_CLKGATE) {
-        int i;
-        for (i = 0; i < STMP3770_NUM_TIMERS; i++) {
-            stmp3770_timer_configure(s, i, false);
+    if ((old ^ s->rotctrl) & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) {
+        /* Gating pauses the clock, not the logical channel. In particular
+         * an expired one-shot must not be reloaded on ungate. */
+        bool gated = (s->rotctrl & (ROTCTRL_SFTRST | ROTCTRL_CLKGATE)) != 0;
+        for (int i = 0; i < STMP3770_NUM_TIMERS; i++) {
+            STMP3770TimerChannel* t = &s->timer[i];
+            if (!t->running || stmp3770_timer_external_source(t))
+                continue;
+            if (gated)
+                ptimer_stop(t->ptimer);
+            else
+                ptimer_run(t->ptimer,
+                           !stmp3770_timer_is_duty_cycle(t, i) && !(t->timctrl & TIMCTRL_RELOAD));
         }
     }
     if ((old ^ s->rotctrl) &
@@ -632,8 +639,7 @@ static void stmp3770_timer_write_timctrl(STMP3770TimerState* s, int idx, int sct
 
     if ((old ^ t->timctrl) &
         (TIMCTRL_SELECT_MASK | (TIMCTRL_PRESCALE_MASK << TIMCTRL_PRESCALE_SHIFT) | TIMCTRL_RELOAD |
-         TIMCTRL_IRQ_EN | TIMCTRL3_DUTY_CYCLE |
-         (TIMCTRL3_TEST_SIGNAL_MASK << TIMCTRL3_TEST_SIGNAL_SHIFT))) {
+         TIMCTRL3_DUTY_CYCLE | (TIMCTRL3_TEST_SIGNAL_MASK << TIMCTRL3_TEST_SIGNAL_SHIFT))) {
         if (idx == 3) {
             stmp3770_timer_reset_duty_cycle(s);
         }

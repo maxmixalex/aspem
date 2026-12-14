@@ -159,6 +159,36 @@ static void test_usb_control_write_pacing() {
     } catch (const std::runtime_error&) {
     }
 }
+static void test_timer_phase_fork() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "timer phase fixture creation");
+    constexpr uint32_t timer = 0x80068000;
+    const auto write = [](AspemMachine* m, uint32_t off, uint32_t value) {
+        check(aspem_machine_write(m, timer + off, 4, value), "timer phase register write");
+    };
+    const auto read = [](AspemMachine* m, uint32_t off) {
+        uint32_t value = 0;
+        check(aspem_machine_read(m, timer + off, 4, &value), "timer phase register read");
+        return value;
+    };
+    auto* m = original.get();
+    write(m, 8, 0xc0000000);
+    write(m, 0x20, 0x88);
+    write(m, 0x30, 4);
+    check(aspem_machine_advance(m, 50000), "fractional input phase");
+    write(m, 4, 0x40000000);
+    Machine branch(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(branch), "fork clock-gated fractional phase");
+    for (auto* machine : {m, branch.get()}) {
+        check(read(machine, 0x30) >> 16 == 3, "preserved gated counter");
+        write(machine, 8, 0x40000000);
+        check(aspem_machine_advance(machine, 72070), "advance before timer deadline");
+        check(!(read(machine, 0x20) & 0x8000), "no early expiry after fork");
+        check(aspem_machine_advance(machine, 1), "advance to timer deadline");
+        check(read(machine, 0x20) & 0x8000, "exact deadline restored across fork");
+    }
+}
 static void test_native_fork() {
     AspemMachineConfig config{};
     config.dram_bytes = 1024 * 1024;
@@ -954,6 +984,7 @@ int main() {
     test_stock_reply();
     test_usb_device_frame_rollover();
     test_native_fork();
+    test_timer_phase_fork();
     test_ocrom_backing();
     test_ecc4_codec();
     test_physical_nand();
