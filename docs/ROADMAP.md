@@ -1,0 +1,52 @@
+# Aspem integration roadmap
+
+Baseline: Aspem `2c7cd46`, compared with Emu98 `fec3b1f` (2026-12-14).
+The hardware target remains HP 39gII/STMP3770. Firmware versions are test
+samples, not different CPU models. Keep the native core authoritative; no
+network service, duplicate Python emulator, or physical-device dependency.
+
+## Lessons from Emu98's development
+
+| Reference commit (Emu98) | Adopt for Aspem |
+| --- | --- |
+| `d1d6d11`, `000fe0d` | Shared frontend session lifecycle; usable native Qt workbench with independent sessions. |
+| `81e89a9`, `fe73075` | Portable snapshots and running-state forks before sophisticated automation; shared debugger and Agent protocol. |
+| `1013b25`, `bbd1e33` | Guest-native virtual USB transfers on isolated working copies, with exact readback; do not mutate raw filesystem structures. |
+| `efb87cf`, `2197acc`, `3b93e82` | One debugger for CPU conditions, data watchpoints, trace and dockable state inspection. |
+| `f5fdf49`, `773e96e`, `86910c8` | Separate LCD, keyboard, resource library and layout/skin definitions, then refine native desktop UX. |
+
+## Current gap and order of delivery
+
+| Capability | Aspem baseline | Next integration target |
+| --- | --- | --- |
+| Boot and native session | CLI and Agent have verified private ROM/NAND boot; Qt only had the legacy loader | Shared `BootInputs` and `SessionControls` for CLI/Agent/Qt, real image configuration, bounded desktop execution, input release, fault handling and state inspection (this checkpoint). |
+| Snapshot and fork | NAND export only; not a running-state snapshot | Explicit versioned CPU/MMU, clock/event, SRAM/DRAM, peripheral, USB and NAND state codec; no pointers/host handles. Baseline digest checks, transactional load, exact continuation tests and independent forks. Expose to CLI/Agent and Qt together. |
+| Agent ergonomics | Versioned JSONL and 21 methods | Add typed run-until reasons, batched key sequences, frame hashes/diffs, snapshot/fork and structured trace. Keep wall-clock-free guest execution and explicit budgets. |
+| CPU debugger | PC breakpoints, physical backing reads, step | ARM/Thumb disassembly and execution mode, separate virtual/physical addresses, conditional breakpoints, data watchpoints, bounded trace and register/MMIO inspection. One shared native debugger, not duplicated frontend logic. |
+| USB/storage | Native firmware object transfers qualified, no public object API | Shared virtual HID object client and USB lifecycle, directory, import/export with readback; expose through the SDK, CLI and Qt. Do not claim arbitrary filesystem or object support. |
+| Desktop | Basic native calculator UI | Stable calculator and developer layouts, persistent workspace resources, settings, screenshot capture, responsive rendering, independent sessions and native storage dialog. |
+| Skin/resources | Built-in button grid | Native Qt/SVG skin format inspired by Emu98's final validated resource architecture. HP-specific geometry and legends; no copied CASIO artwork or unnecessary intermediate skin formats. |
+| Source-level debugging | Not implemented | Research original HP language/runtime only after general CPU debugger and storage interfaces are reliable. No promise of parity with CASIO BASIC internals. |
+| Release | Native Linux build/test infrastructure | Windows/Linux build and packaging, reproducible runtime assets, localization and real desktop acceptance. No bundled proprietary ROM/NAND. |
+
+Snapshot completeness is the main technical dependency for reusable experiments,
+transactional guest operations and isolation. Qt development can proceed in
+parallel on the shared execution interface. Do not block useful desktop work on
+skin artwork, packaging, or source-level debugging. Use synthetic inputs in CI;
+use private owner-provided images separately for original firmware acceptance.
+
+## First desktop checkpoint
+
+The native desktop and Agent share boot/restart, execution budget, key mapping,
+PC breakpoints, virtual cable and fault-latching semantics. The desktop opens
+NAND, SB, SRAM or direct ROM inputs with an explicit OCROM, physical ECC4 format,
+NAND hardware profile and CHIPID. The boot dialog's CHIPID defaults to revision
+2 (`0x37b00002`), matching the qualified board; select the actual hardware
+identity and NAND profile for other boards. Use a copy/export for guest storage
+changes. Cold restart is not a graceful original-OS shutdown.
+
+The initial UI deliberately uses native Qt buttons instead of an unfinished skin.
+Run/pause/step, read-only physical memory, CPU state/PC breakpoints, LCD PNG and
+NAND export are available. The Qt offscreen smoke test exercises the shared
+session using a small synthetic ARM program, not a proprietary firmware image.
+The roadmap is not a claim of full Emu98 parity or Windows packaging completion.

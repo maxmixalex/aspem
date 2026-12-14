@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
-#include "keyboard.hpp"
-#include "session.hpp"
+#include "session_controls.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,18 +16,17 @@
 namespace aspem {
 // Native local transport: one bounded text command, one JSON response. The
 // optional Python SDK supplies the public, ID-correlated JSONL protocol.
-class AgentSession {
+class AgentSession : private SessionControls {
   public:
-    static constexpr uint64_t max_run_slots = 50000000;
     static constexpr size_t max_command_bytes = 8192;
     AgentSession(Machine& machine, ImageKind kind, std::string profile, std::string nand_format,
                  uint32_t chip_id, std::function<void()> restart)
-        : machine_(machine), kind_(kind), profile_(std::move(profile)),
-          nand_format_(std::move(nand_format)), chip_id_(chip_id), restart_(std::move(restart)) {}
+        : SessionControls(machine, std::move(restart)), kind_(kind), profile_(std::move(profile)),
+          nand_format_(std::move(nand_format)), chip_id_(chip_id) {}
 
     void serve(std::istream& in, std::ostream& out) {
-        out << "{\"ok\":true,\"result\":{\"protocol\":1,\"state\":" << status() << "}}"
-            << std::endl;
+        out << "{\"ok\":true,\"result\":{\"protocol\":1,\"state\":" << status() << "}}" << '\n'
+            << std::flush;
         std::string line;
         char ch = 0;
         bool overflow = false;
@@ -41,7 +39,7 @@ class AgentSession {
                 continue;
             }
             if (overflow) {
-                out << error("invalid_request", "Native command too long") << std::endl;
+                out << error("invalid_request", "Native command too long") << '\n' << std::flush;
             } else {
                 try {
                     std::istringstream stream(line);
@@ -49,18 +47,19 @@ class AgentSession {
                     for (std::string arg; stream >> arg;)
                         args.push_back(std::move(arg));
                     if (args.size() == 1 && args[0] == "quit") {
-                        out << "{\"ok\":true,\"result\":{}}" << std::endl;
+                        out << "{\"ok\":true,\"result\":{}}" << '\n' << std::flush;
                         return;
                     }
                     // Complete the operation before writing an envelope, so
                     // errors never leave a partial JSON record on stdout.
                     const auto result = dispatch(args);
-                    out << "{\"ok\":true,\"result\":" << result << '}' << std::endl;
+                    out << "{\"ok\":true,\"result\":" << result << '}' << '\n' << std::flush;
                 } catch (const std::invalid_argument& e) {
-                    out << error("invalid_request", e.what()) << std::endl;
+                    out << error("invalid_request", e.what()) << '\n' << std::flush;
                 } catch (const std::exception& e) {
                     out << error(fault_.empty() ? "operation_failed" : "guest_fault", e.what())
-                        << std::endl;
+                        << '\n'
+                        << std::flush;
                 }
             }
             line.clear();
@@ -69,22 +68,9 @@ class AgentSession {
     }
 
   private:
-    Machine& machine_;
     ImageKind kind_;
     std::string profile_, nand_format_;
     uint32_t chip_id_;
-    std::function<void()> restart_;
-    std::array<bool, 81> keys_{};
-    std::vector<uint32_t> breakpoints_;
-    std::string fault_;
-    bool usb_connected_{};
-    unsigned generation_{};
-    unsigned battery_adc_ = 0;
-    bool battery_set_{};
-
-    AspemMachine* machine() const {
-        return machine_.get();
-    }
     static std::string quote(std::string_view value) {
         std::string result = "\"";
         constexpr std::string_view hex = "0123456789abcdef";
@@ -188,58 +174,11 @@ class AgentSession {
         out << "]}";
         return out.str();
     }
-    void require_running() const {
-        if (!fault_.empty())
-            throw std::runtime_error("Guest fault is latched; cold restart required");
-    }
-    void check_execution(bool ok) {
-        AspemOcromStatus rom{};
-        aspem_machine_ocrom_status(machine(), &rom);
-        if (rom.unbacked_reads)
-            fault_ = "Execution accessed unbacked OCROM";
-        else if (!ok)
-            fault_ = "Native execution stopped";
-        if (!fault_.empty())
-            throw std::runtime_error(fault_);
-    }
-    struct RunResult {
-        uint64_t used{};
-        bool hit{};
-    };
-    RunResult run(uint64_t slots, bool honor_breakpoints) {
-        require_running();
-        const auto before = aspem_machine_slots(machine());
-        AspemOcromStatus rom{};
-        aspem_machine_ocrom_status(machine(), &rom);
-        bool hit = false;
-        while (aspem_machine_slots(machine()) - before < slots && !hit) {
-            const auto remaining = slots - (aspem_machine_slots(machine()) - before);
-            const auto budget = std::min(remaining, rom.backed ? max_run_slots : UINT64_C(1000000));
-            const auto old = aspem_machine_slots(machine());
-            const bool ok = honor_breakpoints && !breakpoints_.empty()
-                                ? aspem_machine_run_until(machine(), budget, breakpoints_.data(),
-                                                          breakpoints_.size(), &hit)
-                                : aspem_machine_run(machine(), budget);
-            check_execution(ok);
-            if (!hit && aspem_machine_slots(machine()) == old) {
-                fault_ = "Native execution made no progress";
-                throw std::runtime_error(fault_);
-            }
-        }
-        return {aspem_machine_slots(machine()) - before, hit};
-    }
     std::string run_result(uint64_t requested, RunResult r) const {
         return "{\"requested_slots\":" + std::to_string(requested) +
                ",\"completed_slots\":" + std::to_string(r.used) +
                ",\"reason\":" + quote(r.hit ? "breakpoint" : "budget") + ",\"state\":" + status() +
                '}';
-    }
-    void key(unsigned code, bool down) {
-        require_running();
-        if (keys_[code] == down)
-            return;
-        check_execution(aspem_machine_key(machine(), code, down));
-        keys_[code] = down;
     }
     std::string dispatch(const std::vector<std::string>& args) {
         if (args.empty())
@@ -271,12 +210,7 @@ class AgentSession {
         }
         if (op == "restart") {
             arity(0);
-            restart_();
-            fault_.clear();
-            keys_.fill(false);
-            breakpoints_.clear();
-            usb_connected_ = battery_set_ = false;
-            ++generation_;
+            restart();
             return status();
         }
         if (op == "keys") {
@@ -296,12 +230,7 @@ class AgentSession {
         }
         if (op == "release-all") {
             arity(0);
-            require_running();
-            for (const auto& [name, code] : key_codes) {
-                (void)name;
-                if (keys_[code])
-                    key(code, false);
-            }
+            release_all();
             return status();
         }
         if (op == "tap") {
@@ -354,18 +283,9 @@ class AgentSession {
             arity(has_address ? 1 : 0);
             if (has_address) {
                 auto address = static_cast<uint32_t>(number(args[1], UINT32_MAX));
-                if (address & 1)
-                    throw std::invalid_argument("Breakpoint address must be halfword aligned");
-                const auto it = std::lower_bound(breakpoints_.begin(), breakpoints_.end(), address);
-                if (op == "bp-add" && (it == breakpoints_.end() || *it != address)) {
-                    if (breakpoints_.size() == 128)
-                        throw std::invalid_argument("Breakpoint limit reached");
-                    breakpoints_.insert(it, address);
-                } else if (op == "bp-remove" && it != breakpoints_.end() && *it == address) {
-                    breakpoints_.erase(it);
-                }
+                change_breakpoint(address, op == "bp-add");
             } else if (op == "bp-clear") {
-                breakpoints_.clear();
+                clear_breakpoints();
             }
             std::string result = "[";
             for (auto address : breakpoints_) {
@@ -379,18 +299,13 @@ class AgentSession {
             arity(1);
             if (args[1] != "on" && args[1] != "off")
                 throw std::invalid_argument("USB requires on or off");
-            require_running();
-            check_execution(aspem_machine_set_usb_connected(machine(), args[1] == "on"));
-            usb_connected_ = args[1] == "on";
+            set_usb(args[1] == "on");
             return status();
         }
         if (op == "battery") {
             arity(1);
             auto code = static_cast<unsigned>(number(args[1], 4095));
-            require_running();
-            check_execution(aspem_machine_set_battery_adc(machine(), code));
-            battery_adc_ = code;
-            battery_set_ = true;
+            set_battery(code);
             return status();
         }
         if (op == "nand-export") {

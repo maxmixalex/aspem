@@ -17,7 +17,6 @@
 namespace {
 constexpr uint64_t max_steps = UINT64_C(10000000000);
 constexpr uint64_t max_batch = 100000000;
-constexpr size_t max_nand = 256ULL * 1024 * 1024;
 
 void usage(std::ostream& out) {
     out << "Aspem native CLI\n"
@@ -359,56 +358,14 @@ Result execute(const Options& options) {
     result.slots_requested = options.steps;
     aspem::Machine machine(nullptr, &aspem_machine_destroy);
     try {
-        auto bytes = aspem::read_image(
-            options.image, options.kind == aspem::ImageKind::Nand ? max_nand : 16ULL * 1024 * 1024);
-        auto nand = options.nand.empty() ? std::vector<uint8_t>{}
-                                         : aspem::read_image(options.nand, max_nand);
-        const bool physical_ecc4 = options.nand_format == "stmp3770-ecc4";
-        if (physical_ecc4 &&
-            (options.kind == aspem::ImageKind::Nand ? bytes : nand).size() != size_t{65536} * 2112)
-            throw std::invalid_argument("Raw STMP3770 NAND must contain exactly 65536 pages");
-        AspemMachineConfig config{};
-        config.nand_profile = options.profile.c_str();
-        config.chip_id = options.chip_id;
-        if (options.kind == aspem::ImageKind::Nand) {
-            config.nand_image = bytes.data();
-            config.nand_size = bytes.size();
-        } else if (!nand.empty()) {
-            config.nand_image = nand.data();
-            config.nand_size = nand.size();
-        }
-        machine.reset(physical_ecc4 ? aspem_machine_create_ecc4(&config)
-                                    : aspem_machine_create(&config));
-        if (!machine)
-            throw std::runtime_error("Cannot create virtual calculator");
-        std::vector<uint8_t> rom;
-        if (!options.ocrom.empty()) {
-            rom = aspem::read_image(options.ocrom, 65536);
-            if (rom.size() != 65536)
-                throw std::runtime_error("OCROM must contain exactly 65536 bytes");
-            if (std::all_of(rom.begin(), rom.end(), [](uint8_t b) { return b == 0; }) ||
-                std::all_of(rom.begin(), rom.end(), [](uint8_t b) { return b == 0xff; }))
-                throw std::runtime_error("OCROM input is blank");
-            if (!aspem_machine_attach_ocrom(machine.get(), rom.data(), rom.size()))
-                throw std::runtime_error("Cannot attach OCROM");
-        }
+        const aspem::BootInputs boot_inputs({options.kind, options.image, options.nand,
+                                             options.ocrom, options.profile, options.nand_format,
+                                             options.chip_id, options.entry});
+        machine = boot_inputs.create();
         if (options.usb_enumerate && !options.usb_attach_slot &&
             !aspem_machine_set_usb_connected(machine.get(), true))
             throw std::runtime_error("Cannot attach virtual USB host");
-        const auto load = [&](AspemMachine* target, AspemBootInfo* boot) {
-            switch (options.kind) {
-            case aspem::ImageKind::Sram:
-                return aspem_machine_load_sram(target, bytes.data(), bytes.size(), options.entry);
-            case aspem::ImageKind::Rom:
-                return aspem_machine_load_rom(target, bytes.data(), bytes.size());
-            case aspem::ImageKind::Sb:
-                return aspem_machine_load_sb(target, bytes.data(), bytes.size(), boot);
-            case aspem::ImageKind::Nand:
-                return aspem_machine_boot_nand(target, boot);
-            }
-            return false;
-        };
-        result.loaded = load(machine.get(), &result.boot);
+        result.loaded = boot_inputs.load(machine.get(), &result.boot);
         aspem_machine_boot_progress(machine.get(), &result.progress);
         auto verify_ocrom = [&] {
             aspem_machine_ocrom_status(machine.get(), &result.ocrom);
@@ -419,27 +376,7 @@ Result execute(const Options& options) {
         if (options.session && result.loaded) {
             // Cold restart uses the current virtual NAND, never the input file.
             // Construct the replacement before disposing of the old machine.
-            auto restart = [&] {
-                std::vector<uint8_t> storage(aspem_machine_nand_size(machine.get()));
-                if (!aspem_machine_copy_nand(machine.get(), storage.data(), storage.size()))
-                    throw std::runtime_error("Cannot retain virtual NAND");
-                auto fresh_config = config;
-                fresh_config.nand_image = storage.data();
-                fresh_config.nand_size = storage.size();
-                aspem::Machine fresh(physical_ecc4 ? aspem_machine_create_ecc4(&fresh_config)
-                                                   : aspem_machine_create(&fresh_config),
-                                     &aspem_machine_destroy);
-                if (!fresh ||
-                    (!rom.empty() &&
-                     !aspem_machine_attach_ocrom(fresh.get(), rom.data(), rom.size())) ||
-                    !load(fresh.get(), nullptr))
-                    throw std::runtime_error("Cold restart failed; previous machine retained");
-                AspemOcromStatus status{};
-                aspem_machine_ocrom_status(fresh.get(), &status);
-                if (status.unbacked_reads)
-                    throw std::runtime_error("Cold restart requires matching OCROM");
-                machine = std::move(fresh);
-            };
+            auto restart = [&] { boot_inputs.restart(machine); };
             aspem::AgentSession session(machine, options.kind, options.profile, options.nand_format,
                                         options.chip_id, restart);
             session.serve(std::cin, std::cout);
@@ -573,7 +510,7 @@ int main(int argc, char** argv) {
             if (!result.completed) {
                 std::cout << "{\"ok\":false,\"error\":{\"code\":\"boot_failed\",\"message\":";
                 json_string(std::cout, result.error);
-                std::cout << "}}" << std::endl;
+                std::cout << "}}" << '\n' << std::flush;
             }
         } else {
             report(options, result);

@@ -3,11 +3,14 @@
 
 #include <aspem/machine.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace aspem {
@@ -28,38 +31,116 @@ inline std::vector<uint8_t> read_image(const std::filesystem::path& path, size_t
     return bytes;
 }
 
-inline Machine open_machine(ImageKind kind, const std::filesystem::path& path) {
-    const auto bytes =
-        read_image(path, kind == ImageKind::Nand ? 256ULL * 1024 * 1024 : 16ULL * 1024 * 1024);
-    AspemMachineConfig config{};
-    config.nand_profile = "legacy";
-    if (kind == ImageKind::Nand) {
-        config.nand_image = bytes.data();
-        config.nand_size = bytes.size();
+// All frontends use the same image validation, NAND geometry and ROM backing.
+struct LaunchOptions {
+    ImageKind kind = ImageKind::Nand;
+    std::filesystem::path image, nand, ocrom;
+    std::string profile = "legacy", nand_format = "normalized";
+    uint32_t chip_id{}, entry{};
+};
+
+class BootInputs {
+  public:
+    static constexpr size_t max_nand = 256ULL * 1024 * 1024;
+    explicit BootInputs(LaunchOptions options) : options_(std::move(options)) {
+        if (options_.profile != "legacy" && options_.profile != "k9f1g08u0d-cs0" &&
+            options_.profile != "h27u1g8f2b-cs0")
+            throw std::invalid_argument("Unknown NAND profile");
+        if (options_.nand_format != "normalized" && options_.nand_format != "stmp3770-ecc4")
+            throw std::invalid_argument("Unknown NAND image format");
+        if (options_.kind == ImageKind::Rom && !options_.ocrom.empty())
+            throw std::invalid_argument("OCROM cannot accompany direct ROM boot");
+        if (options_.kind == ImageKind::Nand && !options_.nand.empty())
+            throw std::invalid_argument("Independent NAND cannot accompany NAND boot");
+        bytes_ = read_image(options_.image,
+                            options_.kind == ImageKind::Nand ? max_nand : 16ULL * 1024 * 1024);
+        if (!options_.nand.empty())
+            nand_ = read_image(options_.nand, max_nand);
+        if (physical_ecc4() && nand_input().size() != size_t{65536} * 2112)
+            throw std::invalid_argument("Raw STMP3770 NAND must contain exactly 65536 pages");
+        if (!options_.ocrom.empty()) {
+            rom_ = read_image(options_.ocrom, 65536);
+            if (rom_.size() != 65536)
+                throw std::runtime_error("OCROM must contain exactly 65536 bytes");
+            if (std::all_of(rom_.begin(), rom_.end(), [](uint8_t b) { return b == 0; }) ||
+                std::all_of(rom_.begin(), rom_.end(), [](uint8_t b) { return b == 0xff; }))
+                throw std::runtime_error("OCROM input is blank");
+        }
     }
-    Machine machine(aspem_machine_create(&config), &aspem_machine_destroy);
-    if (!machine)
-        throw std::runtime_error("Cannot create virtual calculator");
-    bool loaded = false;
-    AspemBootInfo info{};
-    switch (kind) {
-    case ImageKind::Sram:
-        loaded = aspem_machine_load_sram(machine.get(), bytes.data(), bytes.size(), 0);
-        break;
-    case ImageKind::Rom:
-        loaded = aspem_machine_load_rom(machine.get(), bytes.data(), bytes.size());
-        break;
-    case ImageKind::Sb:
-        loaded = aspem_machine_load_sb(machine.get(), bytes.data(), bytes.size(), &info);
-        break;
-    case ImageKind::Nand:
-        loaded = aspem_machine_boot_nand(machine.get(), &info);
-        break;
+    const LaunchOptions& options() const {
+        return options_;
     }
-    if (!loaded)
-        throw std::runtime_error("Image could not be loaded by this model");
-    return machine;
-}
+    Machine create() const {
+        return create_with_nand(nand_input());
+    }
+    bool load(AspemMachine* target, AspemBootInfo* info = nullptr) const {
+        switch (options_.kind) {
+        case ImageKind::Sram:
+            return aspem_machine_load_sram(target, bytes_.data(), bytes_.size(), options_.entry);
+        case ImageKind::Rom:
+            return aspem_machine_load_rom(target, bytes_.data(), bytes_.size());
+        case ImageKind::Sb:
+            return aspem_machine_load_sb(target, bytes_.data(), bytes_.size(), info);
+        case ImageKind::Nand:
+            return aspem_machine_boot_nand(target, info);
+        }
+        return false;
+    }
+    Machine open() const {
+        auto machine = create();
+        if (!load(machine.get())) {
+            AspemBootProgress progress{};
+            aspem_machine_boot_progress(machine.get(), &progress);
+            throw std::runtime_error(progress.message[0] ? progress.message : "Image load failed");
+        }
+        verify_rom(machine.get());
+        return machine;
+    }
+    // Construct a replacement using the current virtual NAND, never the input file.
+    void restart(Machine& machine) const {
+        std::vector<uint8_t> storage(aspem_machine_nand_size(machine.get()));
+        if (!aspem_machine_copy_nand(machine.get(), storage.data(), storage.size()))
+            throw std::runtime_error("Cannot retain virtual NAND");
+        auto fresh = create_with_nand(storage);
+        if (!load(fresh.get()))
+            throw std::runtime_error("Cold restart failed; previous machine retained");
+        verify_rom(fresh.get());
+        machine = std::move(fresh);
+    }
+
+  private:
+    LaunchOptions options_;
+    std::vector<uint8_t> bytes_, nand_, rom_;
+    bool physical_ecc4() const {
+        return options_.nand_format == "stmp3770-ecc4";
+    }
+    const std::vector<uint8_t>& nand_input() const {
+        return options_.kind == ImageKind::Nand ? bytes_ : nand_;
+    }
+    Machine create_with_nand(const std::vector<uint8_t>& storage) const {
+        AspemMachineConfig config{};
+        config.nand_profile = options_.profile.c_str();
+        config.chip_id = options_.chip_id;
+        if (!storage.empty()) {
+            config.nand_image = storage.data();
+            config.nand_size = storage.size();
+        }
+        Machine result(physical_ecc4() ? aspem_machine_create_ecc4(&config)
+                                       : aspem_machine_create(&config),
+                       &aspem_machine_destroy);
+        if (!result)
+            throw std::runtime_error("Cannot create virtual calculator");
+        if (!rom_.empty() && !aspem_machine_attach_ocrom(result.get(), rom_.data(), rom_.size()))
+            throw std::runtime_error("Cannot attach OCROM");
+        return result;
+    }
+    static void verify_rom(const AspemMachine* machine) {
+        AspemOcromStatus status{};
+        aspem_machine_ocrom_status(machine, &status);
+        if (status.unbacked_reads)
+            throw std::runtime_error("Execution accessed unbacked OCROM; supply matching OCROM");
+    }
+};
 
 inline void export_nand(AspemMachine* machine, const std::filesystem::path& path) {
     if (std::filesystem::exists(path))

@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "keyboard.hpp"
+#include "session.hpp"
+#include <algorithm>
+#include <array>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace aspem {
+// Native execution policy shared by the local Agent transport and Qt.
+class SessionControls {
+  public:
+    static constexpr uint64_t max_run_slots = 50000000;
+    SessionControls(Machine& machine, std::function<void()> restart)
+        : machine_(machine), restart_(std::move(restart)) {}
+    const std::string& fault() const {
+        return fault_;
+    }
+    bool usb_connected() const {
+        return usb_connected_;
+    }
+    bool key_pressed(unsigned code) const {
+        return code < keys_.size() && keys_[code];
+    }
+    const std::vector<uint32_t>& breakpoints() const {
+        return breakpoints_;
+    }
+    unsigned generation() const {
+        return generation_;
+    }
+    void restart() {
+        restart_();
+        fault_.clear();
+        keys_.fill(false);
+        breakpoints_.clear();
+        usb_connected_ = battery_set_ = false;
+        ++generation_;
+    }
+    void release_all() {
+        require_running();
+        for (const auto& [name, code] : key_codes) {
+            (void)name;
+            if (keys_[code])
+                key(code, false);
+        }
+    }
+    void set_usb(bool connected) {
+        require_running();
+        check_execution(aspem_machine_set_usb_connected(machine(), connected));
+        usb_connected_ = connected;
+    }
+    void set_battery(unsigned code) {
+        if (code > 4095)
+            throw std::invalid_argument("Battery ADC out of range");
+        require_running();
+        check_execution(aspem_machine_set_battery_adc(machine(), code));
+        battery_adc_ = code;
+        battery_set_ = true;
+    }
+    void change_breakpoint(uint32_t address, bool add) {
+        if (address & 1)
+            throw std::invalid_argument("Breakpoint address must be halfword aligned");
+        const auto it = std::lower_bound(breakpoints_.begin(), breakpoints_.end(), address);
+        if (add && (it == breakpoints_.end() || *it != address)) {
+            if (breakpoints_.size() == 128)
+                throw std::invalid_argument("Breakpoint limit reached");
+            breakpoints_.insert(it, address);
+        } else if (!add && it != breakpoints_.end() && *it == address) {
+            breakpoints_.erase(it);
+        }
+    }
+    void clear_breakpoints() {
+        breakpoints_.clear();
+    }
+    void require_running() const {
+        if (!fault_.empty())
+            throw std::runtime_error("Guest fault is latched; cold restart required");
+    }
+    void check_execution(bool ok) {
+        AspemOcromStatus rom{};
+        aspem_machine_ocrom_status(machine(), &rom);
+        if (rom.unbacked_reads)
+            fault_ = "Execution accessed unbacked OCROM";
+        else if (!ok)
+            fault_ = "Native execution stopped";
+        if (!fault_.empty())
+            throw std::runtime_error(fault_);
+    }
+    struct RunResult {
+        uint64_t used{};
+        bool hit{};
+    };
+    RunResult run(uint64_t slots, bool honor_breakpoints) {
+        if (slots > max_run_slots)
+            throw std::invalid_argument("Execution budget exceeds session limit");
+        require_running();
+        const auto before = aspem_machine_slots(machine());
+        AspemOcromStatus rom{};
+        aspem_machine_ocrom_status(machine(), &rom);
+        bool hit = false;
+        while (aspem_machine_slots(machine()) - before < slots && !hit) {
+            const auto remaining = slots - (aspem_machine_slots(machine()) - before);
+            const auto budget = std::min(remaining, rom.backed ? max_run_slots : UINT64_C(1000000));
+            const auto old = aspem_machine_slots(machine());
+            const bool ok = honor_breakpoints && !breakpoints_.empty()
+                                ? aspem_machine_run_until(machine(), budget, breakpoints_.data(),
+                                                          breakpoints_.size(), &hit)
+                                : aspem_machine_run(machine(), budget);
+            check_execution(ok);
+            if (!hit && aspem_machine_slots(machine()) == old) {
+                fault_ = "Native execution made no progress";
+                throw std::runtime_error(fault_);
+            }
+        }
+        return {aspem_machine_slots(machine()) - before, hit};
+    }
+    void key(unsigned code, bool down) {
+        if (code >= keys_.size() ||
+            std::none_of(key_codes.begin(), key_codes.end(),
+                         [code](const auto& item) { return item.second == code; }))
+            throw std::invalid_argument("Unknown key code");
+        require_running();
+        if (keys_[code] == down)
+            return;
+        check_execution(aspem_machine_key(machine(), code, down));
+        keys_[code] = down;
+    }
+
+  protected:
+    Machine& machine_;
+    std::function<void()> restart_;
+    std::array<bool, 81> keys_{};
+    std::vector<uint32_t> breakpoints_;
+    std::string fault_;
+    bool usb_connected_{};
+    unsigned generation_{};
+    unsigned battery_adc_ = 0;
+    bool battery_set_{};
+
+    AspemMachine* machine() const {
+        return machine_.get();
+    }
+};
+} // namespace aspem

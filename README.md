@@ -75,3 +75,12 @@ for discovery, input, display capture, memory observation, PC breakpoints,
 virtual USB cable control, and the precise execution-budget contract.
 Full-state snapshots, advanced debugger features and USB object-transfer API
 integration remain future work.
+
+## Desktop integration
+
+Open a virtual calculator in the Qt6 frontend, selecting the owned boot image,
+matching OCROM, NAND hardware/format and CHIPID. The desktop shares the native
+Agent execution policy, with run/pause/step, CPU and memory inspection, PC
+breakpoints, and virtual USB cable control. See [integration roadmap](docs/ROADMAP.md)
+for the staged Emu98 parity plan. Full snapshots, skins and a guest object
+manager are not yet part of the desktop.
