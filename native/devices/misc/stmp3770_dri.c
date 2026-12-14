@@ -253,6 +253,18 @@ static void dri_realize(DeviceState* dev, Error** errp) {
     sysbus_init_irq(sbd, &s->irq);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_dri_state(DeviceState* target, const DeviceState* source) {
+    STMP3770DRIState* dst = (STMP3770DRIState*)target;
+    const STMP3770DRIState* src = (const STMP3770DRIState*)source;
+    dst->dma_channel = src->dma_channel;
+    dst->ctrl = src->ctrl;
+    dst->timing = src->timing;
+    dst->debug0 = src->debug0;
+    dst->debug1 = src->debug1;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_dri = {
     .name = TYPE_STMP3770_DRI,
     .bytes = sizeof(STMP3770DRIState),
@@ -262,4 +274,5 @@ const NativeDeviceType native_type_stmp3770_dri = {
     .reset = dri_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_dri_state,
 };

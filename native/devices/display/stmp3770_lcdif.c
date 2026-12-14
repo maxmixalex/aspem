@@ -939,6 +939,51 @@ static void lcdif_init(Object* obj) {
     lcdif_panel_reset_window(s);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_lcdif_state(DeviceState* target, const DeviceState* source) {
+    STMP3770LCDIFState* dst = (STMP3770LCDIFState*)target;
+    const STMP3770LCDIFState* src = (const STMP3770LCDIFState*)source;
+    dst->ctrl0 = src->ctrl0;
+    dst->ctrl1 = src->ctrl1;
+    dst->cur_buf = src->cur_buf;
+    dst->next_buf = src->next_buf;
+    memcpy(dst->timing, src->timing, sizeof(dst->timing));
+    dst->vdctrl0 = src->vdctrl0;
+    dst->vdctrl1 = src->vdctrl1;
+    dst->vdctrl2 = src->vdctrl2;
+    dst->vdctrl3 = src->vdctrl3;
+    dst->hw_timing = src->hw_timing;
+    memcpy(dst->vdctrl, src->vdctrl, sizeof(dst->vdctrl));
+    memcpy(dst->dvctrl, src->dvctrl, sizeof(dst->dvctrl));
+    dst->irq = src->irq;
+    dst->irq_en = src->irq_en;
+    dst->dma_channel = src->dma_channel;
+    dst->dma_pio_ctrl = src->dma_pio_ctrl;
+    dst->panel_cmd = src->panel_cmd;
+    dst->panel_param_cmd = src->panel_param_cmd;
+    dst->panel_param_len = src->panel_param_len;
+    memcpy(dst->panel_param, src->panel_param, sizeof(dst->panel_param));
+    dst->panel_x_start = src->panel_x_start;
+    dst->panel_x_end = src->panel_x_end;
+    dst->panel_y_start = src->panel_y_start;
+    dst->panel_y_end = src->panel_y_end;
+    dst->panel_x = src->panel_x;
+    dst->panel_y = src->panel_y;
+    dst->first_read_dummy_pending = src->first_read_dummy_pending;
+    memcpy(dst->panel_vram, src->panel_vram, sizeof(dst->panel_vram));
+    dst->panel_dirty = src->panel_dirty;
+    dst->display_on = src->display_on;
+    dst->panel_sleep = src->panel_sleep;
+    memcpy(dst->frontpanel_key_state, src->frontpanel_key_state, sizeof(dst->frontpanel_key_state));
+    dst->frontpanel_mouse_x = src->frontpanel_mouse_x;
+    dst->frontpanel_mouse_y = src->frontpanel_mouse_y;
+    dst->frontpanel_mouse_key = src->frontpanel_mouse_key;
+    dst->width = src->width;
+    dst->height = src->height;
+    dst->panel_interface = src->panel_interface;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_lcdif = {
     .name = TYPE_STMP3770_LCDIF,
     .bytes = sizeof(STMP3770LCDIFState),
@@ -948,4 +993,5 @@ const NativeDeviceType native_type_stmp3770_lcdif = {
     .reset = lcdif_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_lcdif_state,
 };

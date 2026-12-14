@@ -87,6 +87,63 @@ static void test_usb_control_write_pacing() {
     } catch (const std::runtime_error&) {
     }
 }
+static void test_native_fork() {
+    AspemMachineConfig config{};
+    config.dram_bytes = 1024 * 1024;
+    std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> original(
+        aspem_machine_create(&config), &aspem_machine_destroy);
+    check(bool(original), "fork fixture creation");
+    auto* m = original.get();
+    const std::array<uint8_t, 12> program{7,    0,    0xa0, 0xe3, 1,    0,
+                                          0x80, 0xe2, 0xfd, 0xff, 0xff, 0xea};
+    check(aspem_machine_load_sram(m, program.data(), program.size(), 0), "fork boot");
+    check(aspem_machine_run(m, 3), "fork pre-run");
+    check(aspem_machine_write(m, 0x40000000, 4, 0xaabbccdd), "fork DRAM write");
+    check(aspem_machine_key(m, 64, true), "fork held key");
+    check(aspem_machine_set_usb_connected(m, true), "fork USB attach");
+    constexpr uint32_t usb = 0x80080000;
+    const auto wr = [&](uint32_t off, uint32_t value) {
+        check(aspem_machine_write(m, usb + off, 4, value), "fork USB write");
+    };
+    wr(0x140, 2);
+    wr(0x1a8, 2);
+    wr(0x140, 1);
+    check(aspem_machine_usb_reset(m, true, true) == ASPEM_USB_OK &&
+              aspem_machine_usb_reset(m, false, true) == ASPEM_USB_OK,
+          "fork USB reset");
+    check(aspem_machine_advance(m, 2047990000), "fork near frame rollover");
+    std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> branch(aspem_machine_fork(m),
+                                                                           &aspem_machine_destroy);
+    check(bool(branch), "native fork succeeds with active timers");
+    auto* b = branch.get();
+    const auto read = [](AspemMachine* target, uint32_t address) {
+        uint32_t value = 0;
+        check(aspem_machine_read(target, address, 4, &value), "fork fixture read");
+        return value;
+    };
+    check(aspem_machine_time(m) == aspem_machine_time(b) &&
+              aspem_machine_slots(m) == aspem_machine_slots(b),
+          "fork time and slots");
+    check(read(b, 0x40000000) == 0xaabbccdd, "fork copied DRAM");
+    check(aspem_machine_run(m, 1000) && aspem_machine_run(b, 1000), "fork continuation");
+    AspemArmState a{}, c{};
+    aspem_machine_state(m, &a);
+    aspem_machine_state(b, &c);
+    check(std::equal(std::begin(a.registers), std::end(a.registers), std::begin(c.registers)) &&
+              a.instructions == c.instructions && a.cpsr == c.cpsr && a.exceptions == c.exceptions,
+          "fork deterministic CPU continuation");
+    check(read(m, usb + 0x14c) == read(b, usb + 0x14c) &&
+              read(m, usb + 0x144) == read(b, usb + 0x144),
+          "fork USB timer continuation");
+    check(aspem_machine_write(b, 0x40000000, 4, 0x12345678) && read(m, 0x40000000) == 0xaabbccdd,
+          "fork DRAM is independent");
+    check(aspem_machine_set_usb_connected(b, false), "fork branch detach");
+    check(aspem_machine_advance(m, 1000000) && aspem_machine_advance(b, 1000000) &&
+              read(m, usb + 0x14c) != read(b, usb + 0x14c),
+          "fork timers are independent");
+    original.reset();
+    check(aspem_machine_run(b, 10), "fork survives destruction of source");
+}
 static void test_usb_device_frame_rollover() {
     for (bool high_speed : {false, true}) {
         std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> machine(
@@ -308,7 +365,29 @@ static void test_physical_nand() {
     for (size_t i = 0; i < logical.size(); i += 64)
         send(logical.data() + i, std::min(size_t{64}, logical.size() - i), 0);
     wr(gpmi + 0x20, 0);
+    std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> forked(
+        aspem_machine_fork(m.get()), &aspem_machine_destroy);
+    check(bool(forked), "fork physical NAND during page program");
+    check(aspem_machine_read_nand(forked.get(), 2 * ASPEM_ECC4_RAW_PAGE, readback.data(),
+                                  readback.size()) &&
+              std::all_of(readback.begin(), readback.end(), [](uint8_t v) { return v == 0xff; }),
+          "fork retains uncommitted NAND program");
     command(0x10);
+    check(aspem_machine_read_nand(forked.get(), 2 * ASPEM_ECC4_RAW_PAGE, readback.data(),
+                                  readback.size()) &&
+              std::all_of(readback.begin(), readback.end(), [](uint8_t v) { return v == 0xff; }),
+          "fork physical NAND storage is independent");
+    // Finish the same pending NAND command in the other machine.
+    auto branch_write = [&](uint32_t addr, uint32_t value, unsigned width) {
+        check(aspem_machine_write(forked.get(), addr, width, value), "fork GPMI write");
+    };
+    branch_write(gpmi + 0xa0, 0x10, 1);
+    branch_write(gpmi, run | byte | (1U << 17) | (1U << 16) | 1U, 4);
+    check(aspem_machine_read_nand(forked.get(), 2 * ASPEM_ECC4_RAW_PAGE, readback.data(),
+                                  readback.size()) &&
+              readback == raw,
+          "fork retained physical NAND program buffer");
+    forked.reset();
     check(aspem_machine_read_nand(m.get(), 2 * ASPEM_ECC4_RAW_PAGE, readback.data(),
                                   readback.size()) &&
               readback == raw,
@@ -771,6 +850,7 @@ int main() {
     machine.reset();
     test_usb_control_write_pacing();
     test_usb_device_frame_rollover();
+    test_native_fork();
     test_ocrom_backing();
     test_ecc4_codec();
     test_physical_nand();

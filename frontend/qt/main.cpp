@@ -312,6 +312,19 @@ class Window final : public QMainWindow {
                 memory_->clear();
             });
         });
+        auto* checkpoints = menuBar()->addMenu("&Checkpoints");
+        checkpoint_create_ = checkpoints->addAction("Create checkpoint");
+        checkpoint_restore_ = checkpoints->addMenu("Restore checkpoint");
+        checkpoint_drop_ = checkpoints->addMenu("Discard checkpoint");
+        connect(checkpoint_create_, &QAction::triggered, this, [this] {
+            if (!controls_)
+                return;
+            pause();
+            release_keys();
+            guarded([&] { controls_->checkpoint_create(); });
+            refresh_checkpoints();
+        });
+        connect(checkpoints, &QMenu::aboutToShow, this, [this] { refresh_checkpoints(); });
         auto* hardware = menuBar()->addMenu("&Hardware");
         usb_ = hardware->addAction("Virtual PC USB cable");
         usb_->setCheckable(true);
@@ -341,6 +354,7 @@ class Window final : public QMainWindow {
         });
         setFocusPolicy(Qt::StrongFocus);
         resize(900, 730);
+        refresh_checkpoints();
         refresh();
     }
 
@@ -390,6 +404,21 @@ class Window final : public QMainWindow {
         restart_->trigger();
         if (controls_->usb_connected() || !controls_->breakpoints().empty() ||
             controls_->generation() != 1)
+            return false;
+        checkpoint_create_->trigger();
+        const auto saved = controls_->checkpoints();
+        if (saved.size() != 1 || saved[0].elapsed_slots != aspem_machine_slots(machine_.get()))
+            return false;
+        step_->trigger();
+        refresh_checkpoints();
+        if (checkpoint_restore_->actions().size() != 1)
+            return false;
+        checkpoint_restore_->actions().front()->trigger();
+        if (aspem_machine_slots(machine_.get()) != saved[0].elapsed_slots ||
+            controls_->generation() != 2)
+            return false;
+        checkpoint_drop_->actions().front()->trigger();
+        if (!controls_->checkpoints().empty())
             return false;
         const auto before = aspem_machine_slots(machine_.get());
         refresh();
@@ -498,9 +527,38 @@ class Window final : public QMainWindow {
         host_keys_.fill(false);
         mouse_keys_.fill(false);
         setWindowTitle("Aspem — " + QFileInfo(show_path(options.image)).fileName());
+        refresh_checkpoints();
         if (start)
             timer_.start();
         refresh();
+    }
+    void refresh_checkpoints() {
+        if (!checkpoint_create_)
+            return;
+        const auto saved = controls_ ? controls_->checkpoints()
+                                     : std::vector<aspem::SessionControls::CheckpointInfo>{};
+        checkpoint_create_->setEnabled(controls_ && controls_->fault().empty() &&
+                                       saved.size() < aspem::SessionControls::max_checkpoints);
+        checkpoint_restore_->clear();
+        checkpoint_drop_->clear();
+        for (const auto& entry : saved) {
+            const auto label =
+                QStringLiteral("Checkpoint %1 — %2 slots").arg(entry.id).arg(entry.elapsed_slots);
+            connect(checkpoint_restore_->addAction(label), &QAction::triggered, this,
+                    [this, id = entry.id] {
+                        pause();
+                        guarded([&] {
+                            controls_->checkpoint_restore(id);
+                            host_keys_.fill(false);
+                            mouse_keys_.fill(false);
+                            memory_->clear();
+                        });
+                    });
+            connect(checkpoint_drop_->addAction(label), &QAction::triggered, this,
+                    [this, id = entry.id] { guarded([&] { controls_->checkpoint_drop(id); }); });
+        }
+        checkpoint_restore_->setEnabled(!saved.empty());
+        checkpoint_drop_->setEnabled(!saved.empty());
     }
     void build_debugger() {
         debug_dock_ = new QDockWidget("CPU and memory", this);
@@ -611,6 +669,8 @@ class Window final : public QMainWindow {
     QPlainTextEdit *registers_{}, *memory_{};
     QLineEdit* address_{};
     QAction *run_{}, *pause_{}, *step_{}, *restart_{}, *usb_{};
+    QAction* checkpoint_create_{};
+    QMenu *checkpoint_restore_{}, *checkpoint_drop_{};
     QTimer timer_;
 };
 } // namespace

@@ -808,6 +808,34 @@ static void native_type_stmp3770_clkctrl_defaults(DeviceState* dev) {
     ((STMP3770CLKCTRLState*)dev)->hbus_settle_cycles = 4;
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_clkctrl_state(DeviceState* target, const DeviceState* source) {
+    STMP3770CLKCTRLState* dst = (STMP3770CLKCTRLState*)target;
+    const STMP3770CLKCTRLState* src = (const STMP3770CLKCTRLState*)source;
+    dst->pllctrl0 = src->pllctrl0;
+    dst->pllctrl1 = src->pllctrl1;
+    dst->cpu = src->cpu;
+    dst->hbus = src->hbus;
+    dst->hbus_busy_until_ns = src->hbus_busy_until_ns;
+    dst->pll_lock_until_ns = src->pll_lock_until_ns;
+    dst->hbus_settle_cycles = src->hbus_settle_cycles;
+    dst->xbus = src->xbus;
+    dst->xtal = src->xtal;
+    dst->pix = src->pix;
+    dst->ssp = src->ssp;
+    dst->gpmi = src->gpmi;
+    dst->spdif = src->spdif;
+    dst->frac = src->frac;
+    dst->clkseq = src->clkseq;
+    dst->reset = src->reset;
+    dst->pll_powered = src->pll_powered;
+    dst->icoll_busy = src->icoll_busy;
+    dst->cpuclk_running = src->cpuclk_running;
+    dst->hclk_rate_cb_count = src->hclk_rate_cb_count;
+    dst->ssp_rate_cb_count = src->ssp_rate_cb_count;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_clkctrl = {
     .name = TYPE_STMP3770_CLKCTRL,
     .bytes = sizeof(STMP3770CLKCTRLState),
@@ -817,4 +845,5 @@ const NativeDeviceType native_type_stmp3770_clkctrl = {
     .reset = stmp3770_clkctrl_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_clkctrl_state,
 };

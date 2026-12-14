@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import struct
@@ -60,6 +61,50 @@ def test_session_breakpoints_and_observation(program: Path, executable: Path) ->
         assert c.call("debug.breakpoint.remove", {"address": 8}) == []
         assert c.run(2)["state"]["slots"] == 5
         assert c.run(0)["completed_slots"] == 0
+
+
+def test_checkpoint_branching_and_display_digest(program: Path, executable: Path) -> None:
+    with Calculator(program, executable=executable, kind="sram") as c:
+        assert c.call("checkpoint.list") == []
+        c.call("keyboard.down", {"key": "shift"})
+        c.call("debug.breakpoint.add", {"address": 12})
+        c.call("power.battery", {"adc": 2000})
+        c.call("usb.connect")
+        start = c.call("machine.status")
+        frame = c.call("display.capture", {"format": "raw"})
+        digest = hashlib.sha256(base64.b64decode(frame["data"])).hexdigest()
+        assert frame["sha256"] == digest
+        assert c.call("display.digest")["sha256"] == digest
+        assert c.call("machine.status") == start
+        first = c.call("checkpoint.create")
+        assert first == {"id": 1, "slots": start["slots"]}
+        assert c.call("machine.status") == start
+        progressed = c.run(100)["state"]
+        second = c.call("checkpoint.create")
+        assert c.call("checkpoint.list") == [first, second]
+        with pytest.raises(AgentError, match="limit"):
+            c.call("checkpoint.create")
+        assert c.call("machine.status") == progressed
+        restored = c.call("checkpoint.restore", {"id": first["id"]})
+        assert restored["generation"] == start["generation"] + 1
+        assert restored == {**start, "generation": restored["generation"]}
+        assert c.call("debug.breakpoint.list") == [12]
+        rerun = c.run(100)["state"]
+        assert rerun == {**progressed, "generation": rerun["generation"]}
+        c.call("keyboard.up", {"key": "shift"})
+        c.call("usb.disconnect")
+        c.call("debug.breakpoint.clear")
+        state = c.call("machine.status")
+        with pytest.raises(AgentError, match="Unknown checkpoint"):
+            c.call("checkpoint.restore", {"id": 99})
+        assert c.call("machine.status") == state
+        recovered = c.call("checkpoint.restore", {"id": second["id"]})
+        assert recovered == {**progressed, "generation": recovered["generation"]}
+        assert c.call("debug.breakpoint.list") == [12]
+        assert c.call("checkpoint.drop", {"id": first["id"]}) == {"dropped": first["id"]}
+        assert c.call("checkpoint.list") == [second]
+        c.call("checkpoint.drop", {"id": second["id"]})
+        assert c.call("checkpoint.list") == []
 
 
 def test_keyboard_capture_restart_and_nand(program: Path, executable: Path, tmp_path: Path) -> None:

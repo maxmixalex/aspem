@@ -30,6 +30,58 @@ class SessionControls {
     unsigned generation() const {
         return generation_;
     }
+    // Retained checkpoints own independent native machines. A restore forks
+    // the stored machine again so subsequent changes cannot alter its baseline.
+    static constexpr size_t max_checkpoints = 2;
+    struct CheckpointInfo {
+        unsigned id;
+        uint64_t elapsed_slots;
+    };
+    std::vector<CheckpointInfo> checkpoints() const {
+        std::vector<CheckpointInfo> result;
+        for (const auto& entry : checkpoints_)
+            result.push_back({entry.id, aspem_machine_slots(entry.state.get())});
+        return result;
+    }
+    CheckpointInfo checkpoint_create() {
+        if (checkpoints_.size() >= max_checkpoints)
+            throw std::invalid_argument("Checkpoint limit reached; discard one first");
+        if (next_checkpoint_ == UINT32_MAX)
+            throw std::runtime_error("Checkpoint ID space exhausted");
+        Machine copy(aspem_machine_fork(machine()), &aspem_machine_destroy);
+        if (!copy)
+            throw std::runtime_error("Native machine fork failed");
+        const auto id = next_checkpoint_;
+        const auto elapsed_slots = aspem_machine_slots(copy.get());
+        checkpoints_.push_back({id, std::move(copy), keys_, breakpoints_, fault_, usb_connected_,
+                                battery_adc_, battery_set_});
+        ++next_checkpoint_;
+        return {id, elapsed_slots};
+    }
+    void checkpoint_restore(unsigned id) {
+        const auto& entry = find_checkpoint(id);
+        Machine copy(aspem_machine_fork(entry.state.get()), &aspem_machine_destroy);
+        if (!copy)
+            throw std::runtime_error("Native checkpoint restore failed");
+        // Allocate host metadata before replacing the current machine.
+        auto breakpoints = entry.breakpoints;
+        auto fault = entry.fault;
+        machine_ = std::move(copy);
+        keys_ = entry.keys;
+        breakpoints_ = std::move(breakpoints);
+        fault_ = std::move(fault);
+        usb_connected_ = entry.usb_connected;
+        battery_adc_ = entry.battery_adc;
+        battery_set_ = entry.battery_set;
+        ++generation_;
+    }
+    void checkpoint_drop(unsigned id) {
+        const auto it = std::find_if(checkpoints_.begin(), checkpoints_.end(),
+                                     [id](const auto& entry) { return entry.id == id; });
+        if (it == checkpoints_.end())
+            throw std::invalid_argument("Unknown checkpoint ID");
+        checkpoints_.erase(it);
+    }
     void restart() {
         restart_();
         fault_.clear();
@@ -76,7 +128,8 @@ class SessionControls {
     }
     void require_running() const {
         if (!fault_.empty())
-            throw std::runtime_error("Guest fault is latched; cold restart required");
+            throw std::runtime_error(
+                "Guest fault is latched; restore a healthy checkpoint or cold restart");
     }
     void check_execution(bool ok) {
         AspemOcromStatus rom{};
@@ -126,6 +179,27 @@ class SessionControls {
             return;
         check_execution(aspem_machine_key(machine(), code, down));
         keys_[code] = down;
+    }
+
+  private:
+    struct Checkpoint {
+        unsigned id;
+        Machine state;
+        std::array<bool, 81> keys;
+        std::vector<uint32_t> breakpoints;
+        std::string fault;
+        bool usb_connected;
+        unsigned battery_adc;
+        bool battery_set;
+    };
+    std::vector<Checkpoint> checkpoints_;
+    unsigned next_checkpoint_ = 1;
+    const Checkpoint& find_checkpoint(unsigned id) const {
+        const auto it = std::find_if(checkpoints_.begin(), checkpoints_.end(),
+                                     [id](const auto& entry) { return entry.id == id; });
+        if (it == checkpoints_.end())
+            throw std::invalid_argument("Unknown checkpoint ID");
+        return *it;
     }
 
   protected:

@@ -793,6 +793,40 @@ void stmp3770_uartapp_set_dma(STMP3770UARTAppState* s, STMP3770DMAState* dma, in
                                                  stmp3770_uartapp_tx_dma_completion, s);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_uartapp_state(DeviceState* target, const DeviceState* source) {
+    STMP3770UARTAppState* dst = (STMP3770UARTAppState*)target;
+    const STMP3770UARTAppState* src = (const STMP3770UARTAppState*)source;
+    dst->ctrl0 = src->ctrl0;
+    dst->ctrl1 = src->ctrl1;
+    dst->ctrl2 = src->ctrl2;
+    dst->linectrl = src->linectrl;
+    dst->linectrl2 = src->linectrl2;
+    dst->intr = src->intr;
+    dst->data = src->data;
+    dst->stat_writable = src->stat_writable;
+    dst->intr_status = src->intr_status;
+    memcpy(dst->tx_fifo, src->tx_fifo, sizeof(dst->tx_fifo));
+    memcpy(dst->rx_fifo, src->rx_fifo, sizeof(dst->rx_fifo));
+    dst->tx_count = src->tx_count;
+    dst->tx_rptr = src->tx_rptr;
+    dst->tx_wptr = src->tx_wptr;
+    dst->rx_count = src->rx_count;
+    dst->rx_rptr = src->rx_rptr;
+    dst->rx_wptr = src->rx_wptr;
+    dst->overrun = src->overrun;
+    dst->tx_xfer_count = src->tx_xfer_count;
+    dst->rx_xfer_count = src->rx_xfer_count;
+    dst->tx_dma_active = src->tx_dma_active;
+    dst->rx_dma_active = src->rx_dma_active;
+    dst->tx_dma_wait4endcmd = src->tx_dma_wait4endcmd;
+    dst->rx_dma_wait4endcmd = src->rx_dma_wait4endcmd;
+    dst->tx_baud_timer_active = src->tx_baud_timer_active;
+    dst->tx_dma_channel = src->tx_dma_channel;
+    dst->rx_dma_channel = src->rx_dma_channel;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_uartapp = {
     .name = TYPE_STMP3770_UARTAPP,
     .bytes = sizeof(STMP3770UARTAppState),
@@ -802,4 +836,5 @@ const NativeDeviceType native_type_stmp3770_uartapp = {
     .reset = uartapp_reset,
     .finalize = uartapp_instance_finalize,
     .unrealize = NULL,
+    .copy_state = copy_uartapp_state,
 };

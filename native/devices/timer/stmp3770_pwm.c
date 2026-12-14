@@ -394,6 +394,28 @@ void stmp3770_pwm_set_timer(STMP3770PWMState* s, STMP3770TimerState* timer) {
     }
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_pwm_state(DeviceState* target, const DeviceState* source) {
+    STMP3770PWMState* dst = (STMP3770PWMState*)target;
+    const STMP3770PWMState* src = (const STMP3770PWMState*)source;
+    dst->ctrl0 = src->ctrl0;
+    memcpy(dst->period, src->period, sizeof(dst->period));
+    memcpy(dst->duty, src->duty, sizeof(dst->duty));
+    memcpy(dst->active, src->active, sizeof(dst->active));
+    dst->pwm2_analog_enable = src->pwm2_analog_enable;
+    for (unsigned i = 0; i < STMP3770_PWM_NUM_CHANNELS; ++i) {
+        dst->channel[i].latched_active = src->channel[i].latched_active;
+        dst->channel[i].latched_period = src->channel[i].latched_period;
+        dst->channel[i].pending_active = src->channel[i].pending_active;
+        dst->channel[i].pending_period = src->channel[i].pending_period;
+        dst->channel[i].counter = src->channel[i].counter;
+        dst->channel[i].pending = src->channel[i].pending;
+        dst->channel[i].latched = src->channel[i].latched;
+        dst->channel[i].running = src->channel[i].running;
+    }
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_pwm = {
     .name = TYPE_STMP3770_PWM,
     .bytes = sizeof(STMP3770PWMState),
@@ -403,4 +425,5 @@ const NativeDeviceType native_type_stmp3770_pwm = {
     .reset = pwm_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_pwm_state,
 };

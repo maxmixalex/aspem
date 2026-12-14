@@ -1531,6 +1531,52 @@ static void usb_init(Object* obj) {
     usb_controller_reset(s);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_usb_state(DeviceState* target, const DeviceState* source) {
+    STMP3770USBState* dst = (STMP3770USBState*)target;
+    const STMP3770USBState* src = (const STMP3770USBState*)source;
+    dst->usbcmd = src->usbcmd;
+    dst->usbsts = src->usbsts;
+    dst->usbintr = src->usbintr;
+    dst->frindex = src->frindex;
+    dst->frindex_period_us = src->frindex_period_us;
+    dst->device_addr = src->device_addr;
+    dst->device_addr_staged = src->device_addr_staged;
+    dst->endptlistaddr = src->endptlistaddr;
+    dst->asynclistaddr = src->asynclistaddr;
+    dst->ttctrl = src->ttctrl;
+    dst->burstsize = src->burstsize;
+    dst->txfilltuning = src->txfilltuning;
+    dst->endptnak = src->endptnak;
+    dst->endptnaken = src->endptnaken;
+    dst->portsc1 = src->portsc1;
+    dst->otgsc = src->otgsc;
+    dst->usbmode = src->usbmode;
+    dst->usbmode_written = src->usbmode_written;
+    dst->host_connected = src->host_connected;
+    dst->cable_configured = src->cable_configured;
+    dst->host_reset_active = src->host_reset_active;
+    dst->host_idle = src->host_idle;
+    dst->host_resuming = src->host_resuming;
+    dst->otg_candidate = src->otg_candidate;
+    dst->otg_candidate_since = src->otg_candidate_since;
+    dst->endptsetupstat = src->endptsetupstat;
+    dst->endptprime = src->endptprime;
+    dst->endptflush = src->endptflush;
+    dst->endptstat = src->endptstat;
+    dst->endptcomplete = src->endptcomplete;
+    memcpy(dst->endptctrl, src->endptctrl, sizeof(dst->endptctrl));
+    memcpy(dst->gptimer_load, src->gptimer_load, sizeof(dst->gptimer_load));
+    memcpy(dst->gptimer, src->gptimer, sizeof(dst->gptimer));
+    dst->vh_setup_lo = src->vh_setup_lo;
+    dst->vh_setup_hi = src->vh_setup_hi;
+    dst->vh_out_addr = src->vh_out_addr;
+    dst->vh_out_len = src->vh_out_len;
+    dst->vh_in_status = src->vh_in_status;
+    dst->vh_in_addr = src->vh_in_addr;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_usb = {
     .name = TYPE_STMP3770_USB,
     .bytes = sizeof(STMP3770USBState),
@@ -1540,4 +1586,5 @@ const NativeDeviceType native_type_stmp3770_usb = {
     .reset = usb_reset,
     .finalize = usb_finalize,
     .unrealize = NULL,
+    .copy_state = copy_usb_state,
 };

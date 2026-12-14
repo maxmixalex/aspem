@@ -847,6 +847,37 @@ void stmp3770_timer_set_pwm_input(STMP3770TimerState* s, unsigned int channel, b
     }
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_timer_state(DeviceState* target, const DeviceState* source) {
+    STMP3770TimerState* dst = (STMP3770TimerState*)target;
+    const STMP3770TimerState* src = (const STMP3770TimerState*)source;
+    dst->rotctrl = src->rotctrl;
+    dst->rotcount = src->rotcount;
+    memcpy(dst->pwm_input, src->pwm_input, sizeof(dst->pwm_input));
+    dst->rotary_state = src->rotary_state;
+    dst->rotary_stable_a = src->rotary_stable_a;
+    dst->rotary_stable_b = src->rotary_stable_b;
+    dst->rotary_candidate_a = src->rotary_candidate_a;
+    dst->rotary_candidate_b = src->rotary_candidate_b;
+    dst->rotary_samples_a = src->rotary_samples_a;
+    dst->rotary_samples_b = src->rotary_samples_b;
+    dst->rotary_initialized = src->rotary_initialized;
+    dst->rotary_error = src->rotary_error;
+    dst->duty_running_count = src->duty_running_count;
+    dst->duty_low_count = src->duty_low_count;
+    dst->duty_high_count = src->duty_high_count;
+    dst->duty_have_high = src->duty_have_high;
+    dst->test_signal_level = src->test_signal_level;
+    dst->test_signal_seen = src->test_signal_seen;
+    dst->version = src->version;
+    for (unsigned i = 0; i < STMP3770_NUM_TIMERS; ++i) {
+        dst->timer[i].timctrl = src->timer[i].timctrl;
+        dst->timer[i].fixed_count = src->timer[i].fixed_count;
+        dst->timer[i].running = src->timer[i].running;
+    }
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_timer = {
     .name = TYPE_STMP3770_TIMER,
     .bytes = sizeof(STMP3770TimerState),
@@ -856,4 +887,5 @@ const NativeDeviceType native_type_stmp3770_timer = {
     .reset = stmp3770_timer_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_timer_state,
 };

@@ -509,6 +509,32 @@ static void stmp3770_rtc_finalize(Object* obj) {
     timer_free(s->copy_timer);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_rtc_state(DeviceState* target, const DeviceState* source) {
+    STMP3770RTCState* dst = (STMP3770RTCState*)target;
+    const STMP3770RTCState* src = (const STMP3770RTCState*)source;
+    dst->ctrl = src->ctrl;
+    dst->stat = src->stat;
+    dst->milliseconds = src->milliseconds;
+    dst->seconds = src->seconds;
+    dst->alarm = src->alarm;
+    dst->watchdog = src->watchdog;
+    memcpy(dst->persistent, src->persistent, sizeof(dst->persistent));
+    dst->debug = src->debug;
+    dst->version = src->version;
+    dst->analog_seconds = src->analog_seconds;
+    dst->analog_alarm = src->analog_alarm;
+    memcpy(dst->analog_persistent, src->analog_persistent, sizeof(dst->analog_persistent));
+    dst->analog_initialized = src->analog_initialized;
+    dst->power_off = src->power_off;
+    dst->off_msec = src->off_msec;
+    dst->analog_msec_phase = src->analog_msec_phase;
+    dst->msec_resolution_phase = src->msec_resolution_phase;
+    dst->copy_to_shadow = src->copy_to_shadow;
+    dst->copy_to_analog = src->copy_to_analog;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_rtc = {
     .name = TYPE_STMP3770_RTC,
     .bytes = sizeof(STMP3770RTCState),
@@ -518,4 +544,5 @@ const NativeDeviceType native_type_stmp3770_rtc = {
     .reset = stmp3770_rtc_reset,
     .finalize = stmp3770_rtc_finalize,
     .unrealize = NULL,
+    .copy_state = copy_rtc_state,
 };

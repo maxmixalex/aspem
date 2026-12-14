@@ -477,6 +477,33 @@ static void uartdbg_instance_finalize(Object* obj) {
     }
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_uartdebug_state(DeviceState* target, const DeviceState* source) {
+    STMP3770UARTDebugState* dst = (STMP3770UARTDebugState*)target;
+    const STMP3770UARTDebugState* src = (const STMP3770UARTDebugState*)source;
+    dst->rsr = src->rsr;
+    dst->ibrd = src->ibrd;
+    dst->fbrd = src->fbrd;
+    dst->lcr = src->lcr;
+    dst->cr = src->cr;
+    dst->ifls = src->ifls;
+    dst->imsc = src->imsc;
+    dst->ris = src->ris;
+    dst->dmacr = src->dmacr;
+    memcpy(dst->rx_fifo, src->rx_fifo, sizeof(dst->rx_fifo));
+    dst->rx_pos = src->rx_pos;
+    dst->rx_count = src->rx_count;
+    dst->tx_count = src->tx_count;
+    dst->tx_byte = src->tx_byte;
+    memcpy(dst->tx_fifo, src->tx_fifo, sizeof(dst->tx_fifo));
+    dst->tx_pos = src->tx_pos;
+    dst->tx_shift_busy = src->tx_shift_busy;
+    dst->rx_irq_level = src->rx_irq_level;
+    dst->tx_irq_level = src->tx_irq_level;
+    dst->tx_baud_timer_active = src->tx_baud_timer_active;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_uartdbg = {
     .name = TYPE_STMP3770_UARTDBG,
     .bytes = sizeof(STMP3770UARTDebugState),
@@ -486,4 +513,5 @@ const NativeDeviceType native_type_stmp3770_uartdbg = {
     .reset = uartdbg_reset,
     .finalize = uartdbg_instance_finalize,
     .unrealize = NULL,
+    .copy_state = copy_uartdebug_state,
 };

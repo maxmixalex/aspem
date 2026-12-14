@@ -273,6 +273,23 @@ static void native_type_stmp3770_usbphy_defaults(DeviceState* dev) {
     ((STMP3770USBPHYState*)dev)->host_connected = false;
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_usbphy_state(DeviceState* target, const DeviceState* source) {
+    STMP3770USBPHYState* dst = (STMP3770USBPHYState*)target;
+    const STMP3770USBPHYState* src = (const STMP3770USBPHYState*)source;
+    dst->host_connected = src->host_connected;
+    dst->cable_configured = src->cable_configured;
+    dst->plugin_condition = src->plugin_condition;
+    dst->pwd = src->pwd;
+    dst->tx = src->tx;
+    dst->rx = src->rx;
+    dst->ctrl = src->ctrl;
+    dst->status = src->status;
+    dst->debug = src->debug;
+    dst->debug1 = src->debug1;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_usbphy = {
     .name = TYPE_STMP3770_USBPHY,
     .bytes = sizeof(STMP3770USBPHYState),
@@ -282,4 +299,5 @@ const NativeDeviceType native_type_stmp3770_usbphy = {
     .reset = usbphy_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_usbphy_state,
 };

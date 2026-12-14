@@ -760,6 +760,45 @@ static void audio_adc_init(Object* obj) {
     audio_adc_reset_all(STMP3770_AUDIO_ADC(obj));
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_audiodac_state(DeviceState* target, const DeviceState* source) {
+    STMP3770AudioDACState* dst = (STMP3770AudioDACState*)target;
+    const STMP3770AudioDACState* src = (const STMP3770AudioDACState*)source;
+    dst->ctrl0 = src->ctrl0;
+    dst->srr = src->srr;
+    dst->volume = src->volume;
+    dst->debug = src->debug;
+    dst->hpvol = src->hpvol;
+    dst->pwrdn = src->pwrdn;
+    dst->refctrl = src->refctrl;
+    dst->anactrl = src->anactrl;
+    dst->test = src->test;
+    dst->bistctrl = src->bistctrl;
+    dst->anaclk = src->anaclk;
+    dst->lineout = src->lineout;
+    memcpy(dst->fifo, src->fifo, sizeof(dst->fifo));
+    dst->fifo_count = src->fifo_count;
+    dst->dma_preq = src->dma_preq;
+    return true;
+}
+
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_audioadc_state(DeviceState* target, const DeviceState* source) {
+    STMP3770AudioADCState* dst = (STMP3770AudioADCState*)target;
+    const STMP3770AudioADCState* src = (const STMP3770AudioADCState*)source;
+    dst->ctrl0 = src->ctrl0;
+    dst->srr = src->srr;
+    dst->volume = src->volume;
+    dst->debug = src->debug;
+    dst->advol = src->advol;
+    dst->micline = src->micline;
+    dst->anaclk = src->anaclk;
+    memcpy(dst->fifo, src->fifo, sizeof(dst->fifo));
+    dst->fifo_count = src->fifo_count;
+    dst->dma_preq = src->dma_preq;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_audio_dac = {
     .name = TYPE_STMP3770_AUDIO_DAC,
     .bytes = sizeof(STMP3770AudioDACState),
@@ -769,6 +808,7 @@ const NativeDeviceType native_type_stmp3770_audio_dac = {
     .reset = audio_dac_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_audiodac_state,
 };
 
 const NativeDeviceType native_type_stmp3770_audio_adc = {
@@ -780,4 +820,5 @@ const NativeDeviceType native_type_stmp3770_audio_adc = {
     .reset = audio_adc_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_audioadc_state,
 };

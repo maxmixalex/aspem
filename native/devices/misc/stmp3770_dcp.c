@@ -1514,6 +1514,41 @@ static void dcp_realize(DeviceState* dev, Error** errp) {
     sysbus_init_irq(sbd, &s->irq);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_dcp_state(DeviceState* target, const DeviceState* source) {
+    STMP3770DCPState* dst = (STMP3770DCPState*)target;
+    const STMP3770DCPState* src = (const STMP3770DCPState*)source;
+    dst->ctrl = src->ctrl;
+    dst->stat = src->stat;
+    dst->channelctrl = src->channelctrl;
+    dst->context = src->context;
+    dst->key = src->key;
+    memcpy(dst->key_data, src->key_data, sizeof(dst->key_data));
+    memcpy(dst->packet, src->packet, sizeof(dst->packet));
+    memcpy(dst->ch_cmdptr, src->ch_cmdptr, sizeof(dst->ch_cmdptr));
+    memcpy(dst->ch_sema, src->ch_sema, sizeof(dst->ch_sema));
+    memcpy(dst->ch_stat, src->ch_stat, sizeof(dst->ch_stat));
+    memcpy(dst->ch_opts, src->ch_opts, sizeof(dst->ch_opts));
+    dst->cscctrl0 = src->cscctrl0;
+    dst->cscstat = src->cscstat;
+    dst->cscoutbufparam = src->cscoutbufparam;
+    dst->cscinbufparam = src->cscinbufparam;
+    memcpy(dst->cscbuf, src->cscbuf, sizeof(dst->cscbuf));
+    memcpy(dst->csccoeff, src->csccoeff, sizeof(dst->csccoeff));
+    dst->cscxscale = src->cscxscale;
+    dst->cscyscale = src->cscyscale;
+    dst->dbgselect = src->dbgselect;
+    memcpy(dst->ch_cipher_ctx, src->ch_cipher_ctx, sizeof(dst->ch_cipher_ctx));
+    memcpy(dst->ch_sha_h, src->ch_sha_h, sizeof(dst->ch_sha_h));
+    memcpy(dst->ch_crc, src->ch_crc, sizeof(dst->ch_crc));
+    memcpy(dst->ch_hash_len, src->ch_hash_len, sizeof(dst->ch_hash_len));
+    memcpy(dst->ch_hash_buf, src->ch_hash_buf, sizeof(dst->ch_hash_buf));
+    dst->arb_last = src->arb_last;
+    dst->last_channel = src->last_channel;
+    dst->cur_channel = src->cur_channel;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_dcp = {
     .name = TYPE_STMP3770_DCP,
     .bytes = sizeof(STMP3770DCPState),
@@ -1523,4 +1558,5 @@ const NativeDeviceType native_type_stmp3770_dcp = {
     .reset = dcp_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_dcp_state,
 };

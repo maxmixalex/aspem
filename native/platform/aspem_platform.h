@@ -149,6 +149,8 @@ struct NativeDeviceType {
     void (*reset)(DeviceState*);
     void (*finalize)(Object*);
     void (*unrealize)(DeviceState*);
+    /* Copy guest-owned state into an independently realized device. */
+    bool (*copy_state)(DeviceState*, const DeviceState*);
 };
 #define OBJECT(x) ((Object*)(x))
 #define DEVICE(x) ((DeviceState*)(x))

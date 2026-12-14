@@ -84,3 +84,8 @@ Agent execution policy, with run/pause/step, CPU and memory inspection, PC
 breakpoints, and virtual USB cable control. See [integration roadmap](docs/ROADMAP.md)
 for the staged Emu98 parity plan. Full snapshots, skins and a guest object
 manager are not yet part of the desktop.
+
+In-memory running-state checkpoints are available in the Agent SDK and Qt
+workbench, with repeatable restore and raw LCD SHA-256 observations. See
+[Agent API](docs/AGENT-API.md). Portable disk snapshots and independent live
+session management remain follow-up work.

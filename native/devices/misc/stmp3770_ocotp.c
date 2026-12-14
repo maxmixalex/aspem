@@ -364,6 +364,23 @@ static void stmp3770_ocotp_init(Object* obj) {
     sysbus_init_mmio(sbd, &s->iomem);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_ocotp_state(DeviceState* target, const DeviceState* source) {
+    STMP3770OCOTPState* dst = (STMP3770OCOTPState*)target;
+    const STMP3770OCOTPState* src = (const STMP3770OCOTPState*)source;
+    dst->ctrl = src->ctrl;
+    dst->data = src->data;
+    memcpy(dst->cust, src->cust, sizeof(dst->cust));
+    memcpy(dst->crypto, src->crypto, sizeof(dst->crypto));
+    dst->otp_custcap = src->otp_custcap;
+    dst->custcap = src->custcap;
+    dst->otp_lock = src->otp_lock;
+    memcpy(dst->rom, src->rom, sizeof(dst->rom));
+    dst->lock = src->lock;
+    dst->version = src->version;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_ocotp = {
     .name = TYPE_STMP3770_OCOTP,
     .bytes = sizeof(STMP3770OCOTPState),
@@ -373,4 +390,5 @@ const NativeDeviceType native_type_stmp3770_ocotp = {
     .reset = stmp3770_ocotp_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_ocotp_state,
 };

@@ -630,6 +630,30 @@ static void stmp3770_pinctrl_init(Object* obj) {
     }
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_pinctrl_state(DeviceState* target, const DeviceState* source) {
+    STMP3770PINCTRLState* dst = (STMP3770PINCTRLState*)target;
+    const STMP3770PINCTRLState* src = (const STMP3770PINCTRLState*)source;
+    dst->ctrl = src->ctrl;
+    memcpy(dst->muxsel, src->muxsel, sizeof(dst->muxsel));
+    memcpy(dst->drive, src->drive, sizeof(dst->drive));
+    memcpy(dst->pull, src->pull, sizeof(dst->pull));
+    memcpy(dst->dout, src->dout, sizeof(dst->dout));
+    memcpy(dst->din, src->din, sizeof(dst->din));
+    memcpy(dst->doe, src->doe, sizeof(dst->doe));
+    memcpy(dst->prev_din, src->prev_din, sizeof(dst->prev_din));
+    memcpy(dst->external_mask, src->external_mask, sizeof(dst->external_mask));
+    memcpy(dst->external_level, src->external_level, sizeof(dst->external_level));
+    memcpy(dst->pwm_output, src->pwm_output, sizeof(dst->pwm_output));
+    memcpy(dst->pin2irq, src->pin2irq, sizeof(dst->pin2irq));
+    memcpy(dst->irqen, src->irqen, sizeof(dst->irqen));
+    memcpy(dst->irqlevel, src->irqlevel, sizeof(dst->irqlevel));
+    memcpy(dst->irqpol, src->irqpol, sizeof(dst->irqpol));
+    memcpy(dst->irqstat, src->irqstat, sizeof(dst->irqstat));
+    memcpy(dst->key_state, src->key_state, sizeof(dst->key_state));
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_pinctrl = {
     .name = TYPE_STMP3770_PINCTRL,
     .bytes = sizeof(STMP3770PINCTRLState),
@@ -639,4 +663,5 @@ const NativeDeviceType native_type_stmp3770_pinctrl = {
     .reset = stmp3770_pinctrl_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_pinctrl_state,
 };

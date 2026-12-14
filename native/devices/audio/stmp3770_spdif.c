@@ -357,6 +357,22 @@ static void spdif_realize(DeviceState* dev, Error** errp) {
     s->frame_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, spdif_frame_tick, s);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_spdif_state(DeviceState* target, const DeviceState* source) {
+    STMP3770SPDIFState* dst = (STMP3770SPDIFState*)target;
+    const STMP3770SPDIFState* src = (const STMP3770SPDIFState*)source;
+    dst->dma_channel = src->dma_channel;
+    dst->ctrl = src->ctrl;
+    dst->framectrl = src->framectrl;
+    dst->srr = src->srr;
+    memcpy(dst->fifo, src->fifo, sizeof(dst->fifo));
+    dst->fifo_count = src->fifo_count;
+    dst->converting = src->converting;
+    dst->end_xfer = src->end_xfer;
+    dst->dma_preq = src->dma_preq;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_spdif = {
     .name = TYPE_STMP3770_SPDIF,
     .bytes = sizeof(STMP3770SPDIFState),
@@ -366,4 +382,5 @@ const NativeDeviceType native_type_stmp3770_spdif = {
     .reset = spdif_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_spdif_state,
 };

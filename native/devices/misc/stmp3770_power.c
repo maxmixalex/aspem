@@ -340,6 +340,17 @@ static void native_type_stmp3770_power_defaults(DeviceState* dev) {
     ((STMP3770PowerState*)dev)->vbus_present = false;
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_power_state(DeviceState* target, const DeviceState* source) {
+    STMP3770PowerState* dst = (STMP3770PowerState*)target;
+    const STMP3770PowerState* src = (const STMP3770PowerState*)source;
+    memcpy(dst->regs, src->regs, sizeof(dst->regs));
+    dst->vbus_present = src->vbus_present;
+    dst->reset_unlock = src->reset_unlock;
+    dst->previous_vbus_status = src->previous_vbus_status;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_power = {
     .name = TYPE_STMP3770_POWER,
     .bytes = sizeof(STMP3770PowerState),
@@ -349,4 +360,5 @@ const NativeDeviceType native_type_stmp3770_power = {
     .reset = stmp3770_power_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_power_state,
 };

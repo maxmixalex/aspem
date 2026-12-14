@@ -772,6 +772,41 @@ static void native_type_stmp3770_digctl_defaults(DeviceState* dev) {
     ((STMP3770DIGCTLState*)dev)->chip_id = (CHIPID_PRODUCT_CODE << 16) | CHIPID_REVISION;
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_digctl_state(DeviceState* target, const DeviceState* source) {
+    STMP3770DIGCTLState* dst = (STMP3770DIGCTLState*)target;
+    const STMP3770DIGCTLState* src = (const STMP3770DIGCTLState*)source;
+    dst->chip_id = src->chip_id;
+    dst->ctrl = src->ctrl;
+    dst->status = src->status;
+    dst->ramctrl = src->ramctrl;
+    dst->ramrepair = src->ramrepair;
+    dst->romctrl = src->romctrl;
+    dst->writeonce = src->writeonce;
+    dst->writeonce_written = src->writeonce_written;
+    dst->entropy = src->entropy;
+    dst->entropy_latched = src->entropy_latched;
+    dst->sjtagdbg = src->sjtagdbg;
+    dst->microseconds = src->microseconds;
+    dst->microseconds_base_ns = src->microseconds_base_ns;
+    dst->hclkcount = src->hclkcount;
+    dst->hclk_hz = src->hclk_hz;
+    dst->hclkcount_base_ns = src->hclkcount_base_ns;
+    dst->hclkcount_remainder = src->hclkcount_remainder;
+    dst->ocram_bist_csr = src->ocram_bist_csr;
+    memcpy(dst->ocram_status, src->ocram_status, sizeof(dst->ocram_status));
+    memcpy(dst->scratch, src->scratch, sizeof(dst->scratch));
+    dst->armcache = src->armcache;
+    dst->debug_trap_addr_low = src->debug_trap_addr_low;
+    dst->debug_trap_addr_high = src->debug_trap_addr_high;
+    dst->ahb_stats_select = src->ahb_stats_select;
+    memcpy(dst->ahb_l_active, src->ahb_l_active, sizeof(dst->ahb_l_active));
+    memcpy(dst->ahb_l_stalled, src->ahb_l_stalled, sizeof(dst->ahb_l_stalled));
+    memcpy(dst->ahb_l_data, src->ahb_l_data, sizeof(dst->ahb_l_data));
+    memcpy(dst->mpte_loc, src->mpte_loc, sizeof(dst->mpte_loc));
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_digctl = {
     .name = TYPE_STMP3770_DIGCTL,
     .bytes = sizeof(STMP3770DIGCTLState),
@@ -781,6 +816,7 @@ const NativeDeviceType native_type_stmp3770_digctl = {
     .reset = stmp3770_digctl_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_digctl_state,
 };
 
 void native_digctl_chip_id(STMP3770DIGCTLState* s, uint32_t chip_id) {

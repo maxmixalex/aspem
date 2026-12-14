@@ -180,6 +180,10 @@ class AgentSession : private SessionControls {
                ",\"reason\":" + quote(r.hit ? "breakpoint" : "budget") + ",\"state\":" + status() +
                '}';
     }
+    static std::string checkpoint_json(CheckpointInfo info) {
+        return "{\"id\":" + std::to_string(info.id) +
+               ",\"slots\":" + std::to_string(info.elapsed_slots) + '}';
+    }
     std::string dispatch(const std::vector<std::string>& args) {
         if (args.empty())
             throw std::invalid_argument("Empty native command");
@@ -212,6 +216,31 @@ class AgentSession : private SessionControls {
             arity(0);
             restart();
             return status();
+        }
+        if (op == "checkpoint-create") {
+            arity(0);
+            const auto info = checkpoint_create();
+            return checkpoint_json(info);
+        }
+        if (op == "checkpoint-list") {
+            arity(0);
+            std::string result = "[";
+            for (const auto& info : checkpoints()) {
+                if (result.size() > 1)
+                    result += ',';
+                result += checkpoint_json(info);
+            }
+            return result + ']';
+        }
+        if (op == "checkpoint-restore" || op == "checkpoint-drop") {
+            arity(1);
+            const auto id = static_cast<unsigned>(number(args[1], UINT32_MAX));
+            if (op == "checkpoint-restore") {
+                checkpoint_restore(id);
+                return status();
+            }
+            checkpoint_drop(id);
+            return "{\"dropped\":" + std::to_string(id) + '}';
         }
         if (op == "keys") {
             arity(0);

@@ -705,6 +705,33 @@ static void native_type_stmp3770_lradc_defaults(DeviceState* dev) {
     ((STMP3770LRADCState*)dev)->battery_adc_code = 0xABC;
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_lradc_state(DeviceState* target, const DeviceState* source) {
+    STMP3770LRADCState* dst = (STMP3770LRADCState*)target;
+    const STMP3770LRADCState* src = (const STMP3770LRADCState*)source;
+    dst->ctrl0 = src->ctrl0;
+    dst->ctrl1 = src->ctrl1;
+    dst->ctrl2 = src->ctrl2;
+    dst->ctrl3 = src->ctrl3;
+    dst->ctrl4 = src->ctrl4;
+    dst->status = src->status;
+    memcpy(dst->channel, src->channel, sizeof(dst->channel));
+    memcpy(dst->delay, src->delay, sizeof(dst->delay));
+    dst->debug0 = src->debug0;
+    dst->debug1 = src->debug1;
+    dst->conversion = src->conversion;
+    dst->version = src->version;
+    dst->battery_adc_code = src->battery_adc_code;
+    memcpy(dst->delay_running, src->delay_running, sizeof(dst->delay_running));
+    memcpy(dst->delay_loop_remaining, src->delay_loop_remaining, sizeof(dst->delay_loop_remaining));
+    memcpy(dst->delay_remaining_ns, src->delay_remaining_ns, sizeof(dst->delay_remaining_ns));
+    memcpy(dst->sample_count, src->sample_count, sizeof(dst->sample_count));
+    dst->touch_detect = src->touch_detect;
+    dst->analog_powered = src->analog_powered;
+    dst->discard_remaining = src->discard_remaining;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_lradc = {
     .name = TYPE_STMP3770_LRADC,
     .bytes = sizeof(STMP3770LRADCState),
@@ -714,4 +741,5 @@ const NativeDeviceType native_type_stmp3770_lradc = {
     .reset = lradc_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_lradc_state,
 };

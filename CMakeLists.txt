@@ -8,7 +8,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 file(GLOB_RECURSE ASPEM_DEVICES CONFIGURE_DEPENDS native/devices/*.c)
 add_library(aspem-core SHARED native/arm/arm926.c native/arm/cpu.c native/arm/thumb.c native/arm/mmu.c
-    native/platform/machine.c native/platform/services.c native/platform/boot.c ${ASPEM_DEVICES})
+    native/platform/machine.c native/platform/fork.c native/platform/services.c native/platform/boot.c ${ASPEM_DEVICES})
 target_include_directories(aspem-core PUBLIC native/include PRIVATE native/platform native/devices native/devices/include)
 target_link_libraries(aspem-core PRIVATE OpenSSL::Crypto)
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")

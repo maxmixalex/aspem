@@ -826,6 +826,28 @@ static void stmp3770_icoll_finalize(Object* obj) {
     timer_free(s->multicycle_timer);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_icoll_state(DeviceState* target, const DeviceState* source) {
+    STMP3770ICOLLState* dst = (STMP3770ICOLLState*)target;
+    const STMP3770ICOLLState* src = (const STMP3770ICOLLState*)source;
+    dst->ctrl = src->ctrl;
+    dst->vbase = src->vbase;
+    memcpy(dst->priority, src->priority, sizeof(dst->priority));
+    dst->raw_status = src->raw_status;
+    dst->request_holding = src->request_holding;
+    memcpy(dst->level_active, src->level_active, sizeof(dst->level_active));
+    dst->current_level = src->current_level;
+    dst->fiq_enable = src->fiq_enable;
+    dst->debugflag = src->debugflag;
+    dst->vector = src->vector;
+    dst->vector_pending = src->vector_pending;
+    dst->fsm_state = src->fsm_state;
+    dst->selected_vector = src->selected_vector;
+    dst->saved_vector = src->saved_vector;
+    dst->hclk_hz = src->hclk_hz;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_icoll = {
     .name = TYPE_STMP3770_ICOLL,
     .bytes = sizeof(STMP3770ICOLLState),
@@ -835,4 +857,5 @@ const NativeDeviceType native_type_stmp3770_icoll = {
     .reset = stmp3770_icoll_reset,
     .finalize = stmp3770_icoll_finalize,
     .unrealize = NULL,
+    .copy_state = copy_icoll_state,
 };

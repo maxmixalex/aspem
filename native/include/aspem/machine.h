@@ -37,6 +37,10 @@ AspemMachine* aspem_machine_create(const AspemMachineConfig* config);
  * The ordinary constructor continues accepting decoded data/OOB images. */
 AspemMachine* aspem_machine_create_ecc4(const AspemMachineConfig* config);
 void aspem_machine_destroy(AspemMachine* machine);
+/* Independent in-process copy at a completed host-call boundary. No source
+ * file is opened or written; caller owns the returned machine. NULL on
+ * incompatible device topology or failed construction. Not a disk format. */
+AspemMachine* aspem_machine_fork(const AspemMachine* machine);
 bool aspem_machine_load_sram(AspemMachine* machine, const uint8_t* data, size_t length,
                              uint32_t entry);
 /* Attach exactly 64 KiB of caller-supplied OCROM before loading a boot

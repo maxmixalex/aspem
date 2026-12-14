@@ -698,6 +698,29 @@ void stmp3770_ssp_set_dma(STMP3770SSPState* s, STMP3770DMAState* dma, int channe
     stmp3770_dma_set_channel_handler(dma, channel, stmp3770_ssp_dma_handler, s);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_ssp_state(DeviceState* target, const DeviceState* source) {
+    STMP3770SSPState* dst = (STMP3770SSPState*)target;
+    const STMP3770SSPState* src = (const STMP3770SSPState*)source;
+    dst->dma_channel = src->dma_channel;
+    dst->ctrl0 = src->ctrl0;
+    dst->ctrl1 = src->ctrl1;
+    dst->words_remaining = src->words_remaining;
+    dst->cmd0 = src->cmd0;
+    dst->cmd1 = src->cmd1;
+    dst->compref = src->compref;
+    dst->compmask = src->compmask;
+    dst->timing = src->timing;
+    dst->data = src->data;
+    memcpy(dst->sdresp, src->sdresp, sizeof(dst->sdresp));
+    dst->status = src->status;
+    dst->debug = src->debug;
+    dst->sspclk_rate = src->sspclk_rate;
+    dst->hclk_hz = src->hclk_hz;
+    dst->fifo_count = src->fifo_count;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_ssp = {
     .name = TYPE_STMP3770_SSP,
     .bytes = sizeof(STMP3770SSPState),
@@ -707,4 +730,5 @@ const NativeDeviceType native_type_stmp3770_ssp = {
     .reset = stmp3770_ssp_reset,
     .finalize = stmp3770_ssp_finalize,
     .unrealize = NULL,
+    .copy_state = copy_ssp_state,
 };

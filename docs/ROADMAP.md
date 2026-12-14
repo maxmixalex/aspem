@@ -20,8 +20,8 @@ network service, duplicate Python emulator, or physical-device dependency.
 | Capability | Aspem baseline | Next integration target |
 | --- | --- | --- |
 | Boot and native session | CLI and Agent have verified private ROM/NAND boot; Qt only had the legacy loader | Shared `BootInputs` and `SessionControls` for CLI/Agent/Qt, real image configuration, bounded desktop execution, input release, fault handling and state inspection (this checkpoint). |
-| Snapshot and fork | NAND export only; not a running-state snapshot | Explicit versioned CPU/MMU, clock/event, SRAM/DRAM, peripheral, USB and NAND state codec; no pointers/host handles. Baseline digest checks, transactional load, exact continuation tests and independent forks. Expose to CLI/Agent and Qt together. |
-| Agent ergonomics | Versioned JSONL and 21 methods | Add typed run-until reasons, batched key sequences, frame hashes/diffs, snapshot/fork and structured trace. Keep wall-clock-free guest execution and explicit budgets. |
+| Snapshot and fork | Native independent running-state forks and session-local checkpoints in Agent/Qt | Explicit versioned CPU/MMU, clock/event, SRAM/DRAM, peripheral, USB and NAND state codec; no pointers/host handles. Baseline digest checks, transactional load, exact continuation tests and independent forks. Expose to CLI/Agent and Qt together. |
+| Agent ergonomics | Versioned JSONL, 26 methods including checkpoints and display digest | Add typed run-until reasons, batched key sequences, frame hashes/diffs, snapshot/fork and structured trace. Keep wall-clock-free guest execution and explicit budgets. |
 | CPU debugger | PC breakpoints, physical backing reads, step | ARM/Thumb disassembly and execution mode, separate virtual/physical addresses, conditional breakpoints, data watchpoints, bounded trace and register/MMIO inspection. One shared native debugger, not duplicated frontend logic. |
 | USB/storage | Native firmware object transfers qualified, no public object API | Shared virtual HID object client and USB lifecycle, directory, import/export with readback; expose through the SDK, CLI and Qt. Do not claim arbitrary filesystem or object support. |
 | Desktop | Basic native calculator UI | Stable calculator and developer layouts, persistent workspace resources, settings, screenshot capture, responsive rendering, independent sessions and native storage dialog. |
@@ -50,3 +50,15 @@ Run/pause/step, read-only physical memory, CPU state/PC breakpoints, LCD PNG and
 NAND export are available. The Qt offscreen smoke test exercises the shared
 session using a small synthetic ARM program, not a proprietary firmware image.
 The roadmap is not a claim of full Emu98 parity or Windows packaging completion.
+
+## Running-state checkpoint milestone
+
+The native fork reconstructs an independent device graph and copies guest-owned
+state and pending events, rather than copying host pointers or dumping native
+structs to disk. Agent and Qt expose session-local create/list/restore/discard
+operations with immutable retained checkpoints. The initial limit is two;
+full-size NAND and RAM copies have a real host memory cost. Native tests cover
+continuation across USB frame rollover and independent pending NAND program
+operations. The next milestone is a portable, versioned snapshot codec with
+validated import/export and independent live session management. Do not treat
+an in-memory checkpoint as a portable state file.

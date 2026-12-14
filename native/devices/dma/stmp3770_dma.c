@@ -840,6 +840,37 @@ static void native_type_stmp3770_apbh_dma_defaults(DeviceState* dev) {
     stmp3770_apbh_dma_instance_init(dev);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_dma_state(DeviceState* target, const DeviceState* source) {
+    STMP3770DMAState* dst = (STMP3770DMAState*)target;
+    const STMP3770DMAState* src = (const STMP3770DMAState*)source;
+    dst->ctrl0 = src->ctrl0;
+    dst->ctrl1 = src->ctrl1;
+    dst->devsel = src->devsel;
+    dst->is_apbx = src->is_apbx;
+    /* Transfer buffers are synchronous scratch, overwritten before use. */
+    for (unsigned i = 0; i < STMP3770_DMA_NUM_CHANNELS; ++i) {
+        STMP3770DMAChannel* d = &dst->ch[i];
+        const STMP3770DMAChannel* s = &src->ch[i];
+        d->curcmdar = s->curcmdar;
+        d->nxtcmdar = s->nxtcmdar;
+        d->cmd = s->cmd;
+        d->bar = s->bar;
+        d->sema = s->sema;
+        d->debug1 = s->debug1;
+        d->debug2 = s->debug2;
+        d->loaded_nxtcmdar = s->loaded_nxtcmdar;
+        d->loaded_cmd = s->loaded_cmd;
+        d->loaded_bar = s->loaded_bar;
+        d->num_pio_words = s->num_pio_words;
+        d->wait4endcmd_pending = s->wait4endcmd_pending;
+        d->wait4endcmd_completion = s->wait4endcmd_completion;
+        memcpy(d->pio_words, s->pio_words, sizeof(d->pio_words));
+        dst->ch_handler[i].sense_capable = src->ch_handler[i].sense_capable;
+    }
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_apbh_dma = {
     .name = TYPE_STMP3770_APBH_DMA,
     .bytes = sizeof(STMP3770DMAState),
@@ -849,6 +880,7 @@ const NativeDeviceType native_type_stmp3770_apbh_dma = {
     .reset = stmp3770_dma_reset,
     .finalize = stmp3770_dma_finalize,
     .unrealize = NULL,
+    .copy_state = copy_dma_state,
 };
 
 static void native_type_stmp3770_apbx_dma_defaults(DeviceState* dev) {
@@ -864,4 +896,5 @@ const NativeDeviceType native_type_stmp3770_apbx_dma = {
     .reset = stmp3770_dma_reset,
     .finalize = stmp3770_dma_finalize,
     .unrealize = NULL,
+    .copy_state = copy_dma_state,
 };

@@ -59,7 +59,12 @@ than leaving an ambiguously running request.
 | `keyboard.down`, `keyboard.up` | `key` | Current state; held keys persist across requests |
 | `keyboard.tap` | `key`, optional `hold_slots`, `settle_slots` | Press, advance, release, settle; returns execution result |
 | `keyboard.release_all` | none | Release held keys |
-| `display.capture` | optional `format` (`png` default, `pgm`, `raw`) | Base64 data, format, width, height (256×128 grayscale) |
+| `display.capture` | optional `format` (`png` default, `pgm`, `raw`) | Base64 data, dimensions, format and SHA-256 of raw pixels |
+| `display.digest` | none | Dimensions and SHA-256 of raw LCD pixels without transferring the image |
+| `checkpoint.create` | none | Retain an immutable native running-state fork; return its ID and elapsed slots |
+| `checkpoint.list` | none | List retained checkpoint IDs and elapsed slots |
+| `checkpoint.restore` | `id` | Fork the retained checkpoint again and replace the running state |
+| `checkpoint.drop` | `id` | Discard a retained checkpoint |
 | `memory.read` | `address`, `count` (1–4096) | Hex physical backing bytes; no MMIO side effects |
 | `debug.breakpoint.add`, `.remove` | `address` | Sorted list of PC breakpoints (halfword aligned) |
 | `debug.breakpoint.list`, `.clear` | none | Sorted list / empty list |
@@ -88,7 +93,7 @@ translations, disassembly and watchpoints are not provided by v1.
 A budget exhaustion is normal, not a successful OS boot signal. The caller
 should observe `display.capture` and the status before deciding the next action.
 Status, display capture, memory reads and breakpoint bookkeeping do not advance
-the virtual clock. Guest faults latch until cold restart; inspection remains
+the virtual clock. Guest faults latch until cold restart or restoration of a healthy checkpoint; inspection remains
 available. A cold restart retains the current virtual NAND but discards volatile
 CPU/device state, held keys, cable state, battery overrides and breakpoints.
 It increments `generation`. It is not an original-OS graceful shutdown; save in
@@ -112,6 +117,33 @@ with Calculator("program.bin", executable="build/native/aspem-cli", kind="sram")
 optional native `state`. A separate `Calculator` owns a separate process and
 independent guest state. No proprietary input is embedded in the SDK or tests.
 
-The initial API deliberately leaves full-state serialization/forking, conditional
+The API deliberately leaves portable full-state serialization, conditional
 breakpoints, disassembly and higher-level virtual USB object transfer for further
 integration. They are not advertised as available methods.
+
+## Repeated experiments (in-memory checkpoints)
+
+A checkpoint retains the guest CPU/MMU, RAM, modeled devices, virtual time,
+interrupts, pending timers, NAND contents and frontend input/debug metadata.
+Restoration creates a separate running copy; subsequent actions cannot change
+the retained checkpoint. Checkpoint IDs belong to the current process and are
+not reused. At most two are retained per session; discard one before creating
+another. Cold restart preserves the retained checkpoints. Restore increments
+the session generation while returning guest state and time to the saved point.
+
+```python
+base = calc.call("checkpoint.create")["id"]
+calc.tap("2")
+first = calc.call("display.digest")
+calc.call("checkpoint.restore", {"id": base})
+calc.tap("2")
+assert calc.call("display.digest") == first
+calc.call("checkpoint.drop", {"id": base})
+```
+
+This is an in-process mechanism, not a portable disk snapshot or a second
+externally addressable live session. The current implementation deep-copies
+RAM and NAND, so a full-size NAND checkpoint consumes substantial host memory.
+The native allocator retains its existing allocation-failure policy. The Qt
+workbench exposes the same checkpoint operations, pausing execution and
+releasing physical input before saving. No proprietary image is bundled.

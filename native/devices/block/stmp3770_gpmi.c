@@ -1904,6 +1904,83 @@ static void bch_init(Object* obj) {
     sysbus_init_irq(sbd, &s->irq);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_gpmi_state(DeviceState* target, const DeviceState* source) {
+    STMP3770GPMIState* dst = (STMP3770GPMIState*)target;
+    const STMP3770GPMIState* src = (const STMP3770GPMIState*)source;
+    if (dst->storage_size != src->storage_size || dst->page_buf_size != src->page_buf_size ||
+        (dst->blk != NULL) != (src->blk != NULL))
+        return false;
+    dst->storage_size = src->storage_size;
+    dst->storage_file_size = src->storage_file_size;
+    dst->storage_layout = src->storage_layout;
+    dst->single_chip_profile = src->single_chip_profile;
+    dst->hynix_profile = src->hynix_profile;
+    dst->physical_ecc4 = src->physical_ecc4;
+    dst->page_size = src->page_size;
+    dst->pages_per_block = src->pages_per_block;
+    dst->num_blocks = src->num_blocks;
+    dst->oob_size = src->oob_size;
+    dst->block_size = src->block_size;
+    dst->total_size = src->total_size;
+    dst->ctrl0 = src->ctrl0;
+    dst->compare = src->compare;
+    dst->eccctrl = src->eccctrl;
+    dst->ecccount = src->ecccount;
+    dst->payload = src->payload;
+    dst->auxiliary = src->auxiliary;
+    dst->ctrl1 = src->ctrl1;
+    dst->timing0 = src->timing0;
+    dst->timing1 = src->timing1;
+    dst->timing2 = src->timing2;
+    dst->stat = src->stat;
+    dst->debug = src->debug;
+    memcpy(dst->fifo, src->fifo, sizeof(dst->fifo));
+    dst->fifo_count = src->fifo_count;
+    memcpy(dst->data_fifo, src->data_fifo, sizeof(dst->data_fifo));
+    dst->write_cmd_sent = src->write_cmd_sent;
+    dst->nand_state = src->nand_state;
+    dst->nand_cmd = src->nand_cmd;
+    dst->nand_status = src->nand_status;
+    dst->nand_addr = src->nand_addr;
+    dst->nand_addr_cycles = src->nand_addr_cycles;
+    dst->nand_column = src->nand_column;
+    dst->nand_page = src->nand_page;
+    dst->nand_block = src->nand_block;
+    dst->nand_row = src->nand_row;
+    dst->data_count = src->data_count;
+    dst->data_ptr = src->data_ptr;
+    dst->data_dir_write = src->data_dir_write;
+    dst->ecc_program = src->ecc_program;
+    dst->ecc_program_unsupported = src->ecc_program_unsupported;
+    dst->page_buf_size = src->page_buf_size;
+    dst->dma_channel_base = src->dma_channel_base;
+    dst->active_dma_channel = src->active_dma_channel;
+    dst->gpmi_clk_hz = src->gpmi_clk_hz;
+    memcpy(dst->ready_state, src->ready_state, sizeof(dst->ready_state));
+    memcpy(dst->wait, src->wait, sizeof(dst->wait));
+    memcpy(dst->wait_deadline_ns, src->wait_deadline_ns, sizeof(dst->wait_deadline_ns));
+    dst->page_read_cnt = src->page_read_cnt;
+    dst->page_write_cnt = src->page_write_cnt;
+    dst->block_erase_cnt = src->block_erase_cnt;
+    dst->ecc_complete_cnt = src->ecc_complete_cnt;
+    memcpy(dst->storage, src->storage, (size_t)src->storage_size);
+    memcpy(dst->page_buf, src->page_buf, src->page_buf_size);
+    return true;
+}
+
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_bch_state(DeviceState* target, const DeviceState* source) {
+    STMP3770BCHState* dst = (STMP3770BCHState*)target;
+    const STMP3770BCHState* src = (const STMP3770BCHState*)source;
+    dst->ctrl = src->ctrl;
+    dst->status0 = src->status0;
+    dst->status1 = src->status1;
+    dst->debug0 = src->debug0;
+    dst->hclk_hz = src->hclk_hz;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_gpmi = {
     .name = TYPE_STMP3770_GPMI,
     .bytes = sizeof(STMP3770GPMIState),
@@ -1913,6 +1990,7 @@ const NativeDeviceType native_type_stmp3770_gpmi = {
     .reset = gpmi_reset,
     .finalize = NULL,
     .unrealize = gpmi_unrealize,
+    .copy_state = copy_gpmi_state,
 };
 
 const NativeDeviceType native_type_stmp3770_bch = {
@@ -1924,4 +2002,5 @@ const NativeDeviceType native_type_stmp3770_bch = {
     .reset = bch_reset,
     .finalize = NULL,
     .unrealize = NULL,
+    .copy_state = copy_bch_state,
 };

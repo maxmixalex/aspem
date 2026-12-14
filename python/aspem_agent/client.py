@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import json
 import os
 import queue
@@ -35,12 +36,17 @@ METHODS: dict[str, dict[str, Any]] = {
     "machine.run": {"slots": "uint:0..50000000"},
     "machine.step": {},
     "machine.restart": {},
+    "checkpoint.create": {},
+    "checkpoint.list": {},
+    "checkpoint.restore": {"id": "uint32"},
+    "checkpoint.drop": {"id": "uint32"},
     "keyboard.keys": {},
     "keyboard.down": {"key": "string"},
     "keyboard.up": {"key": "string"},
     "keyboard.tap": {"key": "string", "hold_slots?": "uint", "settle_slots?": "uint"},
     "keyboard.release_all": {},
     "display.capture": {"format?": "png|pgm|raw"},
+    "display.digest": {},
     "memory.read": {"address": "uint32", "count": "uint:1..4096"},
     "debug.breakpoint.add": {"address": "aligned uint32"},
     "debug.breakpoint.remove": {"address": "aligned uint32"},
@@ -57,6 +63,8 @@ NO_ARGS = {
     "machine.status": "status",
     "machine.step": "step",
     "machine.restart": "restart",
+    "checkpoint.create": "checkpoint-create",
+    "checkpoint.list": "checkpoint-list",
     "keyboard.keys": "keys",
     "keyboard.release_all": "release-all",
     "debug.breakpoint.list": "breakpoints",
@@ -221,6 +229,7 @@ class Calculator:
                 "methods": sorted(METHODS),
                 "parameters": {name: spec.copy() for name, spec in METHODS.items()},
                 "max_run_slots": MAX_RUN_SLOTS,
+                "max_checkpoints": 2,
                 "max_request_bytes": MAX_REQUEST_BYTES,
                 "max_native_bytes": MAX_NATIVE_BYTES,
                 "slot_ns": 20,
@@ -244,7 +253,11 @@ class Calculator:
                     raise AgentError("invalid_params", "Tap budget exceeds maximum run slots")
                 return self._native(f"tap {key} {hold} {settle}")
             return self._native(f"{method.split('.')[-1]} {key}")
-        if method == "display.capture":
+        if method in {"checkpoint.restore", "checkpoint.drop"}:
+            return self._native(
+                f"checkpoint-{method.split('.')[-1]} {_uint(params['id'], 0xFFFFFFFF, 1)}"
+            )
+        if method in {"display.capture", "display.digest"}:
             fmt = params.get("format", "png")
             if fmt not in ("png", "pgm", "raw"):
                 raise AgentError("invalid_params", "Display format must be png, pgm or raw")
@@ -253,6 +266,9 @@ class Calculator:
             pixels = bytes.fromhex(frame["data"])
             if len(pixels) != width * height:
                 raise AgentError("protocol_error", "Unexpected display extent")
+            digest = hashlib.sha256(pixels).hexdigest()
+            if method == "display.digest":
+                return {"width": width, "height": height, "sha256": digest}
             if fmt == "png":
                 pixels = _png(width, height, pixels)
             elif fmt == "pgm":
@@ -261,6 +277,7 @@ class Calculator:
                 "width": width,
                 "height": height,
                 "format": fmt,
+                "sha256": digest,
                 "encoding": "base64",
                 "data": base64.b64encode(pixels).decode("ascii"),
             }

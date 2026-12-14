@@ -724,6 +724,47 @@ void stmp3770_i2c_set_dma(STMP3770I2CState* s, STMP3770DMAState* dma, int channe
     stmp3770_dma_set_channel_completion_callback(dma, channel, stmp3770_i2c_dma_completion, s);
 }
 
+/* In-memory fork: preserve the destination's host connections and callbacks. */
+static bool copy_i2c_state(DeviceState* target, const DeviceState* source) {
+    STMP3770I2CState* dst = (STMP3770I2CState*)target;
+    const STMP3770I2CState* src = (const STMP3770I2CState*)source;
+    dst->ctrl0 = src->ctrl0;
+    dst->ctrl1 = src->ctrl1;
+    dst->timing0 = src->timing0;
+    dst->timing1 = src->timing1;
+    dst->timing2 = src->timing2;
+    dst->data = src->data;
+    dst->debug0 = src->debug0;
+    dst->debug1 = src->debug1;
+    memcpy(dst->fifo, src->fifo, sizeof(dst->fifo));
+    dst->fifo_count = src->fifo_count;
+    dst->fifo_rptr = src->fifo_rptr;
+    dst->fifo_wptr = src->fifo_wptr;
+    dst->xfer_count = src->xfer_count;
+    dst->data_engine_busy = src->data_engine_busy;
+    dst->dma_wait4endcmd = src->dma_wait4endcmd;
+    dst->xfer_timer_active = src->xfer_timer_active;
+    dst->bus_free_timer_active = src->bus_free_timer_active;
+    dst->bus_busy = src->bus_busy;
+    dst->bus_free_irq_pending = src->bus_free_irq_pending;
+    dst->last_addr = src->last_addr;
+    dst->current_addr = src->current_addr;
+    dst->current_is_recv = src->current_is_recv;
+    dst->ack_error = src->ack_error;
+    dst->slave_found = src->slave_found;
+    dst->slave_searching = src->slave_searching;
+    dst->slave_busy = src->slave_busy;
+    dst->slave_hold_clk = src->slave_hold_clk;
+    dst->slave_state = src->slave_state;
+    dst->rcvd_slave_addr = src->rcvd_slave_addr;
+    dst->slave_addr_eq_zero = src->slave_addr_eq_zero;
+    dst->dma_channel = src->dma_channel;
+    if (!dst->bus || !src->bus)
+        return false;
+    *dst->bus = *src->bus;
+    return true;
+}
+
 const NativeDeviceType native_type_stmp3770_i2c = {
     .name = TYPE_STMP3770_I2C,
     .bytes = sizeof(STMP3770I2CState),
@@ -733,4 +774,5 @@ const NativeDeviceType native_type_stmp3770_i2c = {
     .reset = stmp3770_i2c_reset,
     .finalize = stmp3770_i2c_instance_finalize,
     .unrealize = NULL,
+    .copy_state = copy_i2c_state,
 };
