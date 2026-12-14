@@ -25,8 +25,18 @@ class SessionControls {
     bool key_pressed(unsigned code) const {
         return code < keys_.size() && keys_[code];
     }
-    const std::vector<uint32_t>& breakpoints() const {
+    std::vector<uint32_t> breakpoints() const {
+        std::vector<uint32_t> result;
+        result.reserve(breakpoints_.size());
+        for (const auto& bp : breakpoints_)
+            result.push_back(bp.address);
+        return result;
+    }
+    const std::vector<AspemBreakpoint>& breakpoint_details() const {
         return breakpoints_;
+    }
+    static std::string breakpoint_register_name(uint32_t index) {
+        return index == 16 ? "cpsr" : "r" + std::to_string(index);
     }
     unsigned generation() const {
         return generation_;
@@ -159,15 +169,26 @@ class SessionControls {
         battery_adc_ = code;
         battery_set_ = true;
     }
-    void change_breakpoint(uint32_t address, bool add) {
+    void change_breakpoint(uint32_t address, bool add, uint32_t reg = 0, uint32_t mask = 0,
+                           uint32_t value = 0) {
         if (address & 1)
             throw std::invalid_argument("Breakpoint address must be halfword aligned");
-        const auto it = std::lower_bound(breakpoints_.begin(), breakpoints_.end(), address);
-        if (add && (it == breakpoints_.end() || *it != address)) {
-            if (breakpoints_.size() == 128)
-                throw std::invalid_argument("Breakpoint limit reached");
-            breakpoints_.insert(it, address);
-        } else if (!add && it != breakpoints_.end() && *it == address) {
+        if (reg > 16 || (value & ~mask))
+            throw std::invalid_argument("Invalid breakpoint register, mask or value");
+        const auto it =
+            std::lower_bound(breakpoints_.begin(), breakpoints_.end(), address,
+                             [](const auto& bp, uint32_t addr) { return bp.address < addr; });
+        const bool exists = it != breakpoints_.end() && it->address == address;
+        if (add) {
+            const AspemBreakpoint bp{address, reg, mask, value};
+            if (exists)
+                *it = bp;
+            else {
+                if (breakpoints_.size() == 128)
+                    throw std::invalid_argument("Breakpoint limit reached");
+                breakpoints_.insert(it, bp);
+            }
+        } else if (exists) {
             breakpoints_.erase(it);
         }
     }
@@ -205,10 +226,11 @@ class SessionControls {
             const auto remaining = slots - (aspem_machine_slots(machine()) - before);
             const auto budget = std::min(remaining, rom.backed ? max_run_slots : UINT64_C(1000000));
             const auto old = aspem_machine_slots(machine());
-            const bool ok = honor_breakpoints && !breakpoints_.empty()
-                                ? aspem_machine_run_until(machine(), budget, breakpoints_.data(),
+            const bool ok =
+                honor_breakpoints && !breakpoints_.empty()
+                    ? aspem_machine_run_until_breakpoints(machine(), budget, breakpoints_.data(),
                                                           breakpoints_.size(), &hit)
-                                : aspem_machine_run(machine(), budget);
+                    : aspem_machine_run(machine(), budget);
             check_execution(ok);
             if (!hit && aspem_machine_slots(machine()) == old) {
                 fault_ = "Native execution made no progress";
@@ -320,7 +342,7 @@ class SessionControls {
         unsigned id;
         Machine state;
         std::array<bool, 81> keys;
-        std::vector<uint32_t> breakpoints;
+        std::vector<AspemBreakpoint> breakpoints;
         std::string fault;
         bool usb_connected;
         unsigned battery_adc;
@@ -340,7 +362,7 @@ class SessionControls {
     Machine& machine_;
     std::function<void()> restart_;
     std::array<bool, 81> keys_{};
-    std::vector<uint32_t> breakpoints_;
+    std::vector<AspemBreakpoint> breakpoints_;
     std::string fault_;
     bool usb_connected_{};
     unsigned generation_{};

@@ -593,13 +593,19 @@ bool aspem_machine_next_event(AspemMachine* m) {
     native_advance(m, MAX(m->now, m->next_deadline));
     return complete(m, true);
 }
-bool aspem_machine_run_until(AspemMachine* m, uint64_t steps, const uint32_t* addresses,
-                             size_t count, bool* hit) {
+bool aspem_machine_run_until_breakpoints(AspemMachine* m, uint64_t steps,
+                                         const AspemBreakpoint* breakpoints, size_t count,
+                                         bool* hit) {
     if (hit)
         *hit = false;
     if (!m || !m->boot_loaded || steps > 100000000 || count > 128 ||
-        (count && (!addresses || !hit)))
+        (count && (!breakpoints || !hit)))
         return false;
+    for (size_t i = 0; i < count; ++i) {
+        const AspemBreakpoint* bp = &breakpoints[i];
+        if (bp->register_index > 16 || (bp->value & ~bp->mask))
+            return false;
+    }
     native_enter(m);
     bool ok = true;
     while (steps && !m->timer_fault) {
@@ -624,11 +630,17 @@ bool aspem_machine_run_until(AspemMachine* m, uint64_t steps, const uint32_t* ad
         if (count && !aspem_arm_waiting(m->cpu)) {
             AspemArmState state;
             aspem_arm_state(m->cpu, &state);
-            for (size_t i = 0; i < count; ++i)
-                if (state.registers[15] == addresses[i]) {
+            for (size_t i = 0; i < count; ++i) {
+                const AspemBreakpoint* bp = &breakpoints[i];
+                if (state.registers[15] != bp->address)
+                    continue;
+                uint32_t reg =
+                    bp->register_index == 16 ? state.cpsr : state.registers[bp->register_index];
+                if ((reg & bp->mask) == bp->value) {
                     *hit = true;
                     break;
                 }
+            }
             if (*hit)
                 break;
         }
@@ -662,8 +674,20 @@ bool aspem_machine_run_until(AspemMachine* m, uint64_t steps, const uint32_t* ad
     }
     return complete(m, ok);
 }
+bool aspem_machine_run_until(AspemMachine* m, uint64_t steps, const uint32_t* addresses,
+                             size_t count, bool* hit) {
+    if (count > 128 || (count && (!addresses || !hit))) {
+        if (hit)
+            *hit = false;
+        return false;
+    }
+    AspemBreakpoint breakpoints[128];
+    for (size_t i = 0; i < count; ++i)
+        breakpoints[i] = (AspemBreakpoint){.address = addresses[i]};
+    return aspem_machine_run_until_breakpoints(m, steps, breakpoints, count, hit);
+}
 bool aspem_machine_run(AspemMachine* m, uint64_t steps) {
-    return aspem_machine_run_until(m, steps, NULL, 0, NULL);
+    return aspem_machine_run_until_breakpoints(m, steps, NULL, 0, NULL);
 }
 bool aspem_machine_peek(const AspemMachine* m, uint32_t address, uint8_t* data, size_t length) {
     if (!m || !data || !length || length > UINT64_C(0x100000000) - address)

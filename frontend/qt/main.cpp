@@ -442,7 +442,7 @@ class Window final : public QMainWindow {
         load(options, false);
         if (!machine_ || !controls_ || storage_->isEnabled() || import_program_->isEnabled())
             return false;
-        controls_->change_breakpoint(4, true);
+        controls_->change_breakpoint(4, true, 0, 0xff, 7);
         const auto run = controls_->run(10, true);
         AspemArmState state{};
         aspem_machine_state(machine_.get(), &state);
@@ -451,6 +451,14 @@ class Window final : public QMainWindow {
         step_->trigger();
         aspem_machine_state(machine_.get(), &state);
         if (state.registers[0] != 15 || state.registers[15] != 8)
+            return false;
+        controls_->change_breakpoint(8, true, 0, 0xff, 14);
+        const auto skipped = controls_->run(3, true);
+        if (skipped.hit || skipped.used != 3)
+            return false;
+        controls_->change_breakpoint(8, true, 0, 0xff, 15);
+        const auto matched = controls_->run(3, true);
+        if (!matched.hit || matched.used != 0)
             return false;
         std::array<uint8_t, 12> readback{};
         if (!aspem_machine_peek(machine_.get(), 0, readback.data(), readback.size()) ||
@@ -751,7 +759,7 @@ class Window final : public QMainWindow {
             });
         });
         auto* bp = new QHBoxLayout;
-        auto* add = new QPushButton("Add PC breakpoint", panel);
+        auto* add = new QPushButton("Add PC breakpoint…", panel);
         auto* clear = new QPushButton("Clear", panel);
         bp->addWidget(add);
         bp->addWidget(clear);
@@ -760,7 +768,48 @@ class Window final : public QMainWindow {
             if (!controls_)
                 return;
             pause();
-            guarded([&] { controls_->change_breakpoint(parse_address(address_->text()), true); });
+            QDialog dialog(this);
+            dialog.setWindowTitle("PC breakpoint");
+            auto* form = new QFormLayout(&dialog);
+            auto* address = new QLineEdit(address_->text(), &dialog);
+            auto* reg = new QComboBox(&dialog);
+            reg->addItem("Always");
+            for (uint32_t i = 0; i <= 16; ++i)
+                reg->addItem(
+                    QString::fromStdString(aspem::SessionControls::breakpoint_register_name(i))
+                        .toUpper());
+            auto* mask = new QLineEdit("0xffffffff", &dialog);
+            auto* value = new QLineEdit("0x00000000", &dialog);
+            form->addRow("Virtual PC", address);
+            form->addRow("Register", reg);
+            form->addRow("Bit mask", mask);
+            form->addRow("Equals", value);
+            mask->setEnabled(false);
+            value->setEnabled(false);
+            connect(reg, &QComboBox::currentIndexChanged, &dialog, [mask, value](int index) {
+                mask->setEnabled(index != 0);
+                value->setEnabled(index != 0);
+            });
+            auto* buttons =
+                new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+            form->addRow(buttons);
+            connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+            connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+            if (dialog.exec() == QDialog::Accepted)
+                guarded([&] {
+                    const auto pc = parse_address(address->text());
+                    if (reg->currentIndex() == 0) {
+                        controls_->change_breakpoint(pc, true);
+                    } else {
+                        const auto bits = parse_address(mask->text());
+                        if (!bits)
+                            throw std::invalid_argument(
+                                "Conditional breakpoint requires a nonzero mask");
+                        controls_->change_breakpoint(pc, true,
+                                                     static_cast<uint32_t>(reg->currentIndex() - 1),
+                                                     bits, parse_address(value->text()));
+                    }
+                });
         });
         connect(clear, &QPushButton::clicked, this, [this] {
             if (controls_) {
@@ -879,8 +928,16 @@ class Window final : public QMainWindow {
         info +=
             "Launch identity: " + QString::fromStdString(boot_->identity().substr(0, 16)) + "…\n";
         info += "PC breakpoints:\n";
-        for (auto address : controls_->breakpoints())
-            info += hex32(address) + '\n';
+        for (const auto& bp : controls_->breakpoint_details()) {
+            info += hex32(bp.address);
+            if (bp.mask)
+                info += "  (" +
+                        QString::fromStdString(
+                            aspem::SessionControls::breakpoint_register_name(bp.register_index))
+                            .toUpper() +
+                        " & " + hex32(bp.mask) + ") == " + hex32(bp.value);
+            info += '\n';
+        }
         if (debug_dock_->isVisible() && registers_->toPlainText() != info)
             registers_->setPlainText(info);
         // Follow the stopped PC without adding work to every running frame.

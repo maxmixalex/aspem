@@ -62,9 +62,10 @@ METHODS: dict[str, dict[str, Any]] = {
         "mode?": "auto|arm|thumb",
         "space?": "virtual|physical",
     },
-    "debug.breakpoint.add": {"address": "aligned uint32"},
+    "debug.breakpoint.add": {"address": "aligned uint32", "condition?": "register equality object"},
     "debug.breakpoint.remove": {"address": "aligned uint32"},
     "debug.breakpoint.list": {},
+    "debug.breakpoint.details": {},
     "debug.breakpoint.clear": {},
     "usb.connect": {},
     "usb.disconnect": {},
@@ -89,6 +90,7 @@ NO_ARGS = {
     "keyboard.keys": "keys",
     "keyboard.release_all": "release-all",
     "debug.breakpoint.list": "breakpoints",
+    "debug.breakpoint.details": "bp-details",
     "debug.breakpoint.clear": "bp-clear",
     "usb.connect": "usb on",
     "usb.disconnect": "usb off",
@@ -364,6 +366,25 @@ class Calculator:
             address = _uint(params["address"], 0xFFFFFFFF)
             if address & 1:
                 raise AgentError("invalid_params", "Breakpoint address must be halfword aligned")
+            if method == "debug.breakpoint.add" and "condition" in params:
+                condition = params["condition"]
+                if not isinstance(condition, dict) or not (
+                    {"register", "equals"} <= condition.keys() <= {"register", "equals", "mask"}
+                ):
+                    raise AgentError(
+                        "invalid_params", "Expected register, equals and optional mask"
+                    )
+                registers = [f"r{i}" for i in range(16)] + ["cpsr"]
+                register = condition["register"]
+                if not isinstance(register, str) or register not in registers:
+                    raise AgentError("invalid_params", "Unknown condition register")
+                mask = _uint(condition.get("mask", 0xFFFFFFFF), 0xFFFFFFFF, 1)
+                value = _uint(condition["equals"], 0xFFFFFFFF)
+                if value & ~mask:
+                    raise AgentError("invalid_params", "Condition equals contains unmasked bits")
+                return self._native(
+                    f"bp-add-if {address} {registers.index(register)} {mask} {value}"
+                )
             op = "bp-add" if method.endswith(".add") else "bp-remove"
             return self._native(f"{op} {address}")
         if method == "power.battery":

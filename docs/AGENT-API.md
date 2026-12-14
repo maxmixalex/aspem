@@ -69,8 +69,10 @@ than leaving an ambiguously running request.
 | `checkpoint.drop` | `id` | Discard a retained checkpoint |
 | `memory.read` | `address`, `count` (1–4096) | Hex physical backing bytes; no MMIO side effects |
 | `debug.disassemble` | optional `address` (default PC), `count` (1–128), `mode` (`auto`, `arm`, `thumb`), `space` (`virtual`, `physical`) | Read-only ARM/Thumb instruction preview with raw opcodes and address/PC/breakpoint markers |
-| `debug.breakpoint.add`, `.remove` | `address` | Sorted list of PC breakpoints (halfword aligned) |
-| `debug.breakpoint.list`, `.clear` | none | Sorted list / empty list |
+| `debug.breakpoint.add` | `address`, optional `condition` | Set or replace a PC breakpoint; returns sorted address list |
+| `debug.breakpoint.remove` | `address` | Remove PC breakpoint; returns sorted address list |
+| `debug.breakpoint.list`, `.clear` | none | Sorted address list / empty list |
+| `debug.breakpoint.details` | none | Sorted objects containing address and optional register condition |
 | `usb.connect`, `usb.disconnect` | none | Virtual cable state only |
 | `power.battery` | `adc` (0–4095) | Raw virtual battery ADC input, not a percentage |
 | `storage.export_nand` | `path` | Export current virtual NAND to a new local file; byte count |
@@ -137,9 +139,33 @@ with Calculator("program.bin", executable="build/native/aspem-cli", kind="sram")
 optional native `state`. A separate `Calculator` owns a separate process and
 independent guest state. No proprietary input is embedded in the SDK or tests.
 
-The API deliberately leaves portable full-state serialization, conditional
-breakpoints, watchpoints and higher-level virtual USB object transfer for further
-integration. They are not advertised as available methods.
+Portable full-state serialization, data watchpoints and arbitrary condition
+expressions remain future work. See the object browsing section for the
+currently supported stock USB operations.
+
+## Conditional PC breakpoints
+
+The optional `condition` object on `debug.breakpoint.add` contains
+`register` (canonical `r0` through `r15`, or `cpsr`), `equals` (uint32),
+and optional `mask` (nonzero uint32, default 0xffffffff). The breakpoint
+matches only when the virtual PC equals its address and
+`(register_value & mask) == equals`. The equality value must not contain
+bits outside the mask. Adding an existing address replaces its
+condition; omitting the condition makes it unconditional. The legacy
+add/remove/list/clear results remain address arrays. For example:
+
+```jsonl
+{"id":1,"method":"debug.breakpoint.add","params":{"address":4,"condition":{"register":"r0","mask":255,"equals":3}}}
+{"id":2,"method":"debug.breakpoint.details"}
+{"id":3,"method":"machine.run","params":{"slots":100}}
+```
+
+Conditions are evaluated in the native scheduler before the runnable
+slot. A false condition does not stop execution or read MMIO; a true
+one returns reason `breakpoint` without executing that slot. Explicit
+step still ignores breakpoints. Checkpoint restoration and a Qt live
+fork copy the complete condition, whereas cold restart clears the list.
+This is masked register equality, not a general expression language.
 
 ## Repeated experiments (in-memory checkpoints)
 

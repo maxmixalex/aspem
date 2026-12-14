@@ -63,6 +63,15 @@ bool aspem_machine_run(AspemMachine* machine, uint64_t steps);
  * successful, with fewer slots consumed. No checks on ordinary run calls. */
 bool aspem_machine_run_until(AspemMachine* machine, uint64_t steps, const uint32_t* addresses,
                              size_t count, bool* hit);
+/* Masked register equality at a virtual PC before a runnable slot.
+ * register_index 0..15 selects R0..R15, 16 selects CPSR; mask=value=0
+ * means unconditional. No memory/MMIO reads are performed. */
+typedef struct {
+    uint32_t address, register_index, mask, value;
+} AspemBreakpoint;
+bool aspem_machine_run_until_breakpoints(AspemMachine* machine, uint64_t steps,
+                                         const AspemBreakpoint* breakpoints, size_t count,
+                                         bool* hit);
 /* Read one aligned ARM (4-byte) or Thumb (2-byte) instruction from guest
  * backing memory. Virtual inspection uses current fetch permissions and TLB,
  * but never mutates the live CPU, TLB, peripheral registers or scheduler. */

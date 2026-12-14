@@ -1,39 +1,68 @@
 # Aspem integration roadmap
 
-Baseline: Aspem `2c7cd46`, compared with Emu98 `fec3b1f` (2026-12-14).
-The hardware target remains HP 39gII/STMP3770. Firmware versions are test
-samples, not different CPU models. Keep the native core authoritative; no
-network service, duplicate Python emulator, or physical-device dependency.
+Current integration baseline: Aspem `764fd20` plus the shared conditional
+breakpoint milestone below (2026-12-14). Historical Emu98 comparison:
+`fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
+versions are test samples, not different CPU models. Keep the native core
+authoritative; no duplicate emulator or physical-device dependency.
+
+## Delivery priorities
+
+**Product integration resumes now.** TIMROT, PWM, fixed and XBUS clock
+domains, ICOLL arbitration, DMA retirement, and NAND ownership have
+received focused fidelity corrections. Do not require a cycle-accurate
+STMP3770 before delivering user features. Hardware fidelity remains a
+parallel track: fix demonstrable defects, prioritize issues blocking
+guest behavior or new features, and preserve native fork/continuation
+semantics. Record unsupported silicon details without guessing.
+
+| Milestone | Current state | Completion target |
+| --- | --- | --- |
+| Shared debugger | Native PC breakpoints, masked register conditions, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Data watchpoints, bounded trace, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
+| Portable snapshots | Independent native forks, immutable in-memory checkpoints, canonical launch identity | Versioned field codecs for CPU/MMU, memory, event/clock state, devices, USB, NAND and session metadata. Validate imports before replacing a running session; demonstrate exact continuation across processes and independent forks. |
+| Desktop and Agent | Qt calculator/debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, persistent settings/layout, native HP-specific skin and responsive workbench. Structured automation, no frontend-specific emulator. |
+| Guest storage | Stock HID catalog, exact Program read/export and verified new Program import via independent forks | Expand confirmed object formats and management operations through the guest protocol; verify data across normal OFF/ON and export. |
+| Release | Native core and Qt build/test infrastructure | Windows/Linux packages, localization, reproducible assets and original-firmware desktop acceptance; no proprietary images bundled. |
+
+The debugger and portable snapshot codec are immediate priorities;
+desktop work may proceed alongside them. Snapshot completeness, rather
+than an indefinite hardware audit, is the dependency for durable state
+experiments. A working new feature needs focused contracts and ordinary
+regression coverage. Original-firmware acceptance is required when a
+change materially affects boot, guest storage or USB, and before release.
+The original matching Rev 17818 NAND/OCROM are presently absent from the
+retained development workspace; do not substitute synthetic test results
+for that acceptance. CPU slots remain functional rather than cycle-exact.
 
 ## Lessons from Emu98's development
 
 | Reference commit (Emu98) | Adopt for Aspem |
 | --- | --- |
-| `d1d6d11`, `000fe0d` | Shared frontend session lifecycle; usable native Qt workbench with independent sessions. |
-| `81e89a9`, `fe73075` | Portable snapshots and running-state forks before sophisticated automation; shared debugger and Agent protocol. |
-| `1013b25`, `bbd1e33` | Guest-native virtual USB transfers on isolated working copies, with exact readback; do not mutate raw filesystem structures. |
-| `efb87cf`, `2197acc`, `3b93e82` | One debugger for CPU conditions, data watchpoints, trace and dockable state inspection. |
-| `f5fdf49`, `773e96e`, `86910c8` | Separate LCD, keyboard, resource library and layout/skin definitions, then refine native desktop UX. |
+| `d1d6d11`, `000fe0d` | Shared frontend session lifecycle and independent native Qt workbench sessions. |
+| `81e89a9`, `fe73075` | Portable snapshots and running-state forks, shared debugger and Agent protocol. |
+| `1013b25`, `bbd1e33` | Guest-native virtual USB transfers on isolated copies, exact readback. |
+| `efb87cf`, `2197acc`, `3b93e82` | Common debugger for conditions, watchpoints, trace and dockable inspection. |
+| `f5fdf49`, `773e96e`, `86910c8` | Separate LCD, keyboard, resource library and skin/layout definitions; refine native desktop UX. |
 
-## Current gap and order of delivery
+Source-level HP language debugging is subsequent research, not a
+requirement for the general CPU debugger or initial desktop release.
 
-| Capability | Aspem baseline | Next integration target |
-| --- | --- | --- |
-| Boot and native session | CLI and Agent have verified private ROM/NAND boot; Qt only had the legacy loader | Shared `BootInputs` and `SessionControls` for CLI/Agent/Qt, real image configuration, bounded desktop execution, input release, fault handling and state inspection (this checkpoint). |
-| Snapshot and fork | Native independent running-state forks and session-local checkpoints in Agent/Qt | Explicit versioned CPU/MMU, clock/event, SRAM/DRAM, peripheral, USB and NAND state codec; no pointers/host handles. Baseline digest checks, transactional load, exact continuation tests and independent forks. Expose to CLI/Agent and Qt together. |
-| Agent ergonomics | Versioned JSONL, 26 methods including checkpoints and display digest | Add typed run-until reasons, batched key sequences, frame hashes/diffs, snapshot/fork and structured trace. Keep wall-clock-free guest execution and explicit budgets. |
-| CPU debugger | PC breakpoints, step, read-only physical memory and shared ARM/Thumb preview with virtual fetch translation | Complete instruction coverage, conditional breakpoints, data watchpoints, bounded trace and register/MMIO inspection. One shared native debugger, not duplicated frontend logic. |
-| USB/storage | Native firmware object transfers qualified, no public object API | Shared virtual HID object client and USB lifecycle, directory, import/export with readback; expose through the SDK, CLI and Qt. Do not claim arbitrary filesystem or object support. |
-| Desktop | Basic native calculator UI | Stable calculator and developer layouts, persistent workspace resources, settings, screenshot capture, responsive rendering, independent sessions and native storage dialog. |
-| Skin/resources | Built-in button grid | Native Qt/SVG skin format inspired by Emu98's final validated resource architecture. HP-specific geometry and legends; no copied CASIO artwork or unnecessary intermediate skin formats. |
-| Source-level debugging | Not implemented | Research original HP language/runtime only after general CPU debugger and storage interfaces are reliable. No promise of parity with CASIO BASIC internals. |
-| Release | Native Linux build/test infrastructure | Windows/Linux build and packaging, reproducible runtime assets, localization and real desktop acceptance. No bundled proprietary ROM/NAND. |
+## Shared conditional breakpoint milestone
 
-Snapshot completeness is the main technical dependency for reusable experiments,
-transactional guest operations and isolation. Qt development can proceed in
-parallel on the shared execution interface. Do not block useful desktop work on
-skin artwork, packaging, or source-level debugging. Use synthetic inputs in CI;
-use private owner-provided images separately for original firmware acceptance.
+Native execution now checks optional masked R0–R15/CPSR equality at a
+virtual PC before the same runnable slot as a legacy breakpoint. A
+nonmatching condition consumes the ordinary execution budget; it does not
+stop, poll the host or perform MMIO. CLI's local Agent transport and Qt
+use the shared typed breakpoint list. Existing Agent address-list methods
+are compatible; a new details operation exposes the optional condition.
+Checkpoints and live forks retain conditions, and cold restart clears
+them. The Qt dialog offers unconditional or register-conditioned PC
+breakpoints and shows the condition in the CPU panel. Data watchpoints,
+arbitrary expressions and instruction tracing are not implemented here.
+
+Clang 18 Release: all 280 Python tests, 13 Agent tests and 3 CTests
+including the offscreen Qt smoke pass. No new physical or private-stock
+acceptance is claimed for this debugger-only milestone.
 
 ## First desktop checkpoint
 

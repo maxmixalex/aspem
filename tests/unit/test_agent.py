@@ -379,3 +379,60 @@ def test_stock_storage_requires_normal_nand_session(
             )
         assert not (tmp_path / "program.txt").exists()
         assert c.call("machine.status") == state
+
+
+def test_register_conditional_breakpoints(executable: Path, tmp_path: Path) -> None:
+    image = tmp_path / "counter.bin"
+    # MOV R0,#0; ADD R0,R0,#1; B 4.
+    image.write_bytes(bytes.fromhex("0000a0e3010080e2fdffffea"))
+    with Calculator(image, executable=executable, kind="sram") as c:
+        assert "debug.breakpoint.details" in c.call("protocol.describe")["methods"]
+        condition = {"register": "r0", "mask": 0xFF, "equals": 3}
+        assert c.call("debug.breakpoint.add", {"address": 4, "condition": condition}) == [4]
+        assert c.call("debug.breakpoint.details") == [{"address": 4, "condition": condition}]
+        start = c.call("checkpoint.create")
+        part = c.run(5)
+        assert part["reason"] == "budget" and part["completed_slots"] == 5
+        assert part["state"]["cpu"]["registers"][0] == 2
+        hit = c.run(100)
+        assert hit["reason"] == "breakpoint" and hit["completed_slots"] == 2
+        assert hit["state"]["cpu"]["pc"] == 4
+        assert hit["state"]["cpu"]["registers"][0] == 3
+        assert c.run(100)["completed_slots"] == 0
+        assert c.call("machine.step")["state"]["cpu"]["registers"][0] == 4
+        assert c.run(7)["reason"] == "budget"
+        c.call("debug.breakpoint.add", {"address": 4})
+        assert c.call("debug.breakpoint.details") == [{"address": 4, "condition": None}]
+        restored = c.call("checkpoint.restore", {"id": start["id"]})
+        assert restored["slots"] == 0
+        assert c.call("debug.breakpoint.details") == [{"address": 4, "condition": condition}]
+        assert c.run(100)["completed_slots"] == 7
+        assert c.call("debug.breakpoint.remove", {"address": 4}) == []
+        assert c.call("debug.breakpoint.details") == []
+
+
+def test_cpsr_breakpoint_and_invalid_conditions(program: Path, executable: Path) -> None:
+    with Calculator(program, executable=executable, kind="sram") as c:
+        before = c.call("machine.status")
+        condition = {"register": "cpsr", "mask": 0x1F, "equals": before["cpu"]["cpsr"] & 0x1F}
+        c.call("debug.breakpoint.add", {"address": 0, "condition": condition})
+        for invalid in (
+            None,
+            {},
+            {"register": "r16", "equals": 1},
+            {"register": "r0", "equals": True},
+            {"register": "r0", "mask": 0, "equals": 0},
+            {"register": "r0", "mask": 1, "equals": 2},
+            {"register": "r0", "equals": 1, "extra": 0},
+        ):
+            with pytest.raises(AgentError):
+                c.call("debug.breakpoint.add", {"address": 0, "condition": invalid})
+            assert c.call("debug.breakpoint.details") == [{"address": 0, "condition": condition}]
+            assert c.call("machine.status") == before
+        assert c.run(10)["completed_slots"] == 0
+        c.call("debug.breakpoint.clear")
+        assert c.call("debug.breakpoint.details") == []
+        c.call("debug.breakpoint.add", {"address": 4, "condition": {"register": "r0", "equals": 7}})
+        assert c.call("debug.breakpoint.details")[0]["condition"]["mask"] == 0xFFFFFFFF
+        c.call("machine.restart")
+        assert c.call("debug.breakpoint.details") == []

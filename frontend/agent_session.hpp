@@ -350,17 +350,44 @@ class AgentSession : private SessionControls {
                    ",\"count\":" + std::to_string(count) + ",\"hex\":\"" +
                    hex(bytes.data(), bytes.size()) + "\"}";
         }
-        if (op == "breakpoints" || op == "bp-add" || op == "bp-remove" || op == "bp-clear") {
+        if (op == "bp-details") {
+            arity(0);
+            std::string result = "[";
+            for (const auto& bp : breakpoint_details()) {
+                if (result.size() > 1)
+                    result += ',';
+                result += "{\"address\":" + std::to_string(bp.address) + ",\"condition\":";
+                if (!bp.mask)
+                    result += "null";
+                else
+                    result +=
+                        "{\"register\":" + quote(breakpoint_register_name(bp.register_index)) +
+                        ",\"mask\":" + std::to_string(bp.mask) +
+                        ",\"equals\":" + std::to_string(bp.value) + '}';
+                result += '}';
+            }
+            return result + ']';
+        }
+        if (op == "breakpoints" || op == "bp-add" || op == "bp-add-if" || op == "bp-remove" ||
+            op == "bp-clear") {
             const bool has_address = op == "bp-add" || op == "bp-remove";
-            arity(has_address ? 1 : 0);
-            if (has_address) {
+            arity(op == "bp-add-if" ? 4 : has_address ? 1 : 0);
+            if (op == "bp-add-if") {
+                auto address = static_cast<uint32_t>(number(args[1], UINT32_MAX));
+                auto reg = static_cast<uint32_t>(number(args[2], 16));
+                auto mask = static_cast<uint32_t>(number(args[3], UINT32_MAX));
+                auto value = static_cast<uint32_t>(number(args[4], UINT32_MAX));
+                if (!mask)
+                    throw std::invalid_argument("Conditional breakpoint requires a nonzero mask");
+                change_breakpoint(address, true, reg, mask, value);
+            } else if (has_address) {
                 auto address = static_cast<uint32_t>(number(args[1], UINT32_MAX));
                 change_breakpoint(address, op == "bp-add");
             } else if (op == "bp-clear") {
                 clear_breakpoints();
             }
             std::string result = "[";
-            for (auto address : breakpoints_) {
+            for (auto address : breakpoints()) {
                 if (result.size() > 1)
                     result += ',';
                 result += std::to_string(address);
