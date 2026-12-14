@@ -32,6 +32,7 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QStatusBar>
 #include <QTemporaryDir>
@@ -243,7 +244,7 @@ class LaunchDialog final : public QDialog {
 
 class Window final : public QMainWindow {
   public:
-    Window() {
+    explicit Window(bool persist_layout = false) : persist_layout_(persist_layout) {
         setWindowTitle("Aspem — HP 39gII");
         auto* central = new QWidget(this);
         auto* layout = new QVBoxLayout(central);
@@ -411,6 +412,11 @@ class Window final : public QMainWindow {
         }
         connect(calculator_layout_, &QAction::triggered, this, [this] { apply_layout(false); });
         connect(developer_layout_, &QAction::triggered, this, [this] { apply_layout(true); });
+        layouts->addSeparator();
+        connect(layouts->addAction("Reset current layout"), &QAction::triggered, this, [this] {
+            layout_states_[developer_mode_ ? 1 : 0].clear();
+            apply_layout(developer_mode_, true);
+        });
         timer_.setTimerType(Qt::PreciseTimer);
         timer_.setInterval(10);
         connect(&timer_, &QTimer::timeout, this, [this] {
@@ -431,7 +437,12 @@ class Window final : public QMainWindow {
         });
         setFocusPolicy(Qt::StrongFocus);
         resize(900, 730);
-        apply_layout(false);
+        if (persist_layout_) {
+            QSettings settings;
+            restore_window_settings(settings);
+        } else {
+            apply_layout(false);
+        }
         refresh_checkpoints();
         refresh();
         ++live_windows_;
@@ -458,6 +469,35 @@ class Window final : public QMainWindow {
         QTemporaryDir temporary;
         if (!temporary.isValid())
             return false;
+        {
+            // Verify independent per-preset dock states, real QSettings
+            // roundtrip, and that secondary windows do not own persistence.
+            developer_layout_->trigger();
+            addDockWidget(Qt::BottomDockWidgetArea, debug_dock_);
+            calculator_layout_->trigger();
+            developer_layout_->trigger();
+            if (dockWidgetArea(debug_dock_) != Qt::BottomDockWidgetArea)
+                return false;
+            QSettings settings(temporary.filePath("layout.ini"), QSettings::IniFormat);
+            save_window_settings(settings);
+            Window restored;
+            restored.restore_window_settings(settings);
+            if (!restored.developer_layout_->isChecked() ||
+                restored.dockWidgetArea(restored.debug_dock_) != Qt::BottomDockWidgetArea ||
+                restored.persist_layout_)
+                return false;
+            restored.calculator_layout_->trigger();
+            restored.developer_layout_->trigger();
+            if (restored.dockWidgetArea(restored.debug_dock_) != Qt::BottomDockWidgetArea)
+                return false;
+            settings.setValue("layout/developer", QByteArray("invalid dock layout"));
+            restored.restore_window_settings(settings);
+            if (!restored.developer_layout_->isChecked() ||
+                restored.dockWidgetArea(restored.debug_dock_) != Qt::LeftDockWidgetArea)
+                return false;
+            apply_layout(true, true);
+            calculator_layout_->trigger();
+        }
         aspem::LaunchOptions options;
         options.kind = aspem::ImageKind::Sram;
         options.image = host_path(temporary.filePath("program.bin"));
@@ -615,6 +655,10 @@ class Window final : public QMainWindow {
     void closeEvent(QCloseEvent* event) override {
         pause();
         release_keys();
+        if (persist_layout_) {
+            QSettings settings;
+            save_window_settings(settings);
+        }
         QMainWindow::closeEvent(event);
     }
 
@@ -750,10 +794,51 @@ class Window final : public QMainWindow {
             timer_.start();
         refresh();
     }
-    void apply_layout(bool developer) {
+    static constexpr int layout_version = 1;
+    static constexpr qsizetype max_layout_bytes = 64 * 1024;
+    void restore_window_settings(QSettings& settings) {
+        layout_states_ = {};
+        bool developer = false;
+        if (settings.value("layout/schema").toInt() == layout_version) {
+            const auto read_state = [&](const char* key) {
+                auto bytes = settings.value(key).toByteArray();
+                if (bytes.size() > max_layout_bytes)
+                    bytes.clear();
+                return bytes;
+            };
+            layout_states_[0] = read_state("layout/calculator");
+            layout_states_[1] = read_state("layout/developer");
+            developer = settings.value("layout/active").toString() == "developer";
+            const auto geometry = read_state("layout/geometry");
+            if (!geometry.isEmpty())
+                restoreGeometry(geometry);
+        }
+        layout_initialized_ = false;
+        apply_layout(developer);
+    }
+    void save_window_settings(QSettings& settings) {
+        layout_states_[developer_mode_ ? 1 : 0] = saveState(layout_version);
+        settings.setValue("layout/schema", layout_version);
+        settings.setValue("layout/active", developer_mode_ ? "developer" : "calculator");
+        settings.setValue("layout/calculator", layout_states_[0]);
+        settings.setValue("layout/developer", layout_states_[1]);
+        settings.setValue("layout/geometry", saveGeometry());
+        settings.sync();
+    }
+    void apply_layout(bool developer, bool reset = false) {
+        if (layout_initialized_ && developer == developer_mode_ && !reset)
+            return;
+        if (layout_initialized_ && developer != developer_mode_)
+            layout_states_[developer_mode_ ? 1 : 0] = saveState(layout_version);
         developer_mode_ = developer;
+        layout_initialized_ = true;
         calculator_layout_->setChecked(!developer);
         developer_layout_->setChecked(developer);
+        const auto& saved = layout_states_[developer ? 1 : 0];
+        if (!reset && !saved.isEmpty() && restoreState(saved, layout_version)) {
+            refresh();
+            return;
+        }
         if (developer) {
             setDockNestingEnabled(true);
             for (auto* dock : {debug_dock_, code_dock_, trace_dock_}) {
@@ -783,8 +868,10 @@ class Window final : public QMainWindow {
         child->controls_ = std::make_unique<aspem::SessionControls>(
             child->machine_, [window = child.get()] { window->boot_->restart(window->machine_); });
         controls_->fork_into(*child->controls_);
+        child->layout_states_ = layout_states_;
+        child->layout_states_[developer_mode_ ? 1 : 0] = saveState(layout_version);
+        child->layout_initialized_ = false;
         child->apply_layout(developer_mode_);
-        child->restoreState(saveState(1), 1);
         child->setWindowTitle(windowTitle() + " (fork)");
         child->refresh_checkpoints();
         child->refresh();
@@ -1203,7 +1290,8 @@ class Window final : public QMainWindow {
     QPlainTextEdit* code_{};
     QAction *run_{}, *pause_{}, *step_{}, *restart_{}, *usb_{};
     QAction *calculator_layout_{}, *developer_layout_{};
-    bool developer_mode_{};
+    bool developer_mode_{}, layout_initialized_{}, persist_layout_{};
+    std::array<QByteArray, 2> layout_states_;
     QAction* checkpoint_create_{};
     QAction* fork_{};
     QAction *storage_{}, *import_program_{};
@@ -1215,9 +1303,11 @@ class Window final : public QMainWindow {
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setApplicationName("Aspem");
-    auto window = std::make_unique<Window>();
+    app.setOrganizationName("Aspem");
+    const bool smoke = app.arguments().contains("--smoke-test");
+    auto window = std::make_unique<Window>(!smoke);
     window->show();
-    if (app.arguments().contains("--smoke-test")) {
+    if (smoke) {
         try {
             return window->smoke_test() ? 0 : 1;
         } catch (const std::exception& error) {

@@ -116,8 +116,9 @@ static void stmp3770_i2c_update_debug0_state(STMP3770I2CState* s) {
     debug0 = s->debug0 & ~0x03FF0000; /* clear DMA_STATE */
     debug0 |= s->data_engine_busy ? (0x2U << 16) : 0;
 
-    dma_req = s->data_engine_busy && (s->current_is_recv ? s->fifo_count >= I2C_FIFO_THRESHOLD
-                                                         : s->fifo_count <= I2C_FIFO_THRESHOLD);
+    dma_req = stmp3770_i2c_enabled(s) && s->data_engine_busy &&
+              (s->current_is_recv ? s->fifo_count >= I2C_FIFO_THRESHOLD
+                                  : s->fifo_count <= I2C_FIFO_THRESHOLD);
 
     s->debug0 = (debug0 & ~(1U << 31)) | (dma_req ? (1U << 31) : 0);
 }
@@ -268,7 +269,7 @@ static void stmp3770_i2c_xfer_cb(void* opaque);
 static void stmp3770_i2c_process(STMP3770I2CState* s) {
     uint8_t addr_byte;
 
-    if (!s->data_engine_busy || s->xfer_timer_active) {
+    if (!stmp3770_i2c_enabled(s) || !s->data_engine_busy || s->xfer_timer_active) {
         return;
     }
 
@@ -438,6 +439,7 @@ static void stmp3770_i2c_reset(DeviceState* dev) {
     s->dma_wait4endcmd = false;
     s->xfer_timer_active = false;
     s->bus_free_timer_active = false;
+    s->xfer_gate_remaining = s->bus_free_gate_remaining = 0;
     s->bus_busy = false;
     s->bus_free_irq_pending = false;
     s->last_addr = 0;
@@ -560,6 +562,29 @@ static uint64_t stmp3770_i2c_read(void* opaque, hwaddr offset, unsigned size) {
     }
 }
 
+static uint64_t stmp3770_i2c_pause_event(QEMUTimer* timer) {
+    int64_t deadline = native_timer_deadline(timer);
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    timer_del(timer);
+    return deadline > now ? (uint64_t)(deadline - now) : 0;
+}
+
+static void stmp3770_i2c_set_clock_gate(STMP3770I2CState* s, bool enabled) {
+    if (!enabled) {
+        if (s->xfer_timer_active)
+            s->xfer_gate_remaining = stmp3770_i2c_pause_event(s->xfer_timer);
+        if (s->bus_free_timer_active)
+            s->bus_free_gate_remaining = stmp3770_i2c_pause_event(s->bus_free_timer);
+    } else {
+        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        if (s->xfer_timer_active)
+            timer_mod(s->xfer_timer, now + (int64_t)s->xfer_gate_remaining);
+        if (s->bus_free_timer_active)
+            timer_mod(s->bus_free_timer, now + (int64_t)s->bus_free_gate_remaining);
+        s->xfer_gate_remaining = s->bus_free_gate_remaining = 0;
+    }
+}
+
 static void stmp3770_i2c_write(void* opaque, hwaddr offset, uint64_t value, unsigned size) {
     STMP3770I2CState* s = STMP3770_I2C(opaque);
     int sct = offset & 0xF;
@@ -572,18 +597,31 @@ static void stmp3770_i2c_write(void* opaque, hwaddr offset, uint64_t value, unsi
     }
 
     switch (offset & ~0xFULL) {
-    case I2C_CTRL0:
+    case I2C_CTRL0: {
+        bool was_enabled = stmp3770_i2c_enabled(s);
         stmp3770_i2c_apply_sct(&s->ctrl0, (uint32_t)value, sct, I2C_CTRL0_RW_MASK);
         if (s->ctrl0 & I2C_CTRL0_SFTRST) {
             stmp3770_i2c_reset(DEVICE(s));
+            break;
         }
-        if ((s->ctrl0 & I2C_CTRL0_RUN) && stmp3770_i2c_enabled(s) && !s->data_engine_busy) {
+        bool enabled = stmp3770_i2c_enabled(s);
+        if (enabled != was_enabled)
+            stmp3770_i2c_set_clock_gate(s, enabled);
+        if ((s->ctrl0 & I2C_CTRL0_RUN) && enabled && !s->data_engine_busy) {
             s->data_engine_busy = true;
-            stmp3770_i2c_update_debug0_state(s);
             s->xfer_count = stmp3770_i2c_get_xfer_count(s);
+            s->current_is_recv = !(s->ctrl0 & I2C_CTRL0_DIRECTION);
+        }
+        stmp3770_i2c_update_debug0_state(s);
+        if (enabled) {
+            stmp3770_i2c_process(s);
+            /* A CPU-started engine or a newly enabled clock can expose a
+             * FIFO request without there being any pending byte event. */
+            stmp3770_dma_request_channel(s->dma, s->dma_channel);
             stmp3770_i2c_process(s);
         }
         break;
+    }
     case I2C_TIMING0:
         stmp3770_i2c_apply_sct(&s->timing0, (uint32_t)value, sct, 0x03FF03FF);
         break;
@@ -770,6 +808,8 @@ static bool copy_i2c_state(DeviceState* target, const DeviceState* source) {
     dst->dma_wait4endcmd = src->dma_wait4endcmd;
     dst->xfer_timer_active = src->xfer_timer_active;
     dst->bus_free_timer_active = src->bus_free_timer_active;
+    dst->xfer_gate_remaining = src->xfer_gate_remaining;
+    dst->bus_free_gate_remaining = src->bus_free_gate_remaining;
     dst->bus_busy = src->bus_busy;
     dst->bus_free_irq_pending = src->bus_free_irq_pending;
     dst->last_addr = src->last_addr;

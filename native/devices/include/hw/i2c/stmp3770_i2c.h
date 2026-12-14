@@ -101,6 +101,8 @@ struct STMP3770I2CState {
     QEMUTimer* bus_free_timer;
     bool xfer_timer_active;
     bool bus_free_timer_active;
+    /* Remaining byte/bus-free event delays while the local clock is gated. */
+    uint64_t xfer_gate_remaining, bus_free_gate_remaining;
     bool bus_busy;
     bool bus_free_irq_pending;
     uint8_t last_addr;

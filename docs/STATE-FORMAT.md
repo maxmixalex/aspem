@@ -35,6 +35,50 @@ with a subsequently changed page table, and fault/sleep state. It
 also rejects malformed components without mutating the destination,
 then loads a saved running CPU and demonstrates identical canonical
 state after continuing actual guest instructions in both instances.
-A full snapshot container, scheduler/device codecs, memory and NAND
+A full snapshot container, device codecs, memory and NAND
 sections, baseline binding and cross-process machine restore remain
 to be implemented.
+
+## Scheduler component v1
+
+The internal platform API provides `native_scheduler_state_size`,
+`native_scheduler_save`, and `native_scheduler_load`. This component
+requires an identical realized timer topology and matching CPU, memory
+and peripheral state. It is not an independently loadable machine
+snapshot or a promise of compatibility across different model builds.
+
+All fields are little-endian. The 56-byte header contains the magic
+ASPSCH followed by two zero bytes, uint32 version (1), uint32 component
+size, uint32 ordinary timer count, uint32 periodic timer count, uint64
+virtual time in ns, uint64 scheduler slots, uint64 gated slots,
+uint32 flags and uint32 reserved zero. Flags bits 0 through 4 are
+powered off, timer fault, power-on pending, power-off pending and reset
+pending.
+
+Each ordinary timer record is 16 bytes: uint64 deadline, uint32 flags
+(armed bit 0, always-on bit 1), uint32 timer-list ordinal. Each periodic
+timer record is 48 bytes: uint32 linked timer ordinal, uint32 policy
+(with running in bit 31 and oneshot in bit 30), uint64 count, limit,
+started timestamp and fractional phase, uint32 frequency numerator
+and uint32 rate divisor. Allocation/list order retains the existing
+scheduler tie-break order. There are no serialized callback addresses,
+opaque pointers, owner pointers or linked-list pointers.
+
+Decode validates the component size, version, counts, ordinal mapping,
+always-on properties, timer policies, scalar flags and rational phase.
+An armed periodic timer's encoded deadline must match its encoded
+phase/rate/count. A dormant non-always-on timer may retain an earlier
+deadline while the SoC is off. Only after validation does the decoder
+commit state and recompute the next eligible deadline; it does not
+dispatch callbacks. The topology mapping is valid for the same model
+realization; a future container must bind it to a compatible model
+identity and coordinated device codecs. No portable cross-version
+timer identity is established by this component alone.
+
+The dedicated native scheduler test uses independent callback contexts,
+equal-deadline ordering, a rational 1.5 MHz clock, partial-phase gate
+and resume, malformed input rejection and powered-down deadlines. A
+realized SoC test compares the encoded scheduler and RTC callback
+progress after loading the component into an independent fork with
+matching CPU and peripheral states. This qualifies the scheduler
+component, not cross-process full-machine restore.

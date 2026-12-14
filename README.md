@@ -75,7 +75,9 @@ for discovery, input, display capture, memory observation, PC breakpoints,
 virtual USB cable control, and the precise execution-budget contract.
 Masked register conditions and CPU data watchpoints are available. Stock HID
 catalog and Program read/export/import use independent native forks.
-Bounded actual instruction capture is available in Agent and Qt. Portable full-state snapshots remain future work.
+Bounded actual instruction capture is available in Agent and Qt. The native
+CPU/MMU and scheduler state codecs are implemented; portable full-state
+snapshots remain future work.
 
 ## Desktop integration
 
@@ -85,6 +87,8 @@ Agent execution policy, with run/pause/step, CPU and memory inspection, PC
 breakpoints, data watchpoints, and virtual USB cable control. See [integration roadmap](docs/ROADMAP.md)
 for the staged Emu98 parity plan. Portable snapshots and HP-specific skins are not yet part of the desktop.
 The object browser and new-Program import use the shared stock HID client.
+Calculator and Developer workbench layouts retain separate dock arrangements
+through QSettings, with a reset-current-layout action.
 
 In-memory running-state checkpoints are available in the Agent SDK and Qt
 workbench, with repeatable restore and raw LCD SHA-256 observations. See

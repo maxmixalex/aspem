@@ -542,3 +542,74 @@ async def test_i2c_dma_early_nack_keeps_untransferred_residue(machine):
     assert not (await machine.readl(APBX_BASE + 0x10)) & (1 << 3)
     await machine.writel(APBX_BASE + 4, 1 << 19)
     assert await machine.readl(sema) == await machine.readl(debug2) == 0
+
+
+@pytest.mark.asyncio
+async def test_i2c_cpu_started_dma_waits_for_run_and_local_clock(machine):
+    """A queued data descriptor must be serviced when CPU enables I2C RUN."""
+    nxt, sema, residue = APBX_BASE + 0x1A0, APBX_BASE + 0x1D0, APBX_BASE + 0x1F0
+    desc, buf = 0x2600, 0x2700
+    frame = b"\xa0\x10\x52\x53\x54\x55\x56\x57\x58\x59\x5a"
+    await machine.writel(APBX_BASE + 8, 0xC0000000)
+    for i, byte in enumerate(frame):
+        await machine.writeb(buf + i, byte)
+    # No PIO words: CPU configures the peripheral after admitting the descriptor.
+    cmd = (len(frame) << 16) | (1 << 7) | (1 << 6) | (1 << 3) | 2
+    await write_descriptor(machine, desc, 0, cmd, buf)
+    await machine.writel(nxt, desc)
+    await machine.writel(sema, 1)
+    assert await machine.readl(residue) == (len(frame) << 16) | len(frame)
+    pio = (1 << 29) | (1 << 20) | (1 << 19) | (1 << 17) | (1 << 16) | len(frame)
+    await machine.writel(I2C_BASE, pio | (1 << 30))
+    await machine.clock_step(1_000_000)
+    assert await machine.readl(residue) == (len(frame) << 16) | len(frame)
+    await machine.writel(I2C_BASE + 8, 1 << 30)
+    initial = await machine.readl(residue)
+    assert 0 < initial & 0xFFFF < len(frame)
+    await machine.writel(I2C_BASE + 4, 1 << 30)
+    await machine.clock_step(5_000_000)
+    assert await machine.readl(residue) == initial
+    assert await machine.readl(sema) == 1 << 16
+    assert not (await machine.readl(I2C_BASE + 0x40)) & (1 << 6)
+    assert not (await machine.readl(I2C_BASE + 0x70)) & (1 << 31)
+    await machine.writel(I2C_BASE + 8, 1 << 30)
+    await machine.clock_step(5_000_000)
+    assert await machine.readl(sema) == await machine.readl(residue) == 0
+    assert await machine.readl(I2C_BASE + 0x40) & (1 << 6)
+    assert not (await machine.readl(I2C_BASE + 0x40)) & (1 << 5)
+
+
+@pytest.mark.asyncio
+async def test_i2c_gate_preserves_partial_byte_and_bus_free_delay(machine):
+    """The local clock gate must preserve scheduled serial event progress."""
+    await machine.writel(I2C_BASE + 8, 0xC0000000)
+    await machine.writeb(I2C_BASE + 0x60, 0xA0)
+    # Nominal 24 MHz model: 9 bit times plus start lead-in.
+    timing0 = await machine.readl(I2C_BASE + 0x10)
+    timing1 = await machine.readl(I2C_BASE + 0x20)
+    timing2 = await machine.readl(I2C_BASE + 0x30)
+    start_delay = ((timing0 >> 16) + (timing1 >> 16)) * 9 * 1_000_000_000 // 24_000_000 + (
+        timing2 & 0x3FF
+    ) * 1_000_000_000 // 24_000_000
+    bus_free_delay = (timing2 >> 16) * 1_000_000_000 // 24_000_000
+    pio = (1 << 29) | (1 << 20) | (1 << 19) | (1 << 17) | (1 << 16) | 1
+    await machine.writel(I2C_BASE, pio)
+    await machine.clock_step(1_000)
+    await machine.writel(I2C_BASE + 4, 1 << 30)
+    await machine.clock_step(1_000_000)
+    assert await machine.readl(I2C_BASE) & (1 << 29)
+    assert not (await machine.readl(I2C_BASE + 0x40)) & (1 << 6)
+    await machine.writel(I2C_BASE + 8, 1 << 30)
+    await machine.clock_step(start_delay - 1_001)
+    assert not (await machine.readl(I2C_BASE + 0x40)) & (1 << 6)
+    await machine.clock_step(1)
+    assert await machine.readl(I2C_BASE + 0x40) & 0xC0 == 0x40
+    await machine.clock_step(500)
+    await machine.writel(I2C_BASE + 4, 1 << 30)
+    await machine.clock_step(1_000_000)
+    assert await machine.readl(I2C_BASE + 0x40) & 0xC0 == 0x40
+    await machine.writel(I2C_BASE + 8, 1 << 30)
+    await machine.clock_step(bus_free_delay - 501)
+    assert await machine.readl(I2C_BASE + 0x40) & 0xC0 == 0x40
+    await machine.clock_step(1)
+    assert await machine.readl(I2C_BASE + 0x40) & 0xC0 == 0xC0

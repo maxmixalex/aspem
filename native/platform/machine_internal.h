@@ -55,4 +55,9 @@ struct NativeMachine {
     qemu_irq or_output;
     DeviceState *icoll, *clkctrl, *digctl, *gpmi, *lcdif, *pinctrl, *rtc, *power, *usbphy;
 };
+/* Internal scheduler component. Restore into the same realized topology
+ * only as part of an enclosing CPU/device/memory state transaction. */
+size_t native_scheduler_state_size(const NativeMachine* m);
+bool native_scheduler_save(const NativeMachine* m, uint8_t* bytes, size_t size);
+bool native_scheduler_load(NativeMachine* m, const uint8_t* bytes, size_t size);
 #endif

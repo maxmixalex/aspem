@@ -965,3 +965,22 @@ remaining TX data in the two branches yields distinct exact readbacks.
 This is a FIFO/byte-event request model for I2C, not general AHB/APB
 cycle arbitration or a complete model of every APBH/APBX peripheral.
 No new stock-firmware or physical timing acceptance is claimed.
+
+## I2C local clock gating and CPU-started DMA (2026-12-14)
+
+The I2C controller's own CLKGATE pauses pending byte and bus-free
+events, retaining their remaining nominal delay. On ungate it resumes
+both events and reevaluates the FIFO DMA request. The peripheral
+processor cannot start another event while the local clock is gated.
+CPU writes that start RUN also service an already queued request-driven
+DMA descriptor, even when no byte timer has yet been armed. The two
+saved gate delays are carried through native forks.
+
+The new contracts cover a CPU-configured descriptor without DMA PIO
+words, RUN while gated, resumed data transfer, and precise event
+boundaries before and after gating the first byte and bus-free events.
+All I2C/DMA tests and the complete regression pass. These are
+nominal-model time checks based on the existing 24 MHz timing model,
+not measured silicon timing, and do not qualify every APBX clock
+source or every DMA peripheral. No new private firmware acceptance
+is claimed.
