@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "machine_internal.h"
+#include "../arm/internal.h"
 #include "device_types.h"
 #include "soc_map.h"
 #include "aspem/machine.h"
@@ -53,7 +54,7 @@ static bool mmio_width(const MemoryRegionOps* ops, unsigned w, uint32_t offset) 
     return (!min || w >= min) && (!max || w <= max) &&
            (ops->valid.unaligned || !(offset & (w - 1)));
 }
-static bool dflpt_index(NativeMachine* m, uint32_t a, unsigned* index) {
+static bool dflpt_index(const NativeMachine* m, uint32_t a, unsigned* index) {
     for (unsigned i = 0; i < 8; i++)
         if (stmp3770_digctl_get_mpte_loc(STMP3770_DIGCTL(m->digctl), i) == a / 4) {
             *index = i;
@@ -678,6 +679,51 @@ bool aspem_machine_peek(const AspemMachine* m, uint32_t address, uint8_t* data, 
         return true;
     }
     return false;
+}
+/* The temporary page-table walker may inspect RAM, supplied ROM and the
+ * modeled DFLPT window. It must never dispatch a read to a peripheral. */
+static bool inspect_table_read(void* opaque, uint32_t address, unsigned width, uint32_t* value) {
+    const NativeMachine* m = opaque;
+    uint8_t bytes[4];
+    if (!width_ok(width) || !value)
+        return false;
+    if (aspem_machine_peek(m, address, bytes, width)) {
+        *value = read_bytes(bytes, width);
+        return true;
+    }
+    if (width == 4 && !(address & 3u) && address >= STMP3770_DFLPT_ADDR &&
+        address < STMP3770_DFLPT_ADDR + STMP3770_DFLPT_SIZE) {
+        unsigned index;
+        const uint32_t offset = address - STMP3770_DFLPT_ADDR;
+        *value = offset == 0x2000 ? m->dflpt_pte_2048
+                                  : (dflpt_index(m, offset, &index) ? m->dflpt_mpte[index] : 0);
+        return true;
+    }
+    return false;
+}
+bool aspem_machine_inspect_instruction(const AspemMachine* m, uint32_t address,
+                                       bool virtual_address, bool thumb, uint32_t* physical,
+                                       uint32_t* opcode) {
+    const unsigned width = thumb ? 2u : 4u;
+    if (!m || !physical || !opcode || (address & (width - 1u)))
+        return false;
+    uint32_t pa = address;
+    if (virtual_address) {
+        /* Copy only the small CPU state. Any walk, TLB fill or translation
+         * exception is local to this view, not the running guest. */
+        AspemArm view = *m->cpu;
+        view.bus = (AspemArmBus){.context = (void*)m, .read = inspect_table_read, .write = NULL};
+        if ((view.cpu.control & (1u << 7)) ||
+            !o_translate_reference(&view, address, false, true, (view.cpu.cpsr & 31u) == O_USR,
+                                   &pa))
+            return false;
+    }
+    uint8_t bytes[4];
+    if (!aspem_machine_peek(m, pa, bytes, width))
+        return false;
+    *physical = pa;
+    *opcode = read_bytes(bytes, width);
+    return true;
 }
 void aspem_machine_activity(const AspemMachine* m, AspemActivity* activity) {
     if (!m || !activity)

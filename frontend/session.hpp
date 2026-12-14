@@ -2,6 +2,9 @@
 #pragma once
 
 #include <aspem/machine.h>
+#include <openssl/evp.h>
+#include <array>
+#include <string_view>
 
 #include <algorithm>
 #include <cstdint>
@@ -72,9 +75,13 @@ class BootInputs {
                 std::all_of(rom_.begin(), rom_.end(), [](uint8_t b) { return b == 0xff; }))
                 throw std::runtime_error("OCROM input is blank");
         }
+        identity_ = build_identity();
     }
     const LaunchOptions& options() const {
         return options_;
+    }
+    const std::string& identity() const {
+        return identity_;
     }
     Machine create() const {
         return create_with_nand(nand_input());
@@ -117,6 +124,50 @@ class BootInputs {
   private:
     LaunchOptions options_;
     std::vector<uint8_t> bytes_, nand_, rom_;
+    std::string identity_;
+    std::string build_identity() const {
+        // Versioned, unambiguous content binding. No host path or mutable
+        // guest state enters the digest; it is not an authentication token.
+        std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),
+                                                                    &EVP_MD_CTX_free);
+        if (!ctx || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1)
+            throw std::runtime_error("Cannot initialize launch identity");
+        const auto update = [&](const void* data, size_t size) {
+            if (size && EVP_DigestUpdate(ctx.get(), data, size) != 1)
+                throw std::runtime_error("Cannot hash launch identity");
+        };
+        const auto scalar = [&](uint64_t value) {
+            std::array<uint8_t, 8> encoded{};
+            for (unsigned i = 0; i < encoded.size(); ++i)
+                encoded[i] = static_cast<uint8_t>(value >> (8u * i));
+            update(encoded.data(), encoded.size());
+        };
+        const auto field = [&](const auto& value) {
+            scalar(value.size());
+            update(value.data(), value.size());
+        };
+        field(std::string_view("aspem.launch.v1"));
+        scalar(static_cast<uint8_t>(options_.kind));
+        scalar(options_.chip_id ? options_.chip_id : 0x37b00000u);
+        scalar(options_.entry);
+        field(options_.profile);
+        field(options_.nand_format);
+        field(bytes_);
+        field(nand_);
+        field(rom_);
+        std::array<uint8_t, EVP_MAX_MD_SIZE> digest{};
+        unsigned length = 0;
+        if (EVP_DigestFinal_ex(ctx.get(), digest.data(), &length) != 1 || length != 32)
+            throw std::runtime_error("Cannot finalize launch identity");
+        constexpr std::string_view digits = "0123456789abcdef";
+        std::string result;
+        result.reserve(64);
+        for (unsigned i = 0; i < length; ++i) {
+            result += digits[digest[i] >> 4];
+            result += digits[digest[i] & 15];
+        }
+        return result;
+    }
     bool physical_ecc4() const {
         return options_.nand_format == "stmp3770-ecc4";
     }

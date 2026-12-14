@@ -56,6 +56,12 @@ METHODS: dict[str, dict[str, Any]] = {
     "display.capture": {"format?": "png|pgm|raw"},
     "display.digest": {},
     "memory.read": {"address": "uint32", "count": "uint:1..4096"},
+    "debug.disassemble": {
+        "address?": "uint32 (default PC)",
+        "count?": "uint:1..128",
+        "mode?": "auto|arm|thumb",
+        "space?": "virtual|physical",
+    },
     "debug.breakpoint.add": {"address": "aligned uint32"},
     "debug.breakpoint.remove": {"address": "aligned uint32"},
     "debug.breakpoint.list": {},
@@ -332,6 +338,15 @@ class Calculator:
                 "encoding": "base64",
                 "data": base64.b64encode(pixels).decode("ascii"),
             }
+        if method == "debug.disassemble":
+            mode, space = params.get("mode", "auto"), params.get("space", "virtual")
+            if mode not in ("auto", "arm", "thumb") or space not in ("virtual", "physical"):
+                raise AgentError("invalid_params", "Unknown instruction mode or address space")
+            if space == "physical" and "address" not in params:
+                raise AgentError("invalid_params", "Physical instruction view requires an address")
+            address = str(_uint(params["address"], 0xFFFFFFFF)) if "address" in params else "pc"
+            count = _uint(params.get("count", 16), 128, 1)
+            return self._native(f"disassemble {address} {count} {mode} {space}")
         if method == "memory.read":
             address = _uint(params["address"], 0xFFFFFFFF)
             count = _uint(params["count"], 4096, 1)

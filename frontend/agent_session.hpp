@@ -2,6 +2,7 @@
 #pragma once
 
 #include "session_controls.hpp"
+#include "instruction_view.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,10 +20,8 @@ namespace aspem {
 class AgentSession : private SessionControls {
   public:
     static constexpr size_t max_command_bytes = 8192;
-    AgentSession(Machine& machine, ImageKind kind, std::string profile, std::string nand_format,
-                 uint32_t chip_id, std::function<void()> restart)
-        : SessionControls(machine, std::move(restart)), kind_(kind), profile_(std::move(profile)),
-          nand_format_(std::move(nand_format)), chip_id_(chip_id) {}
+    AgentSession(Machine& machine, const BootInputs& boot, std::function<void()> restart)
+        : SessionControls(machine, std::move(restart)), boot_(boot) {}
 
     void serve(std::istream& in, std::ostream& out) {
         out << "{\"ok\":true,\"result\":{\"protocol\":1,\"state\":" << status() << "}}" << '\n'
@@ -68,9 +67,7 @@ class AgentSession : private SessionControls {
     }
 
   private:
-    ImageKind kind_;
-    std::string profile_, nand_format_;
-    uint32_t chip_id_;
+    const BootInputs& boot_;
     static std::string quote(std::string_view value) {
         std::string result = "\"";
         constexpr std::string_view hex = "0123456789abcdef";
@@ -195,11 +192,13 @@ class AgentSession : private SessionControls {
         if (op == "info") {
             arity(0);
             constexpr std::array<std::string_view, 4> kinds{"sram", "rom", "sb", "nand"};
+            const auto& options = boot_.options();
             return "{\"machine\":\"hp39gii\",\"soc\":\"stmp3770\",\"boot_kind\":" +
-                   quote(kinds[static_cast<size_t>(kind_)]) +
-                   ",\"nand_profile\":" + quote(profile_) +
-                   ",\"nand_format\":" + quote(nand_format_) +
-                   ",\"chip_id\":" + std::to_string(chip_id_ ? chip_id_ : 0x37b00000u) +
+                   quote(kinds[static_cast<size_t>(options.kind)]) +
+                   ",\"nand_profile\":" + quote(options.profile) +
+                   ",\"nand_format\":" + quote(options.nand_format) + ",\"chip_id\":" +
+                   std::to_string(options.chip_id ? options.chip_id : 0x37b00000u) +
+                   ",\"baseline_sha256\":" + quote(boot_.identity()) +
                    ",\"nand_bytes\":" + std::to_string(aspem_machine_nand_size(machine())) +
                    ",\"slot_ns\":20}";
         }
@@ -303,6 +302,39 @@ class AgentSession : private SessionControls {
             return "{\"width\":" + std::to_string(ASPEM_LCD_WIDTH) +
                    ",\"height\":" + std::to_string(ASPEM_LCD_HEIGHT) +
                    ",\"encoding\":\"hex\",\"data\":\"" + hex(pixels.data(), pixels.size()) + "\"}";
+        }
+        if (op == "disassemble") {
+            arity(4);
+            AspemArmState cpu{};
+            aspem_machine_state(machine(), &cpu);
+            if (args[3] != "auto" && args[3] != "arm" && args[3] != "thumb")
+                throw std::invalid_argument("Unknown instruction mode");
+            if (args[4] != "virtual" && args[4] != "physical")
+                throw std::invalid_argument("Unknown instruction address space");
+            const bool virt = args[4] == "virtual";
+            const bool thumb = args[3] == "thumb" || (args[3] == "auto" && (cpu.cpsr & 32u));
+            if (args[1] == "pc" && !virt)
+                throw std::invalid_argument("Physical instruction view requires an address");
+            const uint32_t address = args[1] == "pc"
+                                         ? cpu.registers[15]
+                                         : static_cast<uint32_t>(number(args[1], UINT32_MAX));
+            const auto view = inspect_instructions(machine(), address, number(args[2], 128), thumb,
+                                                   virt, breakpoints());
+            std::string result = "{\"mode\":" + quote(thumb ? "thumb" : "arm") +
+                                 ",\"space\":" + quote(virt ? "virtual" : "physical") +
+                                 ",\"width\":" + std::to_string(thumb ? 2 : 4) + ",\"rows\":[";
+            for (size_t i = 0; i < view.rows.size(); ++i) {
+                const auto& row = view.rows[i];
+                if (i)
+                    result += ',';
+                result += "{\"address\":" + std::to_string(row.address) + ",\"physical_address\":" +
+                          (row.readable ? std::to_string(row.physical) : "null") +
+                          ",\"opcode\":" + (row.readable ? std::to_string(row.opcode) : "null") +
+                          ",\"mnemonic\":" + (row.readable ? quote(row.mnemonic) : "null") +
+                          ",\"pc\":" + (row.pc ? "true" : "false") +
+                          ",\"breakpoint\":" + (row.breakpoint ? "true" : "false") + '}';
+            }
+            return result + "]}";
         }
         if (op == "peek") {
             arity(2);

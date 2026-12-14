@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "../session_controls.hpp"
+#include "../instruction_view.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -336,6 +337,7 @@ class Window final : public QMainWindow {
                 host_keys_.fill(false);
                 mouse_keys_.fill(false);
                 memory_->clear();
+                code_->clear();
             });
         });
         auto* checkpoints = menuBar()->addMenu("&Checkpoints");
@@ -360,6 +362,7 @@ class Window final : public QMainWindow {
         });
         auto* view = menuBar()->addMenu("&View");
         view->addAction(debug_dock_->toggleViewAction());
+        view->addAction(code_dock_->toggleViewAction());
         timer_.setTimerType(Qt::PreciseTimer);
         timer_.setInterval(10);
         connect(&timer_, &QTimer::timeout, this, [this] {
@@ -463,6 +466,9 @@ class Window final : public QMainWindow {
         if (aspem_machine_slots(child->machine_.get()) != 0 || child->controls_->usb_connected())
             return false;
         child.reset();
+        inspect_code();
+        if (!code_->toPlainText().contains("mov r0, #0x7"))
+            return false;
         refresh();
         return aspem_machine_slots(machine_.get()) == before &&
                lcd_->image().size() == QSize(256, 128);
@@ -564,6 +570,7 @@ class Window final : public QMainWindow {
         machine_ = std::move(fresh);
         boot_ = std::move(boot);
         memory_->clear();
+        code_->clear();
         controls_ = std::make_unique<aspem::SessionControls>(machine_,
                                                              [this] { boot_->restart(machine_); });
         host_keys_.fill(false);
@@ -607,6 +614,7 @@ class Window final : public QMainWindow {
                             host_keys_.fill(false);
                             mouse_keys_.fill(false);
                             memory_->clear();
+                            code_->clear();
                         });
                     });
             connect(checkpoint_drop_->addAction(label), &QAction::triggered, this,
@@ -672,7 +680,76 @@ class Window final : public QMainWindow {
             }
         });
         debug_dock_->setWidget(panel);
+        code_dock_ = new QDockWidget("Instructions", this);
+        auto* code_dock = code_dock_;
+        code_dock->setObjectName("InstructionDock");
+        auto* code_panel = new QWidget(code_dock);
+        auto* code_layout = new QVBoxLayout(code_panel);
+        auto* code_row = new QHBoxLayout;
+        code_address_ = new QLineEdit("PC", code_panel);
+        code_mode_ = new QComboBox(code_panel);
+        code_mode_->addItems({"Auto", "ARM", "Thumb"});
+        code_space_ = new QComboBox(code_panel);
+        code_space_->addItems({"Virtual", "Physical"});
+        auto* inspect = new QPushButton("Inspect", code_panel);
+        code_row->addWidget(code_address_);
+        code_row->addWidget(code_mode_);
+        code_row->addWidget(code_space_);
+        code_row->addWidget(inspect);
+        code_layout->addLayout(code_row);
+        code_ = new QPlainTextEdit(code_panel);
+        code_->setReadOnly(true);
+        code_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        code_layout->addWidget(code_);
+        connect(inspect, &QPushButton::clicked, this, [this] {
+            if (machine_)
+                guarded([&] { inspect_code(); });
+        });
+        code_dock->setWidget(code_panel);
+        addDockWidget(Qt::RightDockWidgetArea, code_dock);
+        code_dock->hide();
+        connect(code_dock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+            if (visible)
+                refresh_code();
+        });
         addDockWidget(Qt::RightDockWidgetArea, debug_dock_);
+    }
+    void inspect_code() {
+        AspemArmState cpu{};
+        aspem_machine_state(machine_.get(), &cpu);
+        const bool virt = code_space_->currentIndex() == 0;
+        const bool at_pc = code_address_->text().trimmed().compare("PC", Qt::CaseInsensitive) == 0;
+        if (at_pc && !virt)
+            throw std::invalid_argument("Physical instruction view requires an address");
+        const auto address = at_pc ? cpu.registers[15] : parse_address(code_address_->text());
+        const bool thumb = code_mode_->currentIndex() == 2 ||
+                           (code_mode_->currentIndex() == 0 && (cpu.cpsr & 32u));
+        const auto view = aspem::inspect_instructions(machine_.get(), address, 16, thumb, virt,
+                                                      controls_->breakpoints());
+        QString output;
+        for (const auto& row : view.rows) {
+            output += QString(row.pc ? ">" : " ") + (row.breakpoint ? "* " : "  ") +
+                      hex32(row.address) + "  ";
+            if (row.readable)
+                output +=
+                    QString::fromStdString(aspem::instruction_hex(row.opcode, thumb ? 4 : 8)) +
+                    "  " + QString::fromStdString(row.mnemonic);
+            else
+                output += "<unavailable>";
+            output += '\n';
+        }
+        code_->setPlainText(output);
+    }
+    void refresh_code() {
+        if (!controls_ || !code_dock_->isVisible() || timer_.isActive() ||
+            code_address_->text() != "PC" || code_mode_->currentIndex() != 0 ||
+            code_space_->currentIndex() != 0)
+            return;
+        try {
+            inspect_code();
+        } catch (const std::exception& error) {
+            code_->setPlainText(QString::fromUtf8(error.what()));
+        }
     }
     void refresh() {
         if (!lcd_ || !run_ || !usb_)
@@ -705,11 +782,15 @@ class Window final : public QMainWindow {
                     .arg(aspem_machine_slots(machine_.get()))
                     .arg(static_cast<double>(aspem_machine_time(machine_.get())) / 1e9, 0, 'f', 3)
                     .arg(rom.unbacked_reads);
+        info +=
+            "Launch identity: " + QString::fromStdString(boot_->identity().substr(0, 16)) + "…\n";
         info += "PC breakpoints:\n";
         for (auto address : controls_->breakpoints())
             info += hex32(address) + '\n';
         if (debug_dock_->isVisible() && registers_->toPlainText() != info)
             registers_->setPlainText(info);
+        // Follow the stopped PC without adding work to every running frame.
+        refresh_code();
         const QString mode = !ready ? QString::fromStdString(controls_->fault())
                                     : (timer_.isActive() ? "Running" : "Paused");
         statusBar()->showMessage(mode + " | PC " + hex32(cpu.registers[15]) +
@@ -722,9 +803,12 @@ class Window final : public QMainWindow {
     std::unique_ptr<aspem::SessionControls> controls_;
     std::array<bool, 81> host_keys_{}, mouse_keys_{};
     Lcd* lcd_{};
-    QDockWidget* debug_dock_{};
+    QDockWidget *debug_dock_{}, *code_dock_{};
     QPlainTextEdit *registers_{}, *memory_{};
     QLineEdit* address_{};
+    QLineEdit* code_address_{};
+    QComboBox *code_mode_{}, *code_space_{};
+    QPlainTextEdit* code_{};
     QAction *run_{}, *pause_{}, *step_{}, *restart_{}, *usb_{};
     QAction* checkpoint_create_{};
     QAction* fork_{};

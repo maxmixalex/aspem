@@ -68,6 +68,7 @@ than leaving an ambiguously running request.
 | `checkpoint.restore` | `id` | Fork the retained checkpoint again and replace the running state |
 | `checkpoint.drop` | `id` | Discard a retained checkpoint |
 | `memory.read` | `address`, `count` (1–4096) | Hex physical backing bytes; no MMIO side effects |
+| `debug.disassemble` | optional `address` (default PC), `count` (1–128), `mode` (`auto`, `arm`, `thumb`), `space` (`virtual`, `physical`) | Read-only ARM/Thumb instruction preview with raw opcodes and address/PC/breakpoint markers |
 | `debug.breakpoint.add`, `.remove` | `address` | Sorted list of PC breakpoints (halfword aligned) |
 | `debug.breakpoint.list`, `.clear` | none | Sorted list / empty list |
 | `usb.connect`, `usb.disconnect` | none | Virtual cable state only |
@@ -89,8 +90,25 @@ per-request actual slot count, with reason `budget` or `breakpoint`. A breakpoin
 matches the virtual PC before a runnable CPU slot, not a physical memory address;
 `machine.step` can advance past a hit. `memory.read` is a separate physical
 backing operation for SRAM mirrors, DRAM, and provided OCROM. It refuses MMIO,
-synthetic page tables, unavailable ROM and address-space wrap. Debugging MMU
-translations, disassembly and watchpoints are not provided by v1.
+synthetic page tables, unavailable ROM and address-space wrap. The new
+`debug.disassemble` view defaults to the current virtual PC and CPSR mode;
+physical inspection requires an explicit address. Virtual instruction fetch
+uses a copy of the CPU/MMU state and current fetch permissions. Its walker
+can read backed memory and the synthetic DFLPT, but instruction bytes are
+accepted only from SRAM, DRAM or supplied ROM. Unavailable rows return null
+for opcode, physical address and mnemonic. Observation does not mutate the
+live TLB, fault registers, counters or devices. The conservative preview
+recognizes common ARMv5TE and Thumb-1 instructions; unknown encodings stay
+`.word` or `.hword`, including isolated Thumb BL/BLX halves. It is not a full
+assembler or control-flow analyzer. Watchpoints remain unimplemented.
+
+`machine.info.baseline_sha256` is a canonical SHA-256 binding to the retained
+launch inputs and hardware options, not their filenames or mutable NAND.
+The `aspem.launch.v1` encoding uses little-endian 64-bit lengths for the
+schema tag, profile, format and three input byte arrays (boot, separate NAND,
+OCROM); kind, effective CHIPID and entry are little-endian 64-bit scalars in
+that order immediately after the schema tag. This is an integrity identity,
+not authentication and not a portable snapshot yet.
 
 A budget exhaustion is normal, not a successful OS boot signal. The caller
 should observe `display.capture` and the status before deciding the next action.
@@ -120,7 +138,7 @@ optional native `state`. A separate `Calculator` owns a separate process and
 independent guest state. No proprietary input is embedded in the SDK or tests.
 
 The API deliberately leaves portable full-state serialization, conditional
-breakpoints, disassembly and higher-level virtual USB object transfer for further
+breakpoints, watchpoints and higher-level virtual USB object transfer for further
 integration. They are not advertised as available methods.
 
 ## Repeated experiments (in-memory checkpoints)

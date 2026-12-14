@@ -375,8 +375,7 @@ Result execute(const Options& options) {
             // Cold restart uses the current virtual NAND, never the input file.
             // Construct the replacement before disposing of the old machine.
             auto restart = [&] { boot_inputs.restart(machine); };
-            aspem::AgentSession session(machine, options.kind, options.profile, options.nand_format,
-                                        options.chip_id, restart);
+            aspem::AgentSession session(machine, boot_inputs, restart);
             session.serve(std::cin, std::cout);
             result.completed = true;
             return result;

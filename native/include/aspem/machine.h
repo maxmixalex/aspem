@@ -63,6 +63,12 @@ bool aspem_machine_run(AspemMachine* machine, uint64_t steps);
  * successful, with fewer slots consumed. No checks on ordinary run calls. */
 bool aspem_machine_run_until(AspemMachine* machine, uint64_t steps, const uint32_t* addresses,
                              size_t count, bool* hit);
+/* Read one aligned ARM (4-byte) or Thumb (2-byte) instruction from guest
+ * backing memory. Virtual inspection uses current fetch permissions and TLB,
+ * but never mutates the live CPU, TLB, peripheral registers or scheduler. */
+bool aspem_machine_inspect_instruction(const AspemMachine* machine, uint32_t address,
+                                       bool virtual_address, bool thumb, uint32_t* physical,
+                                       uint32_t* opcode);
 /* Side-effect-free physical backing read: SRAM mirrors, DRAM, supplied ROM.
  * Rejects MMIO, synthetic page tables, unbacked ROM and cross-region reads. */
 bool aspem_machine_peek(const AspemMachine* machine, uint32_t address, uint8_t* data,

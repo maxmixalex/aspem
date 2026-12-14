@@ -274,3 +274,83 @@ def test_agent_output_refuses_existing_link(
         with pytest.raises(AgentError):
             c.call("storage.export_nand", {"path": str(alias)})
     assert alias.is_symlink() and not missing.exists()
+
+
+def test_instruction_preview_is_readonly(program: Path, executable: Path, tmp_path: Path) -> None:
+    with Calculator(program, executable=executable, kind="sram") as c:
+        c.call("debug.breakpoint.add", {"address": 8})
+        before = c.call("machine.status")
+        view = c.call("debug.disassemble", {"count": 4})
+        assert view["space"] == "virtual" and view["mode"] == "arm" and view["width"] == 4
+        assert [r["mnemonic"] for r in view["rows"]] == [
+            "mov r0, #0x7",
+            "mov r1, #0x8",
+            "mul r2, r0, r1",
+            "b 0x0000000c",
+        ]
+        assert view["rows"][0]["pc"] and view["rows"][2]["breakpoint"]
+        assert view["rows"][2]["physical_address"] == 8
+        for address in (0x80080000, 0xFFFF0000):
+            row = c.call(
+                "debug.disassemble", {"address": address, "count": 1, "space": "physical"}
+            )["rows"][0]
+            assert row["opcode"] is None and row["mnemonic"] is None
+        for params in (
+            {"count": 129},
+            {"mode": "bad"},
+            {"space": "physical"},
+            {"address": 2, "mode": "arm"},
+            {"address": 0xFFFFFFFC, "count": 2},
+        ):
+            with pytest.raises(AgentError):
+                c.call("debug.disassemble", params)
+        assert c.call("machine.status") == before
+    thumb = tmp_path / "thumb.bin"
+    thumb.write_bytes(bytes.fromhex("07200831fee7ffff"))
+    with Calculator(thumb, executable=executable, kind="sram") as c:
+        view = c.call(
+            "debug.disassemble", {"address": 0, "count": 4, "mode": "thumb", "space": "physical"}
+        )
+        assert view["width"] == 2
+        assert [r["mnemonic"] for r in view["rows"]] == [
+            "movs r0, #0x7",
+            "adds r1, #0x8",
+            "b 0x00000004",
+            ".hword 0xffff",
+        ]
+        assert not any(r["pc"] or r["breakpoint"] for r in view["rows"])
+
+
+def test_baseline_identity_binds_inputs_not_paths(
+    program: Path, executable: Path, tmp_path: Path
+) -> None:
+    with Calculator(program, executable=executable, kind="sram") as c:
+        digest = c.call("machine.info")["baseline_sha256"]
+        assert len(bytes.fromhex(digest)) == 32
+
+        # Canonical length-prefixed fields, independent of native ABI/paths.
+        def field(value: bytes) -> bytes:
+            return struct.pack("<Q", len(value)) + value
+
+        expected = (
+            field(b"aspem.launch.v1")
+            + struct.pack("<QQQ", 0, 0x37B00000, 0)
+            + field(b"legacy")
+            + field(b"normalized")
+            + field(program.read_bytes())
+            + field(b"")
+            + field(b"")
+        )
+        assert digest == hashlib.sha256(expected).hexdigest()
+        c.run(2)
+        c.call("machine.restart")
+        assert c.call("machine.info")["baseline_sha256"] == digest
+    copied = tmp_path / "renamed.bin"
+    copied.write_bytes(program.read_bytes())
+    with Calculator(copied, executable=executable, kind="sram", chip_id=0x37B00000) as c:
+        assert c.call("machine.info")["baseline_sha256"] == digest
+    with Calculator(copied, executable=executable, kind="sram", chip_id=0x37B00002) as c:
+        assert c.call("machine.info")["baseline_sha256"] != digest
+    copied.write_bytes(bytes.fromhex("0900a0e3") + program.read_bytes()[4:])
+    with Calculator(copied, executable=executable, kind="sram") as c:
+        assert c.call("machine.info")["baseline_sha256"] != digest

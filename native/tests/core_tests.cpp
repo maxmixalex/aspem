@@ -229,7 +229,37 @@ static void test_ocrom_backing() {
           "DFLPT coarse descriptor in OCROM");
     check(!aspem_machine_write(m.get(), 0x800c0000 + 0x124 * 4, 4, 0),
           "unbound DFLPT write is a bus error");
-    check(aspem_machine_run(m.get(), 8), "execute real two-level MMU walk");
+    check(aspem_machine_run(m.get(), 6), "enable MMU for debugger inspection");
+    const uint64_t before = aspem_machine_slots(m.get());
+    AspemArmState before_cpu{}, after_cpu{};
+    aspem_machine_state(m.get(), &before_cpu);
+    uint32_t physical = 0, opcode = 0;
+    check(aspem_machine_inspect_instruction(m.get(), 0x12345024, true, false, &physical, &opcode) &&
+              physical == 0xffff2024 && opcode == 0x12345678,
+          "readonly virtual DFLPT/OCROM instruction");
+    check(!aspem_machine_inspect_instruction(m.get(), 0x12400000, true, false, &physical, &opcode),
+          "unmapped virtual instruction refused");
+    check(!aspem_machine_inspect_instruction(m.get(), 0x80080000, false, false, &physical, &opcode),
+          "physical MMIO inspection refused");
+    aspem_machine_state(m.get(), &after_cpu);
+    check(aspem_machine_slots(m.get()) == before && before_cpu.ifsr == after_cpu.ifsr &&
+              before_cpu.dfsr == after_cpu.dfsr && before_cpu.exceptions == after_cpu.exceptions &&
+              before_cpu.registers[15] == after_cpu.registers[15],
+          "debugger observation is nonmutating");
+    // A debug walk must not populate the live TLB: a fork with a changed
+    // descriptor sees the new mapping on its first actual guest access.
+    std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> fork(
+        aspem_machine_fork(m.get()), &aspem_machine_destroy);
+    check(fork != nullptr, "fork after read-only instruction inspection");
+    check(aspem_machine_write(fork.get(), 0x800c0000 + 0x123 * 4, 4, 0x00000c12) &&
+              aspem_machine_write(fork.get(), 0x45024, 4, 0x11223344),
+          "change fork page table");
+    check(aspem_machine_run(fork.get(), 2), "execute first real access after debugger walk");
+    AspemArmState fork_cpu{};
+    aspem_machine_state(fork.get(), &fork_cpu);
+    check(fork_cpu.registers[1] == 0x11223344, "debugger did not fill the live TLB");
+    fork.reset();
+    check(aspem_machine_run(m.get(), 2), "execute real two-level MMU walk");
     AspemArmState state{};
     aspem_machine_state(m.get(), &state);
     check(state.registers[1] == 0x12345678 && !state.exceptions && state.ttb == 0x800c0000,

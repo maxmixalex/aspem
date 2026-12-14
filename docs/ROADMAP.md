@@ -22,7 +22,7 @@ network service, duplicate Python emulator, or physical-device dependency.
 | Boot and native session | CLI and Agent have verified private ROM/NAND boot; Qt only had the legacy loader | Shared `BootInputs` and `SessionControls` for CLI/Agent/Qt, real image configuration, bounded desktop execution, input release, fault handling and state inspection (this checkpoint). |
 | Snapshot and fork | Native independent running-state forks and session-local checkpoints in Agent/Qt | Explicit versioned CPU/MMU, clock/event, SRAM/DRAM, peripheral, USB and NAND state codec; no pointers/host handles. Baseline digest checks, transactional load, exact continuation tests and independent forks. Expose to CLI/Agent and Qt together. |
 | Agent ergonomics | Versioned JSONL, 26 methods including checkpoints and display digest | Add typed run-until reasons, batched key sequences, frame hashes/diffs, snapshot/fork and structured trace. Keep wall-clock-free guest execution and explicit budgets. |
-| CPU debugger | PC breakpoints, physical backing reads, step | ARM/Thumb disassembly and execution mode, separate virtual/physical addresses, conditional breakpoints, data watchpoints, bounded trace and register/MMIO inspection. One shared native debugger, not duplicated frontend logic. |
+| CPU debugger | PC breakpoints, step, read-only physical memory and shared ARM/Thumb preview with virtual fetch translation | Complete instruction coverage, conditional breakpoints, data watchpoints, bounded trace and register/MMIO inspection. One shared native debugger, not duplicated frontend logic. |
 | USB/storage | Native firmware object transfers qualified, no public object API | Shared virtual HID object client and USB lifecycle, directory, import/export with readback; expose through the SDK, CLI and Qt. Do not claim arbitrary filesystem or object support. |
 | Desktop | Basic native calculator UI | Stable calculator and developer layouts, persistent workspace resources, settings, screenshot capture, responsive rendering, independent sessions and native storage dialog. |
 | Skin/resources | Built-in button grid | Native Qt/SVG skin format inspired by Emu98's final validated resource architecture. HP-specific geometry and legends; no copied CASIO artwork or unnecessary intermediate skin formats. |
@@ -83,3 +83,16 @@ practices, not results of Emu98's ongoing audit. Apply them before introducing
 Aspem's persistent state format or skin packages. Native output now uses
 exclusive creation, not a separate existence check and truncating stream.
 Do not present an in-process state copy as a validated disk decoder.
+
+
+## Instruction inspection and baseline identity
+
+The Agent and Qt use the same bounded instruction preview, with explicit
+physical/virtual address spaces and ARM/Thumb mode. The page-table walker
+operates on a temporary CPU copy and a backing-only bus, so inspection never
+advances time, alters live TLB state or triggers guest MMIO reads. The UI
+follows the paused PC; unknown opcodes remain raw. The boot-input identity
+uses a versioned SHA-256 encoding independent of source paths and host ABI.
+This identity prepares the portable snapshot format without introducing an
+untrusted native-struct deserializer. Persistent snapshots still require
+explicit field codecs and validation for the full device inventory.
