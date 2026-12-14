@@ -32,7 +32,7 @@
 /* HP39gII external USB role-select pad (bank 1, pin 28). A normal
  * upstream PC connection and an unplugged B connector both leave it high. */
 #define HP39GII_USB_ID_PIN 60U
-static DeviceState* device_at(NativeMachine* m, uint32_t base) {
+static DeviceState* device_at(const NativeMachine* m, uint32_t base) {
     for (unsigned i = 0; i < m->device_count; i++)
         if (m->devices[i]->base == base)
             return m->devices[i];
@@ -902,6 +902,25 @@ bool aspem_machine_key(AspemMachine* m, unsigned key, bool pressed) {
     native_enter(m);
     stmp3770_pinctrl_set_key(STMP3770_PINCTRL(m->pinctrl), key, pressed);
     return complete(m, true);
+}
+bool aspem_machine_board_inputs(const AspemMachine* m, AspemBoardInputs* inputs) {
+    if (!m || !inputs || !m->pinctrl)
+        return false;
+    const STMP3770LRADCState* adc =
+        (const STMP3770LRADCState*)device_at(m, STMP3770_LRADC_ADDR);
+    if (!adc || adc->battery_adc_code > 0xfff)
+        return false;
+    const STMP3770PINCTRLState* pins = (const STMP3770PINCTRLState*)m->pinctrl;
+    *inputs = (AspemBoardInputs){{pins->key_state[0], pins->key_state[1]}, adc->battery_adc_code,
+                                 m->usb_connected};
+    return true;
+}
+bool aspem_machine_faulted(const AspemMachine* m) {
+    if (!m || m->timer_fault || m->unbacked_rom_reads)
+        return true;
+    AspemArmState cpu;
+    aspem_arm_state(m->cpu, &cpu);
+    return cpu.stop.status != ASPEM_ARM_OK;
 }
 bool aspem_machine_set_usb_connected(AspemMachine* m, bool connected) {
     if (!m)

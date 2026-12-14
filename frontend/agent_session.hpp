@@ -20,8 +20,12 @@ namespace aspem {
 class AgentSession : private SessionControls {
   public:
     static constexpr size_t max_command_bytes = 8192;
-    AgentSession(Machine& machine, const BootInputs& boot, std::function<void()> restart)
-        : SessionControls(machine, std::move(restart)), boot_(boot) {}
+    AgentSession(Machine& machine, const BootInputs& boot, std::function<void()> restart,
+                 bool restored = false)
+        : SessionControls(machine, std::move(restart)), boot_(boot) {
+        if (restored)
+            initialize_restored_inputs();
+    }
 
     void serve(std::istream& in, std::ostream& out) {
         out << "{\"ok\":true,\"result\":{\"protocol\":1,\"state\":" << status() << "}}" << '\n'
@@ -305,6 +309,14 @@ class AgentSession : private SessionControls {
             }
             checkpoint_drop(id);
             return "{\"dropped\":" + std::to_string(id) + '}';
+        }
+        if (op == "snapshot-save" || op == "snapshot-restore") {
+            arity(1);
+            if (op == "snapshot-save")
+                save_portable(boot_, path(args[1]));
+            else
+                restore_portable(boot_, path(args[1]));
+            return status();
         }
         if (op == "keys") {
             arity(0);

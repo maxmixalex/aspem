@@ -166,6 +166,30 @@ class SessionControls {
         battery_set_ = entry.battery_set;
         ++generation_;
     }
+    // Disk files carry guest machine state, not session-local debugger settings.
+    // Reading inputs is passive: replaying them could wake a powered-off
+    // machine or perturb pending peripheral events.
+    void save_portable(const BootInputs& boot, const std::filesystem::path& path) const {
+        require_running();
+        if (aspem_machine_faulted(machine()))
+            throw std::runtime_error("Cannot save a faulted machine");
+        save_state(machine(), boot, path);
+    }
+    void restore_portable(const BootInputs& boot, const std::filesystem::path& path) {
+        auto replacement = restore_state(boot, path);
+        const auto inputs = restored_inputs(replacement.get());
+        machine_ = std::move(replacement);
+        apply_restored_inputs(inputs);
+        fault_.clear();
+        last_watch_ = {};
+        trace_stop();
+        trace_clear();
+        ++generation_;
+    }
+    // Used only for a freshly constructed session launched from a disk state.
+    void initialize_restored_inputs() {
+        apply_restored_inputs(restored_inputs(machine()));
+    }
     // Create an independent live session; checkpoints are not recursively copied.
     // The destination is a fresh, unloaded session with the same immutable boot inputs.
     void fork_into(SessionControls& target) const {
@@ -444,6 +468,22 @@ class SessionControls {
     }
 
   private:
+    static AspemBoardInputs restored_inputs(const AspemMachine* source) {
+        AspemBoardInputs inputs{};
+        if (aspem_machine_faulted(source) || !aspem_machine_board_inputs(source, &inputs))
+            throw std::runtime_error("State contains a faulted or invalid machine");
+        return inputs;
+    }
+    void apply_restored_inputs(const AspemBoardInputs& inputs) {
+        keys_.fill(false);
+        for (const auto& [name, code] : key_codes) {
+            (void)name;
+            keys_[code] = (inputs.keys[code / 64] & (UINT64_C(1) << (code % 64))) != 0;
+        }
+        usb_connected_ = inputs.usb_connected;
+        battery_adc_ = inputs.battery_adc;
+        battery_set_ = true; // A restored ADC is known, even if it equals the default.
+    }
     std::vector<AspemTraceEntry> trace_buffer_;
     size_t trace_next_{}, trace_count_{};
     uint64_t trace_dropped_{};

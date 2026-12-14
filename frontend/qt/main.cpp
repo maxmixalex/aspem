@@ -327,6 +327,27 @@ class Window final : public QMainWindow {
                                            static_cast<size_t>(encoded.size())});
                 });
         });
+        save_state_ = file->addAction("Save machine state...");
+        connect(save_state_, &QAction::triggered, this, [this] {
+            if (!controls_ || !boot_)
+                return;
+            pause();
+            const auto path = QFileDialog::getSaveFileName(
+                this, "Save private machine state (new file)", {}, "Aspem state (*.aspstate)");
+            if (!path.isEmpty())
+                guarded([&] { controls_->save_portable(*boot_, host_path(path)); });
+        });
+        restore_state_ = file->addAction("Restore machine state...");
+        connect(restore_state_, &QAction::triggered, this, [this] {
+            if (!controls_ || !boot_)
+                return;
+            pause();
+            const auto path = QFileDialog::getOpenFileName(
+                this, "Restore state for the current calculator", {}, "Aspem state (*.aspstate)");
+            if (!path.isEmpty())
+                guarded([&] { restore_portable(host_path(path)); });
+        });
+        file->addSeparator();
         storage_ = file->addAction("Browse calculator objects...");
         connect(storage_, &QAction::triggered, this, [this] {
             if (!controls_ || !boot_ || boot_->options().kind != aspem::ImageKind::Nand)
@@ -426,6 +447,8 @@ class Window final : public QMainWindow {
         });
         connect(checkpoints, &QMenu::aboutToShow, this, [this] { refresh_checkpoints(); });
         auto* hardware = menuBar()->addMenu("&Hardware");
+        release_keys_ = hardware->addAction("Release all guest keys");
+        connect(release_keys_, &QAction::triggered, this, [this] { release_keys(); });
         usb_ = hardware->addAction("Virtual PC USB cable");
         usb_->setCheckable(true);
         connect(usb_, &QAction::toggled, this, [this](bool connected) {
@@ -654,6 +677,26 @@ class Window final : public QMainWindow {
         checkpoint_drop_->actions().front()->trigger();
         if (!controls_->checkpoints().empty())
             return false;
+        const auto portable = host_path(temporary.filePath("desktop.aspstate"));
+        const auto shift = aspem::key_code("shift");
+        controls_->key(shift, true);
+        controls_->set_usb(true);
+        const auto portable_slots = aspem_machine_slots(machine_.get());
+        controls_->save_portable(*boot_, portable);
+        controls_->key(shift, false);
+        controls_->set_usb(false);
+        step_->trigger();
+        restore_portable(portable);
+        refresh();
+        if (aspem_machine_slots(machine_.get()) != portable_slots ||
+            controls_->generation() != 3 || !controls_->key_pressed(shift) ||
+            !key_buttons_[shift]->guest_pressed() || !usb_->isChecked() ||
+            !controls_->usb_connected() || timer_.isActive())
+            return false;
+        release_keys_->trigger();
+        if (controls_->key_pressed(shift) || key_buttons_[shift]->guest_pressed())
+            return false;
+        usb_->trigger();
         const auto before = aspem_machine_slots(machine_.get());
         developer_layout_->trigger();
         auto child = fork_window();
@@ -1109,6 +1152,13 @@ class Window final : public QMainWindow {
         child->refresh();
         return child;
     }
+    void restore_portable(const std::filesystem::path& path) {
+        controls_->restore_portable(*boot_, path);
+        host_keys_.fill(false);
+        mouse_keys_.fill(false);
+        memory_->clear();
+        code_->clear();
+    }
     void refresh_checkpoints() {
         if (!checkpoint_create_)
             return;
@@ -1447,6 +1497,9 @@ class Window final : public QMainWindow {
         step_->setEnabled(ready && !timer_.isActive());
         restart_->setEnabled(loaded);
         fork_->setEnabled(ready);
+        save_state_->setEnabled(ready);
+        restore_state_->setEnabled(loaded);
+        release_keys_->setEnabled(ready);
         const bool storage_ready = ready && boot_->options().kind == aspem::ImageKind::Nand &&
                                    !controls_->usb_connected() &&
                                    !aspem_machine_powered_off(machine_.get());
@@ -1533,6 +1586,7 @@ class Window final : public QMainWindow {
     std::array<QByteArray, 2> layout_states_;
     QAction* checkpoint_create_{};
     QAction* fork_{};
+    QAction *save_state_{}, *restore_state_{}, *release_keys_{};
     QAction *storage_{}, *import_program_{};
     QMenu *checkpoint_restore_{}, *checkpoint_drop_{}, *recent_menu_{};
     QVariantList recent_;

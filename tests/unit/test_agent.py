@@ -107,6 +107,76 @@ def test_checkpoint_branching_and_display_digest(program: Path, executable: Path
         assert c.call("checkpoint.list") == []
 
 
+def test_portable_snapshot_cross_frontend(
+    program: Path, executable: Path, tmp_path: Path
+) -> None:
+    state_file = tmp_path / "state with spaces.aspstate"
+    with Calculator(program, executable=executable, kind="sram") as c:
+        c.run(3)
+        c.call("keyboard.down", {"key": "shift"})
+        c.call("usb.connect")
+        c.call("power.battery", {"adc": 2000})
+        c.call("debug.breakpoint.add", {"address": 12})
+        c.call("debug.trace.start", {"capacity": 8})
+        checkpoint = c.call("checkpoint.create")
+        start = c.call("machine.status")
+        assert c.call("snapshot.save", {"path": str(state_file)}) == start
+        with pytest.raises(AgentError, match="destination must not exist"):
+            c.call("snapshot.save", {"path": str(state_file)})
+        assert c.call("machine.status") == start
+        c.call("keyboard.up", {"key": "shift"})
+        c.call("usb.disconnect")
+        c.call("power.battery", {"adc": 1111})
+        c.call("machine.step")
+        restored = c.call("snapshot.restore", {"path": str(state_file)})
+        assert restored == {**start, "generation": start["generation"] + 1}
+        assert c.call("checkpoint.list") == [checkpoint]
+        assert c.call("debug.breakpoint.list") == [12]
+        assert c.call("debug.trace.info")["active"] is False
+        assert c.call("debug.trace.info")["count"] == 0
+        assert c.call("keyboard.release_all")["keys_down"] == []
+        current = c.call("machine.status")
+        corrupt = tmp_path / "corrupt.aspstate"
+        corrupt.write_bytes(b"ASPFILE1" + b"0" * 100)
+        with pytest.raises(AgentError):
+            c.call("snapshot.restore", {"path": str(corrupt)})
+        assert c.call("machine.status") == current
+
+    with Calculator(program, executable=executable, kind="sram", restore_state=state_file) as c:
+        assert c.initial_state == start
+        assert c.call("debug.breakpoint.list") == []
+        assert c.call("checkpoint.list") == []
+        resumed = c.run(7)["state"]
+        assert c.call("keyboard.release_all")["keys_down"] == []
+        assert c.call("usb.disconnect")["usb_connected"] is False
+
+    # Continue the same guest image in the one-shot CLI, then load its
+    # result in another Agent process without booting the guest again.
+    cli_file = tmp_path / "from-cli.aspstate"
+    subprocess.run(
+        [
+            str(executable),
+            "--sram",
+            str(program),
+            "7",
+            "--restore-state",
+            str(state_file),
+            "--save-state",
+            str(cli_file),
+            "--json",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    with Calculator(program, executable=executable, kind="sram", restore_state=cli_file) as c:
+        assert c.initial_state["cpu"] == resumed["cpu"]
+        assert c.initial_state["slots"] == resumed["slots"]
+        assert c.initial_state["keys_down"] == ["shift"]
+        assert c.initial_state["usb_connected"] is True
+        assert c.initial_state["battery_adc"] == 2000
+
+
 def test_keyboard_capture_restart_and_nand(program: Path, executable: Path, tmp_path: Path) -> None:
     original = program.read_bytes()
     with Calculator(program, executable=executable, kind="sram") as c:

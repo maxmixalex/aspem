@@ -115,3 +115,10 @@ Keep it private; a digest detects corruption, not authenticity. It is
 intended for the same compatible model build. The resumed step budget
 counts additional slots. Agent/Qt disk-state integration remains
 future work; their in-process checkpoints remain available.
+
+### Interactive portable state
+
+The CLI, Agent SDK and Qt desktop share the same private `.aspstate` format.
+Use `snapshot.save` / `snapshot.restore`, or start `Calculator` with
+`restore_state=...`. Qt offers File → Save machine state / Restore machine state
+for the loaded calculator. See [Agent API](docs/AGENT-API.md) for restore semantics.

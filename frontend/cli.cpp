@@ -183,7 +183,7 @@ Options parse(int argc, char** argv) {
     if (options.session &&
         (options.steps || options.json || options.usb_enumerate || !options.keys.empty() ||
          !options.events.empty() || !options.frame.empty() || !options.export_nand.empty() ||
-         !options.save_state.empty() || !options.restore_state.empty()))
+         !options.save_state.empty()))
         throw std::invalid_argument("Session requires zero steps and no one-shot actions");
     if (!options.restore_state.empty() && options.usb_enumerate)
         throw std::invalid_argument("USB enumeration requires a fresh boot, not a state restore");
@@ -394,7 +394,7 @@ Result execute(const Options& options) {
             // Cold restart uses the current virtual NAND, never the input file.
             // Construct the replacement before disposing of the old machine.
             auto restart = [&] { boot_inputs.restart(machine); };
-            aspem::AgentSession session(machine, boot_inputs, restart);
+            aspem::AgentSession session(machine, boot_inputs, restart, !options.restore_state.empty());
             session.serve(std::cin, std::cout);
             result.completed = true;
             return result;

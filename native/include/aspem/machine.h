@@ -143,6 +143,16 @@ bool aspem_machine_input(AspemMachine* machine, uint32_t base, const char* bank,
                          bool level);
 /* Matrix key: row*8+column, 10 rows by 5 columns; ON/C is code 80. */
 bool aspem_machine_key(AspemMachine* machine, unsigned key, bool pressed);
+/* Passive external board input observation, including after state restore.
+ * Key mask bits use the same board key codes as aspem_machine_key. */
+typedef struct {
+    uint64_t keys[2];
+    uint32_t battery_adc;
+    bool usb_connected;
+} AspemBoardInputs;
+bool aspem_machine_board_inputs(const AspemMachine* machine, AspemBoardInputs* inputs);
+/* Native diagnostic stop, timer fault or unbacked mask-ROM access. */
+bool aspem_machine_faulted(const AspemMachine* machine);
 /* One external PC cable drives POWER VBUS, USB PHY and OTG inputs. The
  * HP39GII board USB ID GPIO stays high when unplugged or connected to a PC.
  * Attachment alone does not imply enumeration. */

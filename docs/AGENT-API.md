@@ -67,6 +67,8 @@ than leaving an ambiguously running request.
 | `checkpoint.list` | none | List retained checkpoint IDs and elapsed slots |
 | `checkpoint.restore` | `id` | Fork the retained checkpoint again and replace the running state |
 | `checkpoint.drop` | `id` | Discard a retained checkpoint |
+| `snapshot.save` | `path` | Save private machine state to a new local ASPFILE1 file; return unchanged session state |
+| `snapshot.restore` | `path` | Restore compatible private state into the current session; return restored state |
 | `memory.read` | `address`, `count` (1–4096) | Hex physical backing bytes; no MMIO side effects |
 | `debug.disassemble` | optional `address` (default PC), `count` (1–128), `mode` (`auto`, `arm`, `thumb`), `space` (`virtual`, `physical`) | Read-only ARM/Thumb instruction preview with raw opcodes and address/PC/breakpoint markers |
 | `debug.breakpoint.add` | `address`, optional `condition` | Set or replace a PC breakpoint; returns sorted address list |
@@ -249,6 +251,32 @@ No capture history or callback is stored in guest snapshots.
 {"id":4,"method":"debug.trace.read","params":{"limit":100}}
 ```
 
+## Portable machine state (CLI, Agent and desktop)
+
+Use the same launch inputs and compatible model build when loading a state
+file. The native machine contains guest RAM, ROM, NAND, keys, virtual
+cable, and pending hardware events.
+
+```python
+calc.call("snapshot.save", {"path": "trial.aspstate"})
+calc.run(1000)
+calc.call("snapshot.restore", {"path": "trial.aspstate"})
+# Or start a new Calculator(image, ..., restore_state="trial.aspstate").
+```
+
+Restoration does not replay input transitions or boot the guest. It observes
+the restored physical input latches; `battery_adc` is the known raw value
+(even if previously reported as null). On successful in-session restore,
+the generation increments, debugger conditions and in-memory checkpoints
+remain session-local, and trace capture/history and last watch hit clear.
+A new process starts with no debugger conditions or checkpoints.
+Faulted machines cannot be saved or restored by the interactive frontends.
+A rejected file leaves the active guest state and debugger untouched.
+The file is private, uncompressed, and created exclusively. Its digest is
+not authentication; only restore locally trusted files. For desktop use,
+open the matching calculator and use File → Restore machine state.
+Hardware → Release all guest keys clears held inputs restored from a file.
+
 ## Repeated experiments (in-memory checkpoints)
 
 A checkpoint retains the guest CPU/MMU, RAM, modeled devices, virtual time,
@@ -340,5 +368,5 @@ Shift → ON/C (OFF) is necessary before cold restart or NAND export. In the
 Rev 17818 tests, immediate cold restart lost the large Program's source despite
 its directory entry being present, whereas normal OFF/ON preserved 16 KiB
 exactly. Runtime readback is not proof of durable storage. The desktop exposes
-the same new-Program transaction. Delete, other object import/export, disk
-snapshots and direct physical USB are not implemented here.
+the same new-Program transaction. Delete, other object import/export and
+direct physical USB are not implemented here.

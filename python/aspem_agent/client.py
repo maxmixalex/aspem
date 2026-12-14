@@ -47,6 +47,8 @@ METHODS: dict[str, dict[str, Any]] = {
     "checkpoint.list": {},
     "checkpoint.restore": {"id": "uint32"},
     "checkpoint.drop": {"id": "uint32"},
+    "snapshot.save": {"path": "string"},
+    "snapshot.restore": {"path": "string"},
     "keyboard.keys": {},
     "keyboard.down": {"key": "string"},
     "keyboard.up": {"key": "string"},
@@ -180,6 +182,7 @@ class Calculator:
         nand_format: str = "normalized",
         chip_id: int | None = None,
         entry: int | None = None,
+        restore_state: str | Path | None = None,
         timeout: float = 30.0,
     ):
         if kind not in {"nand", "sram", "rom", "sb"}:
@@ -200,6 +203,8 @@ class Calculator:
             command += ["--chip-id", str(_uint(chip_id, 0xFFFFFFFF))]
         if entry is not None:
             command += ["--entry", str(_uint(entry, 0xFFFFFFFF))]
+        if restore_state is not None:
+            command += ["--restore-state", os.fspath(restore_state)]
         # Inherit stderr: native diagnostic output is never part of the protocol,
         # nor can it fill an unread stderr pipe and deadlock a running child.
         self._process = subprocess.Popen(
@@ -460,13 +465,18 @@ class Calculator:
             except UnicodeError as exc:
                 raise AgentError("invalid_params", "Invalid UTF-8 output path") from exc
             return self._native(f"program-export {key} {encoded}")
-        if method == "storage.export_nand":
+        if method in {"storage.export_nand", "snapshot.save", "snapshot.restore"}:
             path = _text(params["path"])
             try:
                 encoded = str(Path(path).absolute()).encode("utf-8").hex()
             except UnicodeError as exc:
-                raise AgentError("invalid_params", "Invalid UTF-8 output path") from exc
-            return self._native("nand-export " + encoded)
+                raise AgentError("invalid_params", "Invalid UTF-8 file path") from exc
+            command = {
+                "storage.export_nand": "nand-export",
+                "snapshot.save": "snapshot-save",
+                "snapshot.restore": "snapshot-restore",
+            }[method]
+            return self._native(f"{command} {encoded}")
         raise AssertionError("Method table and dispatcher disagree")
 
     def run(self, slots: int) -> dict[str, Any]:
