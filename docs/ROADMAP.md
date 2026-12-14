@@ -167,3 +167,13 @@ Global CLKGATE is independent of SFTRST, and block reset clears queued
 descriptors and sticky interrupt status. Deferred END, semaphore, and
 completion IRQ state survives an in-memory fork. Next qualify NANDLOCK
 arbitration, bus-error routing, and transfer-level timing.
+
+APBH's NAND sub-arbiter now grants one channel among 4–7 and retains
+its grant through PHORE zero, clock gating and asynchronous END. An
+unlocked final descriptor releases the grant at retirement; owner reset
+also admits queued contenders. DEBUG1 exposes LOCK and a next-command
+validity bit independent of the pointer value (including SRAM address 0).
+Descriptor-fetch failures now latch AHB_ERROR_IRQ, without claiming a
+completed transfer. The silicon manual documents aggregated bus errors
+but does not identify a separate ICOLL vector in Table 38; the existing
+per-channel wiring is not changed pending corroborating evidence.

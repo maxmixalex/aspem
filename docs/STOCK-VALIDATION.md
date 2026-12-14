@@ -856,3 +856,35 @@ All 270 Python tests and both native CTests pass with Clang 18 Release.
 The current implementation still uses transaction-level transfers and
 does not qualify DMA bus arbitration or reset-cycle latency. This is a
 register-level model result, not physical timing measurement.
+
+## NAND sub-arbiter and descriptor pointer validity (2026-12-14)
+
+The STMP3770 data sheet v1.04 p. 271 defines NANDLOCK acquisition before
+an atomic descriptor sequence and release only after the first
+non-NANDLOCK command completes. APBH 4–7 share a modeled grant; other
+APBH channels and APBX do not compete for it. The owner retains the
+grant if PHORE is exhausted, and if the last command is waiting for
+peripheral END. Resetting the owner releases it. Eligible queued NAND
+channels are resumed in channel-number order at release, which is a
+functional scheduler choice rather than a measured simultaneous-request
+priority. Native fork copies both the owner and pending next address
+validity. DEBUG1.LOCK and NEXTCMDADDRVALID follow these internal states
+(pp. 310–311 and Table 346 for error status).
+
+A numeric next address of zero is no longer interpreted as end-of-list:
+CHAIN and the latched validity state govern fetching. SRAM at address
+zero is tested through both bridges. Failed descriptor header or PIO
+reads latch the channel AHB_ERROR_IRQ and do not retire the command.
+The existing IRQ wiring and data-transfer error policy remain unchanged;
+the dedicated aggregate error route is not established by the manual's
+ICOLL Table 38. This does not qualify bus-cycle timing or all NAND
+WAIT4READY/REQ arbitration cases.
+
+Directed contracts cover all three competing NAND channels, exclusion
+while an unlocked final command awaits END, owner reset, unrelated
+channel service, zero-address chains and failed descriptor header
+fetches. Native fork tests independently complete or reset the owner.
+Clang 18 Release passes both CTests, 40 GPMI/DMA tests and all 278 Python
+tests. No private original NAND/OCROM images were found in the retained
+Aspem sandbox workspaces, so a new stock boot/USB acceptance run is not
+claimed.

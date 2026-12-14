@@ -361,3 +361,118 @@ async def test_apbx_wait4endcmd_global_gate(machine):
     assert await machine.readl(cur) == second
     assert await machine.readl(sema) == 0
     assert await machine.readl(ICOLL_BASE + 0x040) & (1 << 26)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("contender", [5, 6, 7])
+async def test_apbh_nand_lock_until_unlocked_descriptor_end(machine, contender):
+    """A NAND grant survives a zero PHORE and an asynchronous final command."""
+
+    def reg(channel, offset):
+        return APBH_BASE + 0x40 + 0x70 * channel + offset
+
+    first, last, other, non_nand = (SRAM_BASE + off for off in (0x4700, 0x4740, 0x4780, 0x47C0))
+    terminal = DMA_SEMAPHORE | DMA_IRQONCMPLT
+    nandlock = 1 << 4
+    lock_view = 1 << 25
+    await machine.writel(CLKCTRL_BASE + 0x080, 1)
+    await machine.writel(GPMI_BASE, 0)
+    await machine.writel(APBH_BASE + 8, 0xC0000000)
+    for cs in range(4):
+        await machine.set_irq_in("/machine/soc/gpmi", "rdy-busy", cs, 0)
+    await write_descriptor(machine, first, last, terminal | DMA_CHAIN | nandlock)
+    await write_descriptor(
+        machine,
+        last,
+        0,
+        terminal | DMA_WAIT4ENDCMD | DMA_NANDWAIT4READY | DMA_ONE_PIO_WORD,
+        0,
+        (3 << 24) | (1 << 23),
+    )
+    await write_descriptor(machine, other, 0, terminal)
+    await write_descriptor(machine, non_nand, 0, terminal)
+    await machine.writel(reg(4, 0x10), first)
+    await machine.writel(reg(4, 0x40), 1)
+    assert await machine.readl(reg(4, 0x40)) == 0
+    assert await machine.readl(reg(4, 0x50)) & lock_view
+
+    await machine.writel(reg(contender, 0x10), other)
+    await machine.writel(reg(contender, 0x40), 1)
+    assert await machine.readl(reg(contender, 0)) == 0
+    assert await machine.readl(reg(contender, 0x40)) == 0x10000
+    assert not (await machine.readl(reg(contender, 0x50))) & lock_view
+
+    # NANDLOCK cannot block unrelated APBH channels.
+    await machine.writel(reg(0, 0x10), non_nand)
+    await machine.writel(reg(0, 0x40), 1)
+    assert await machine.readl(reg(0, 0)) == non_nand
+    assert await machine.readl(reg(0, 0x40)) == 0
+    await machine.writel(APBH_BASE + 0x18, 0xFF)
+
+    await machine.writel(reg(4, 0x40), 1)
+    assert await machine.readl(reg(4, 0)) == last
+    assert await machine.readl(reg(4, 0x50)) & lock_view
+    assert await machine.readl(reg(contender, 0)) == 0
+    await machine.set_irq_in("/machine/soc/gpmi", "rdy-busy", 0, 1)
+    assert not (await machine.readl(reg(4, 0x50))) & lock_view
+    assert await machine.readl(reg(4, 0x40)) == 0
+    assert await machine.readl(reg(contender, 0)) == other
+    assert await machine.readl(reg(contender, 0x40)) == 0
+    assert (await machine.readl(APBH_BASE + 0x10)) & 0xFF == (1 << 4) | (1 << contender)
+
+
+@pytest.mark.asyncio
+async def test_apbh_nand_owner_reset_releases_queued_channel(machine):
+    first, other = SRAM_BASE + 0x4800, SRAM_BASE + 0x4840
+    terminal = DMA_SEMAPHORE | DMA_IRQONCMPLT
+    await machine.writel(APBH_BASE + 8, 0xC0000000)
+    # CH7 obtains the grant; CH4 waits, even though it has a lower number.
+    await write_descriptor(machine, first, 0, terminal | (1 << 4))
+    await write_descriptor(machine, other, 0, terminal)
+    await machine.writel(APBH_BASE + 0x360, first)
+    await machine.writel(APBH_BASE + 0x390, 1)
+    assert await machine.readl(APBH_BASE + 0x3A0) & (1 << 25)
+    await machine.writel(APBH_BASE + 0x210, other)
+    await machine.writel(APBH_BASE + 0x240, 1)
+    assert await machine.readl(APBH_BASE + 0x200) == 0
+    await machine.writel(APBH_BASE + 4, 1 << 23)
+    assert not (await machine.readl(APBH_BASE + 0x3A0)) & (1 << 25)
+    assert await machine.readl(APBH_BASE + 0x200) == other
+    assert await machine.readl(APBH_BASE + 0x240) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base", [APBH_BASE, APBX_BASE])
+async def test_dma_zero_descriptor_address_is_valid(machine, base):
+    """Address zero is mapped SRAM; only CHAIN/validity ends a list."""
+    first = SRAM_BASE + 0x4880
+    terminal = DMA_SEMAPHORE | DMA_IRQONCMPLT
+    await write_descriptor(machine, SRAM_BASE, 0, terminal)
+    await write_descriptor(machine, first, SRAM_BASE, DMA_CHAIN | DMA_SEMAPHORE)
+    await machine.writel(base + 8, 0xC0000000)
+    await machine.writel(base + 0x50, first)
+    await machine.writel(base + 0x80, 1)
+    assert await machine.readl(base + 0x40) == first
+    assert await machine.readl(base + 0x50) == 0
+    assert await machine.readl(base + 0x90) & (1 << 24)
+    await machine.writel(base + 0x80, 1)
+    assert await machine.readl(base + 0x40) == SRAM_BASE
+    assert await machine.readl(base + 0x60) == terminal
+    assert await machine.readl(base + 0x80) == 0
+    assert not (await machine.readl(base + 0x90)) & (1 << 24)
+    assert await machine.readl(base + 0x10) & 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base", [APBH_BASE, APBX_BASE])
+async def test_dma_failed_descriptor_fetch_latches_error(machine, base):
+    """Unmapped physical bus reads raise AHB_ERROR without fake completion."""
+    await machine.writel(base + 8, 0xC0000000)
+    # Above the peripheral window, outside SRAM mirrors, DRAM and OCROM.
+    await machine.writel(base + 0x50, 0x90000000)
+    await machine.writel(base + 0x80, 1)
+    assert await machine.readl(base + 0x10) & 0x10001 == 0x10000
+    assert await machine.readl(base + 0x80) == 0x10000
+    assert await machine.readl(base + 0x40) == 0
+    await machine.writel(base + 0x18, 1 << 16)
+    assert not (await machine.readl(base + 0x10)) & (1 << 16)

@@ -354,6 +354,48 @@ static void test_dma_deferred_completion_fork() {
     check(rd(m, cur) == first && rd(m, sema) == 0 && (rd(m, apbh + 0x10) & freeze),
           "original retires its preserved END");
 }
+static void test_dma_nand_lock_fork() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "NAND lock fork fixture");
+    constexpr uint32_t apbh = 0x80004000, first = 0x4900, last = 0x4940, other = 0x4980;
+    const auto wr = [](AspemMachine* m, uint32_t a, uint32_t v) {
+        check(aspem_machine_write(m, a, 4, v), "NAND lock fork write");
+    };
+    const auto rd = [](AspemMachine* m, uint32_t a) {
+        uint32_t v = 0;
+        check(aspem_machine_read(m, a, 4, &v), "NAND lock fork read");
+        return v;
+    };
+    auto* m = original.get();
+    wr(m, apbh + 8, 0xc0000000);
+    wr(m, first, last);
+    wr(m, first + 4, 0x5c);
+    wr(m, first + 8, 0);
+    for (auto desc : {last, other}) {
+        wr(m, desc, 0);
+        wr(m, desc + 4, 0x48);
+        wr(m, desc + 8, 0);
+    }
+    wr(m, apbh + 0x210, first);
+    wr(m, apbh + 0x240, 1);
+    wr(m, apbh + 0x280, other);
+    wr(m, apbh + 0x2b0, 1);
+    check(rd(m, apbh + 0x250) & (1U << 25), "CH4 owns NAND grant");
+    check(rd(m, apbh + 0x270) == 0, "CH5 queued behind grant");
+    Machine branch(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(branch), "fork locked NAND sub-arbiter");
+    auto* b = branch.get();
+    wr(b, apbh + 0x240, 1);
+    check(rd(b, apbh + 0x200) == last && rd(b, apbh + 0x270) == other,
+          "branch completes atomic chain and releases contender");
+    check(rd(m, apbh + 0x250) & (1U << 25), "original retains grant");
+    check(rd(m, apbh + 0x270) == 0 && rd(m, apbh + 0x2b0) == 0x10000,
+          "original retains queued descriptor");
+    wr(m, apbh + 4, 1U << 20);
+    check(rd(m, apbh + 0x200) == 0 && rd(m, apbh + 0x270) == other,
+          "owner reset releases original queue");
+}
 static void test_pwm_phase_fork() {
     using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
     Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -1189,6 +1231,7 @@ int main() {
     test_xbus_phase_fork();
     test_icoll_arbitration_fork();
     test_dma_deferred_completion_fork();
+    test_dma_nand_lock_fork();
     test_pwm_phase_fork();
     test_ocrom_backing();
     test_ecc4_codec();

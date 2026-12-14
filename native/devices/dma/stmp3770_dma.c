@@ -101,6 +101,7 @@
 #define SEMA_INCREMENT_MASK 0xFF
 
 /* DEBUG1 bits */
+#define DEBUG1_NAND_LOCK (1U << 25)
 #define DEBUG1_NEXTCMDADDRVALID (1U << 24)
 #define DEBUG1_RD_FIFO_EMPTY (1U << 23)
 #define DEBUG1_WR_FIFO_EMPTY (1U << 21)
@@ -136,6 +137,11 @@ static inline bool stmp3770_dma_channel_active(STMP3770DMAState* s, int ch_idx) 
     return stmp3770_dma_channel_active_for_ctrl(s, s->ctrl0, ch_idx);
 }
 
+/* The NAND sub-arbiter only serializes APBH channels 4-7. */
+static bool stmp3770_dma_nand_blocked(const STMP3770DMAState* s, int ch) {
+    return !s->is_apbx && ch >= 4 && s->nand_owner && s->nand_owner != ch;
+}
+
 static void stmp3770_dma_update_irq(STMP3770DMAState* s, int ch) {
     bool cmdcmplt =
         (s->ctrl1 & (1U << ch)) && (s->ctrl1 & (1U << (ch + CTRL1_CMDCMPLT_IRQ_EN_SHIFT)));
@@ -156,6 +162,9 @@ static void stmp3770_dma_reset_channel(STMP3770DMAState* s, int ch_idx) {
 
     ch->curcmdar = 0;
     ch->nxtcmdar = 0;
+    ch->next_valid = false;
+    if (s->nand_owner == ch_idx)
+        s->nand_owner = 0;
     ch->cmd = 0;
     ch->bar = 0;
     ch->sema = 0;
@@ -171,6 +180,13 @@ static void stmp3770_dma_reset_channel(STMP3770DMAState* s, int ch_idx) {
 
 static void stmp3770_dma_kick_channel(STMP3770DMAState* s, int ch_idx);
 static void stmp3770_dma_reset(DeviceState* dev);
+
+static void stmp3770_dma_resume_nand_waiters(STMP3770DMAState* s, int released) {
+    for (int ch = 4; ch < STMP3770_DMA_NUM_CHANNELS; ++ch) {
+        if (ch != released)
+            stmp3770_dma_kick_channel(s, ch);
+    }
+}
 
 static void stmp3770_dma_resume_channels(STMP3770DMAState* s, uint32_t old_ctrl0,
                                          uint32_t new_ctrl0) {
@@ -222,14 +238,10 @@ static bool stmp3770_dma_load_command(STMP3770DMAState* s, int ch_idx) {
     uint32_t words[3];
     int i;
 
-    if (addr == 0) {
-        qemu_log_mask(LOG_GUEST_ERROR, "%s: channel %d loaded null command address\n",
-                      s->is_apbx ? "stmp3770-apbx-dma" : "stmp3770-apbh-dma", ch_idx);
-        return false;
-    }
-
     if (address_space_rw(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED, words, sizeof(words),
                          0) != MEMTX_OK) {
+        s->ctrl1 |= 1U << (ch_idx + CTRL1_AHB_ERROR_IRQ_SHIFT);
+        stmp3770_dma_update_irq(s, ch_idx);
         qemu_log_mask(LOG_GUEST_ERROR,
                       "%s: channel %d failed to read command at " HWADDR_FMT_plx "\n",
                       s->is_apbx ? "stmp3770-apbx-dma" : "stmp3770-apbh-dma", ch_idx, addr);
@@ -249,12 +261,20 @@ static bool stmp3770_dma_load_command(STMP3770DMAState* s, int ch_idx) {
         size_t pio_size = ch->num_pio_words * sizeof(uint32_t);
         if (address_space_rw(&address_space_memory, addr + 3 * sizeof(uint32_t),
                              MEMTXATTRS_UNSPECIFIED, ch->pio_words, pio_size, 0) != MEMTX_OK) {
+            s->ctrl1 |= 1U << (ch_idx + CTRL1_AHB_ERROR_IRQ_SHIFT);
+            stmp3770_dma_update_irq(s, ch_idx);
             qemu_log_mask(
                 LOG_GUEST_ERROR, "%s: channel %d failed to read PIO words at " HWADDR_FMT_plx "\n",
                 s->is_apbx ? "stmp3770-apbx-dma" : "stmp3770-apbh-dma", ch_idx, addr + 12);
             return false;
         }
     }
+
+    /* CHAIN, not the numeric value of the pointer, determines validity.
+     * Acquire the NAND grant before issuing any peripheral PIO. */
+    ch->next_valid = false;
+    if (!s->is_apbx && ch_idx >= 4 && (ch->loaded_cmd & CMD_NANDLOCK))
+        s->nand_owner = ch_idx;
 
     /* Reflect loaded command in visible registers */
     ch->curcmdar = addr;
@@ -323,6 +343,12 @@ static void stmp3770_dma_retire_command(STMP3770DMAState* s, int ch_idx) {
         stmp3770_dma_update_irq(s, ch_idx);
     }
 
+    /* An unlocked final command still executes under the old grant.
+     * Release only at retirement, including a delayed peripheral END. */
+    if (s->nand_owner && s->nand_owner == ch_idx && !(ch->loaded_cmd & CMD_NANDLOCK)) {
+        s->nand_owner = 0;
+        stmp3770_dma_resume_nand_waiters(s, ch_idx);
+    }
     stmp3770_dma_kick_channel(s, ch_idx);
 }
 
@@ -459,6 +485,7 @@ static void stmp3770_dma_run_channel(STMP3770DMAState* s, int ch_idx) {
     }
 
     /* Advance command chain */
+    ch->next_valid = chain || sense_branch;
     if (!sense_branch && chain) {
         ch->nxtcmdar = ch->loaded_nxtcmdar;
     } else if (!sense_branch) {
@@ -484,7 +511,7 @@ void stmp3770_dma_complete_channel_command(STMP3770DMAState* s, int ch_idx) {
 
     ch = &s->ch[ch_idx];
 
-    if (!stmp3770_dma_channel_active(s, ch_idx)) {
+    if (!stmp3770_dma_channel_active(s, ch_idx) || stmp3770_dma_nand_blocked(s, ch_idx)) {
         if (ch->wait4endcmd_pending) {
             ch->wait4endcmd_completion = true;
         }
@@ -499,7 +526,7 @@ static void stmp3770_dma_kick_channel(STMP3770DMAState* s, int ch_idx) {
     STMP3770DMAChannel* ch = &s->ch[ch_idx];
     uint32_t phore;
 
-    if (!stmp3770_dma_channel_active(s, ch_idx)) {
+    if (!stmp3770_dma_channel_active(s, ch_idx) || stmp3770_dma_nand_blocked(s, ch_idx)) {
         return;
     }
 
@@ -516,7 +543,7 @@ static void stmp3770_dma_kick_channel(STMP3770DMAState* s, int ch_idx) {
     }
 
     phore = (ch->sema >> SEMA_PHORE_SHIFT) & SEMA_PHORE_MASK;
-    if (phore == 0 || ch->nxtcmdar == 0) {
+    if (phore == 0 || !ch->next_valid) {
         return;
     }
 
@@ -587,7 +614,8 @@ static uint64_t stmp3770_dma_read(void* opaque, hwaddr offset, unsigned size) {
                   (ch->wait4endcmd_pending ? STATEMACHINE_WAIT_END
                    : phore                 ? STATEMACHINE_XFER_COMPLETE
                                            : STATEMACHINE_IDLE) |
-                  (ch->nxtcmdar ? DEBUG1_NEXTCMDADDRVALID : 0);
+                  (ch->next_valid ? DEBUG1_NEXTCMDADDRVALID : 0) |
+                  ((!s->is_apbx && ch_idx >= 4 && s->nand_owner == ch_idx) ? DEBUG1_NAND_LOCK : 0);
             return dma_read_subword(ret, offset, size);
         }
         if (base == (hwaddr)REG_CH_DEBUG2(ch_idx)) {
@@ -656,6 +684,7 @@ static void stmp3770_dma_write(void* opaque, hwaddr offset, uint64_t value, unsi
         }
         if (new_ctrl0 & CTRL0_SFTRST)
             new_ctrl0 |= CTRL0_CLKGATE;
+        int old_nand_owner = s->nand_owner;
         /* Per-channel RESET is self-clearing: reset the channel and then
          * drop the RESET bit(s) so firmware sees them as auto-cleared. */
         {
@@ -672,6 +701,8 @@ static void stmp3770_dma_write(void* opaque, hwaddr offset, uint64_t value, unsi
         }
         s->ctrl0 = new_ctrl0;
         stmp3770_dma_resume_channels(s, old_ctrl0, new_ctrl0);
+        if (old_nand_owner && !s->nand_owner)
+            stmp3770_dma_resume_nand_waiters(s, old_nand_owner);
         return;
     }
     case REG_CTRL1: {
@@ -707,6 +738,7 @@ static void stmp3770_dma_write(void* opaque, hwaddr offset, uint64_t value, unsi
             cur = (ch->nxtcmdar >> shift) & mask;
             stmp3770_dma_apply_sct(&cur, (uint32_t)value, sct);
             ch->nxtcmdar = (ch->nxtcmdar & ~full_mask) | ((cur & mask) << shift);
+            ch->next_valid = true;
             return;
         }
         if (base == (hwaddr)REG_CH_SEMA(ch_idx)) {
@@ -746,6 +778,7 @@ static void stmp3770_dma_reset(DeviceState* dev) {
     s->ctrl0 = CTRL0_SFTRST | CTRL0_CLKGATE;
     s->ctrl1 = 0;
     s->devsel = 0;
+    s->nand_owner = 0;
 
     for (i = 0; i < STMP3770_DMA_NUM_CHANNELS; i++) {
         stmp3770_dma_reset_channel(s, i);
@@ -802,12 +835,14 @@ static bool copy_dma_state(DeviceState* target, const DeviceState* source) {
     dst->ctrl1 = src->ctrl1;
     dst->devsel = src->devsel;
     dst->is_apbx = src->is_apbx;
+    dst->nand_owner = src->nand_owner;
     /* Transfer buffers are synchronous scratch, overwritten before use. */
     for (unsigned i = 0; i < STMP3770_DMA_NUM_CHANNELS; ++i) {
         STMP3770DMAChannel* d = &dst->ch[i];
         const STMP3770DMAChannel* s = &src->ch[i];
         d->curcmdar = s->curcmdar;
         d->nxtcmdar = s->nxtcmdar;
+        d->next_valid = s->next_valid;
         d->cmd = s->cmd;
         d->bar = s->bar;
         d->sema = s->sema;

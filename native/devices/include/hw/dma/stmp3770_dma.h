@@ -65,6 +65,7 @@ typedef struct STMP3770DMAChannel {
     uint32_t debug2;
 
     /* Internal state */
+    bool next_valid; /* Independent of the numeric next descriptor address. */
     uint32_t loaded_nxtcmdar;
     uint32_t loaded_cmd;
     uint32_t loaded_bar;
@@ -98,6 +99,7 @@ struct STMP3770DMAState {
     uint32_t ctrl0;
     uint32_t ctrl1;
     uint32_t devsel;
+    int nand_owner; /* APBH channel 4-7; zero denotes no grant. */
 
     STMP3770DMAChannel ch[STMP3770_DMA_NUM_CHANNELS];
 
