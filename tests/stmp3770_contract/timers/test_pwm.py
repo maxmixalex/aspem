@@ -311,3 +311,38 @@ async def test_pwm_requires_ungated_xtal_at_start(machine):
     assert await pwm0_level(machine) == 1
     await machine.clock_step(1)
     assert await pwm0_level(machine) == 0
+
+
+@pytest.mark.asyncio
+async def test_pwm_analog_enable_keeps_counter_running(machine):
+    """The analog LRADC enable controls output rather than the divided clock."""
+    await machine.writel(PINCTRL_BASE + 0x140, 0)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
+    await machine.writel(PWM_BASE + 0x008, 0xC0000000)
+    await machine.writel(PWM_BASE + 0x050, 0x00000000)
+    await machine.writel(PWM_BASE + 0x060, 0x002B0003)
+    await machine.writel(PWM_BASE + 0x004, 0x24)
+    await machine.clock_step(200)
+    await machine.writel(LRADC_BASE + 0x024, 0x00400000)
+    assert not (await machine.readl(PINCTRL_BASE + 0x520)) & 4
+    await machine.clock_step(467)
+    assert (await machine.readl(PINCTRL_BASE + 0x520)) & 4
+
+
+@pytest.mark.asyncio
+async def test_pwm_synchronized_nonoverlap(machine):
+    """Two simultaneously enabled channels have distinct, nonoverlapping windows."""
+    await machine.writel(PINCTRL_BASE + 0x140, 0)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
+    await machine.writel(PWM_BASE + 0x008, 0xC0000000)
+    await machine.writel(PWM_BASE + 0x010, 0x00020001)
+    await machine.writel(PWM_BASE + 0x020, 0x002B0007)
+    await machine.writel(PWM_BASE + 0x030, 0x00050004)
+    await machine.writel(PWM_BASE + 0x040, 0x002B0007)
+    await machine.writel(PWM_BASE + 0x004, 3)
+    previous = 0
+    for tick, expected in enumerate((0, 1, 1, 0, 2, 2, 0, 0, 0, 1, 1)):
+        at = (tick * 1_000_000_000 * 4 + 24_000_000 - 1) // 24_000_000
+        await machine.clock_step(at - previous)
+        assert (await machine.readl(PINCTRL_BASE + 0x520)) & 3 == expected
+        previous = at

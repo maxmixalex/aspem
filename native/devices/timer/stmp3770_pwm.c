@@ -68,7 +68,11 @@ static uint8_t pwm_state_to_level(uint32_t state) {
 }
 
 static bool pwm_channel_enabled(const STMP3770PWMState* s, unsigned ch) {
-    return !(s->ctrl0 & CTRL0_SFTRST) && (s->ctrl0 & CTRL0_PWM_ENABLE(ch)) &&
+    return !(s->ctrl0 & CTRL0_SFTRST) && (s->ctrl0 & CTRL0_PWM_ENABLE(ch));
+}
+
+static bool pwm_output_enabled(const STMP3770PWMState* s, unsigned ch) {
+    return pwm_channel_enabled(s, ch) &&
            (ch != 2 || !(s->ctrl0 & CTRL0_PWM2_ANA_CTRL_ENABLE) || s->pwm2_analog_enable);
 }
 
@@ -81,7 +85,7 @@ static void pwm_update_output(STMP3770PWMState* s, unsigned ch) {
     uint32_t state;
     uint8_t level = STMP3770_PINCTRL_PWM_HI_Z;
 
-    if (pwm_channel_enabled(s, ch) && channel->latched && channel->running) {
+    if (pwm_output_enabled(s, ch) && channel->latched && channel->running) {
         if (channel->latched_period & PERIOD_MATT) {
             level = channel->counter & 1;
         } else {
@@ -378,7 +382,7 @@ void stmp3770_pwm_set_pinctrl(STMP3770PWMState* s, STMP3770PINCTRLState* pinctrl
 
 void stmp3770_pwm_set_pwm2_analog_enable(STMP3770PWMState* s, bool enabled) {
     s->pwm2_analog_enable = enabled;
-    pwm_rearm_channel(s, 2);
+    pwm_update_output(s, 2);
 }
 
 void stmp3770_pwm_set_xtal_gate(void* opaque, bool gated) {

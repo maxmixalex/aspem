@@ -735,3 +735,9 @@ run with longer per-key intervals visibly completed `2+3=5` at 1,015,172,242
 slots. This confirms functional HOME and immediate Program transfer, not
 physical keyboard timing or newly imported durable storage. Neither original
 image changed, and no unbacked OCROM reads were recorded.
+
+The companion PWM2 correction separates analog output enable from counter
+enable. Two additional directed tests cover a delayed LRADC enable without
+a counter restart and synchronously enabled channels with nonoverlapping
+compare windows. This is the digital output-enable interpretation; analog
+feedback dynamics remain unqualified.
