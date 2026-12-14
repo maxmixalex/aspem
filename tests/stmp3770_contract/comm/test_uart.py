@@ -127,7 +127,8 @@ async def test_app_uart_dma_fifo_contract(machine):
     await machine.writel(APBX_BASE + 0x014, 0x0000C000)
 
     await machine.writel(APPUART_BASE + 0x030, 0x10)
-    await machine.writel(APPUART_BASE + 0x020, 0x00220381)
+    await machine.writel(APPUART_BASE + 8, 0xC0000000)
+    await machine.writel(APPUART_BASE + 0x020, 0x03220381)
 
     await machine.writel(tx_buffer, 0x05040302)
     await write_descriptor(machine, tx_descriptor, 0, tx_cmd, tx_buffer, tx_pio)
@@ -317,3 +318,43 @@ async def test_debug_uart_serial_timing_contract(machine):
     assert ((await machine.readl(DBGUART_BASE + 0x018)) & (1 << 3)) == 0, (
         "UARTDBG FR.BUSY must be low after TX completes"
     )
+
+
+@pytest.mark.asyncio
+async def test_app_uart_dma_multififo_timed_loopback(machine):
+    tx_desc, rx_desc, tx_buf, rx_buf = 0x2800, 0x2840, 0x2900, 0x2A00
+    tx_next, tx_sema, tx_residue = APBX_BASE + 0x360, APBX_BASE + 0x390, APBX_BASE + 0x3B0
+    rx_next, rx_sema, rx_residue = APBX_BASE + 0x2F0, APBX_BASE + 0x320, APBX_BASE + 0x340
+    payload = bytes((0x31 + i * 5) & 255 for i in range(39))
+    n = len(payload)
+    common = (n << 16) | (1 << 12) | (1 << 7) | (1 << 6) | (1 << 3)
+    await machine.writel(APBX_BASE + 8, 0xC0000000)
+    await machine.writel(APPUART_BASE + 8, 0xC0000000)
+    await machine.writel(APPUART_BASE + 0x30, 0x00032C70)
+    await machine.writel(APPUART_BASE + 0x20, 0x03220381)
+    for i, byte in enumerate(payload):
+        await machine.writeb(tx_buf + i, byte)
+    for i in range(n + 1):
+        await machine.writeb(rx_buf + i, 0xCC)
+    await write_descriptor(machine, rx_desc, 0, common | 1, rx_buf, (1 << 29) | n)
+    await write_descriptor(machine, tx_desc, 0, common | 2, tx_buf, (1 << 28) | n)
+    await machine.writel(rx_next, rx_desc)
+    await machine.writel(rx_sema, 1)
+    await machine.clock_step(100_000)
+    assert await machine.readl(rx_sema) == 1 << 16
+    assert await machine.readl(rx_residue) == (n << 16) | n
+    assert await machine.readl(rx_buf) == 0xCCCCCCCC
+    await machine.writel(tx_next, tx_desc)
+    await machine.writel(tx_sema, 1)
+    assert await machine.readl(tx_sema) == 1 << 16
+    assert 0 < (await machine.readl(tx_residue)) & 0xFFFF < n
+    await machine.clock_step(30_000)
+    assert await machine.readl(rx_sema) == 1 << 16
+    assert (await machine.readl(rx_residue)) & 0xFFFF < n
+    await machine.clock_step(500_000)
+    assert await machine.readl(tx_sema) == await machine.readl(rx_sema) == 0
+    assert await machine.readl(tx_residue) == await machine.readl(rx_residue) == 0
+    assert await machine.readl(APBX_BASE + 0x10) & 0xC0 == 0xC0
+    actual = bytes([await machine.readb(rx_buf + i) for i in range(n)])
+    assert actual == payload
+    assert await machine.readb(rx_buf + n) == 0xCC

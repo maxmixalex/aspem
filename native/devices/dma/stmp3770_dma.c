@@ -408,45 +408,53 @@ static void stmp3770_dma_service_request(STMP3770DMAState* s, int ch_idx) {
         return;
     STMP3770DMAChannelHandler* peripheral = &s->ch_handler[ch_idx];
     bool to_memory = (ch->loaded_cmd & CMD_COMMAND_MASK) == COMMAND_DMA_WRITE;
-    uint32_t remaining = ch->transfer_count - ch->transfer_offset;
-    size_t offered = peripheral->request(peripheral->opaque, to_memory);
-    uint8_t buffer[64];
-    size_t len = MIN(MIN(offered, (size_t)remaining), sizeof(buffer));
-    if (!len)
-        return;
-    hwaddr address = (hwaddr)ch->loaded_bar + ch->transfer_offset;
-    int done = 0;
-    bool ok = true;
-    ch->transfer_busy = true;
-    if (to_memory) {
-        done = peripheral->handler(s, ch_idx, STMP3770_DMA_EVENT_DATA_READ, buffer, len,
-                                   peripheral->opaque);
-        if (done > 0 && (size_t)done <= len)
-            ok = address_space_rw(&address_space_memory, address, MEMTXATTRS_UNSPECIFIED, buffer,
-                                  (size_t)done, 1) == MEMTX_OK;
-    } else {
-        ok = address_space_rw(&address_space_memory, address, MEMTXATTRS_UNSPECIFIED, buffer, len,
-                              0) == MEMTX_OK;
-        if (ok)
-            done = peripheral->handler(s, ch_idx, STMP3770_DMA_EVENT_DATA_WRITE, buffer, len,
+    /* A request may remain asserted after a short burst. Drain further
+     * requests only while actual progress is possible, never pad a FIFO. */
+    while (ch->transfer_pending && stmp3770_dma_channel_active(s, ch_idx) &&
+           !stmp3770_dma_nand_blocked(s, ch_idx)) {
+        uint32_t remaining = ch->transfer_count - ch->transfer_offset;
+        size_t offered = peripheral->request(peripheral->opaque, to_memory);
+        uint8_t buffer[64];
+        size_t len = MIN(MIN(offered, (size_t)remaining), sizeof(buffer));
+        if (!len)
+            return;
+        hwaddr address = (hwaddr)ch->loaded_bar + ch->transfer_offset;
+        int done = 0;
+        bool ok = true;
+        ch->transfer_busy = true;
+        if (to_memory) {
+            done = peripheral->handler(s, ch_idx, STMP3770_DMA_EVENT_DATA_READ, buffer, len,
                                        peripheral->opaque);
-    }
-    ch->transfer_busy = false;
-    if (!ok || done < 0 || (size_t)done > len) {
-        s->ctrl1 |= 1U << (ch_idx + CTRL1_AHB_ERROR_IRQ_SHIFT);
-        stmp3770_dma_update_irq(s, ch_idx);
-        stmp3770_dma_abort_transfer(s, ch_idx);
-        return;
-    }
-    if (!ch->transfer_pending)
-        return;
-    ch->transfer_offset += (uint32_t)done;
-    remaining -= (uint32_t)done;
-    uint32_t residue = remaining & CMD_XFER_COUNT_MASK;
-    ch->debug2 = (residue << 16) | residue;
-    if (!remaining) {
-        ch->transfer_pending = false;
-        stmp3770_dma_finish_data(s, ch_idx, false);
+            if (done > 0 && (size_t)done <= len)
+                ok = address_space_rw(&address_space_memory, address, MEMTXATTRS_UNSPECIFIED,
+                                      buffer, (size_t)done, 1) == MEMTX_OK;
+        } else {
+            ok = address_space_rw(&address_space_memory, address, MEMTXATTRS_UNSPECIFIED, buffer,
+                                  len, 0) == MEMTX_OK;
+            if (ok)
+                done = peripheral->handler(s, ch_idx, STMP3770_DMA_EVENT_DATA_WRITE, buffer, len,
+                                           peripheral->opaque);
+        }
+        ch->transfer_busy = false;
+        if (!ok || done < 0 || (size_t)done > len) {
+            s->ctrl1 |= 1U << (ch_idx + CTRL1_AHB_ERROR_IRQ_SHIFT);
+            stmp3770_dma_update_irq(s, ch_idx);
+            stmp3770_dma_abort_transfer(s, ch_idx);
+            return;
+        }
+        if (!ch->transfer_pending)
+            return;
+        ch->transfer_offset += (uint32_t)done;
+        remaining -= (uint32_t)done;
+        uint32_t residue = remaining & CMD_XFER_COUNT_MASK;
+        ch->debug2 = (residue << 16) | residue;
+        if (!remaining) {
+            ch->transfer_pending = false;
+            stmp3770_dma_finish_data(s, ch_idx, false);
+            return;
+        }
+        if (!done)
+            return;
     }
 }
 

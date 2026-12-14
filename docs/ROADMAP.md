@@ -19,8 +19,8 @@ until the desktop is complete.
 | Milestone | Current state | Completion target |
 | --- | --- | --- |
 | Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Exception/data trace events, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
-| Portable snapshots | Independent native forks, immutable in-memory checkpoints, canonical launch identity and CPU/MMU and scheduler v1 component codecs | Versioned field codecs for memory, devices, USB, NAND and session metadata. Validate imports before replacing a running session; demonstrate exact continuation across processes and independent forks. |
-| Desktop and Agent | Qt persistent per-preset calculator/developer layouts, debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, native HP-specific skin and responsive workbench. Structured automation, no frontend-specific emulator. |
+| Portable snapshots | Independent native forks, immutable in-memory checkpoints, canonical launch identity and CPU/MMU, scheduler, RAM/DFLPT and RTC v1 component codecs | Versioned field codecs for remaining devices, USB, NAND and session metadata. Validate imports before replacing a running session; demonstrate exact continuation across processes and independent forks. |
+| Desktop and Agent | Qt persistent per-preset calculator/developer layouts, recent calculator configurations, debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, one built-in HP 39gII panel and responsive workbench. Structured automation, no frontend-specific emulator. |
 | Guest storage | Stock HID catalog, exact Program read/export and verified new Program import via independent forks | Expand confirmed object formats and management operations through the guest protocol; verify data across normal OFF/ON and export. |
 | Release | Native core and Qt build/test infrastructure | Windows/Linux packages, localization, reproducible assets and original-firmware desktop acceptance; no proprietary images bundled. |
 
@@ -42,7 +42,7 @@ for that acceptance. CPU slots remain functional rather than cycle-exact.
 | `81e89a9`, `fe73075` | Portable snapshots and running-state forks, shared debugger and Agent protocol. |
 | `1013b25`, `bbd1e33` | Guest-native virtual USB transfers on isolated copies, exact readback. |
 | `efb87cf`, `2197acc`, `3b93e82` | Common debugger for conditions, watchpoints, trace and dockable inspection. |
-| `f5fdf49`, `773e96e`, `86910c8` | Separate LCD, keyboard, resource library and skin/layout definitions; refine native desktop UX. |
+| `f5fdf49`, `773e96e`, `86910c8` | Separate LCD, keyboard and native layout; retain a single built-in HP 39gII panel rather than a generalized skin engine. |
 
 Source-level HP language debugging is subsequent research, not a
 requirement for the general CPU debugger or initial desktop release.
@@ -142,6 +142,28 @@ roundtrip and corrupt-state fallback.
 Clang 18 Release: 298 Python tests and 4 CTests (core, MMU, scheduler,
 Qt). Continue device-state codecs, peripheral clock/request timing,
 and desktop resource management in parallel.
+
+## Parallel RAM/RTC components, UART DMA and recent calculators
+
+RAM/DFLPT and RTC have canonical v1 codecs and an independent SoC
+continuation test for an in-flight RTC copy. Remaining device state,
+interrupt latches, NAND and an integrated baseline-bound snapshot
+container are still required. UART TX/RX now use FIFO-paced requests
+and exact timed loopback data rather than discarding/padding bytes.
+UART receive timeout and physical host serial transport remain open.
+
+The desktop records up to eight recent successful boot configurations
+(image, matching OCROM, optional NAND, profile, format, CHIPID and entry).
+Reopening still runs normal input validation; the settings hold paths
+and options, not firmware contents. Primary-window history persists
+locally; fork windows inherit it but do not overwrite global history.
+
+**Single-model UI decision:** HP 39gII is the sole product family.
+Use a built-in panel, native Qt controls/layout and common key mappings.
+Do not introduce external skin schemas, loaders, catalogs, or a skin
+manager. Keep board identity and firmware configurations independent
+of presentation. The Emu98 resource-management concept remains useful
+for boot configurations and live calculator instances, not skins.
 
 ## First desktop checkpoint
 

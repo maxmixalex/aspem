@@ -60,4 +60,8 @@ struct NativeMachine {
 size_t native_scheduler_state_size(const NativeMachine* m);
 bool native_scheduler_save(const NativeMachine* m, uint8_t* bytes, size_t size);
 bool native_scheduler_load(NativeMachine* m, const uint8_t* bytes, size_t size);
+/* Mutable RAM and default page-table component, excluding ROM and NAND. */
+size_t native_memory_state_size(const NativeMachine* m);
+bool native_memory_save(const NativeMachine* m, uint8_t* bytes, size_t size);
+bool native_memory_load(NativeMachine* m, const uint8_t* bytes, size_t size);
 #endif

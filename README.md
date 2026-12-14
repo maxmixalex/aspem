@@ -76,7 +76,7 @@ virtual USB cable control, and the precise execution-budget contract.
 Masked register conditions and CPU data watchpoints are available. Stock HID
 catalog and Program read/export/import use independent native forks.
 Bounded actual instruction capture is available in Agent and Qt. The native
-CPU/MMU and scheduler state codecs are implemented; portable full-state
+CPU/MMU, scheduler, RAM/DFLPT and RTC state codecs are implemented; portable full-state
 snapshots remain future work.
 
 ## Desktop integration
@@ -85,10 +85,12 @@ Open a virtual calculator in the Qt6 frontend, selecting the owned boot image,
 matching OCROM, NAND hardware/format and CHIPID. The desktop shares the native
 Agent execution policy, with run/pause/step, CPU and memory inspection, PC
 breakpoints, data watchpoints, and virtual USB cable control. See [integration roadmap](docs/ROADMAP.md)
-for the staged Emu98 parity plan. Portable snapshots and HP-specific skins are not yet part of the desktop.
+for the staged Emu98 parity plan. Portable full-machine snapshots remain unfinished. The desktop targets one
+built-in HP 39gII panel, not a multi-model skin engine.
 The object browser and new-Program import use the shared stock HID client.
 Calculator and Developer workbench layouts retain separate dock arrangements
-through QSettings, with a reset-current-layout action.
+through QSettings, with a reset-current-layout action. Recent calculators
+retain successful boot configurations locally (paths and settings only).
 
 In-memory running-state checkpoints are available in the Agent SDK and Qt
 workbench, with repeatable restore and raw LCD SHA-256 observations. See

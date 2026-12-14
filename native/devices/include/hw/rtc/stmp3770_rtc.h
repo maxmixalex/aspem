@@ -58,5 +58,8 @@ struct STMP3770RTCState {
 };
 
 void stmp3770_rtc_power_off(STMP3770RTCState* s);
+size_t stmp3770_rtc_state_size(void);
+bool stmp3770_rtc_save_state(const STMP3770RTCState* s, uint8_t* bytes, size_t size);
+bool stmp3770_rtc_load_state(STMP3770RTCState* s, const uint8_t* bytes, size_t size);
 
 #endif /* STMP3770_RTC_H */

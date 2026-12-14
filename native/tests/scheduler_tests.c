@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "machine_internal.h"
+#include "hw/rtc/stmp3770_rtc.h"
 
 typedef struct {
     uint64_t time[32];
@@ -91,6 +92,73 @@ static void test_soc_scheduler(void) {
     free(other);
     aspem_machine_destroy(a);
     aspem_machine_destroy(b);
+}
+static void test_memory_and_rtc_components(void) {
+    AspemMachineConfig config = {.dram_bytes = 1024 * 1024};
+    NativeMachine* a = aspem_machine_create(&config);
+    NativeMachine* b = aspem_machine_create(&config);
+    check(a && b, "independent machine realization");
+    const uint8_t loop[] = {0xfe, 0xff, 0xff, 0xea};
+    check(aspem_machine_load_sram(a, loop, sizeof(loop), 0) &&
+              aspem_machine_load_sram(b, loop, sizeof(loop), 0),
+          "boot both synthetic machines");
+    check(aspem_machine_write(a, 0x100, 4, 0xaabbccdd), "SRAM fixture");
+    a->dram[987654] = 0xc3;
+    a->dflpt_mpte[3] ^= 0x20;
+    check(aspem_machine_write(a, 0x8005c008, 4, 0xc0000000), "enable RTC");
+    check(aspem_machine_advance(a, 3000000), "refresh RTC");
+    check(aspem_machine_write(a, 0x8005c070, 4, 0x12345678), "queue RTC write");
+    check(aspem_machine_advance(a, 125000), "partial RTC copy");
+    size_t memsize = native_memory_state_size(a), schedsize = native_scheduler_state_size(a);
+    size_t rtcsize = stmp3770_rtc_state_size();
+    uint8_t *mem = malloc(memsize), *sched = malloc(schedsize), *rtc = malloc(rtcsize);
+    uint8_t* readback = malloc(memsize);
+    check(mem && sched && rtc && readback && rtcsize == 128, "component buffers");
+    check(native_memory_save(a, mem, memsize) && native_scheduler_save(a, sched, schedsize) &&
+              stmp3770_rtc_save_state(STMP3770_RTC(a->rtc), rtc, rtcsize),
+          "save components");
+    check(native_memory_load(b, mem, memsize) &&
+              stmp3770_rtc_load_state(STMP3770_RTC(b->rtc), rtc, rtcsize) &&
+              native_scheduler_load(b, sched, schedsize),
+          "restore into independent SoC");
+    check(native_memory_save(b, readback, memsize) && !memcmp(mem, readback, memsize),
+          "identical SRAM/DRAM/DFLPT bytes");
+    uint32_t value = 0;
+    check(aspem_machine_read(b, 0x100, 4, &value) && value == 0xaabbccdd, "restored physical SRAM");
+    check(b->dram[987654] == 0xc3 && b->dflpt_mpte[3] == a->dflpt_mpte[3],
+          "restored DRAM and default page table");
+    mem[20] ^= 1;
+    check(!native_memory_load(b, mem, memsize), "reject incompatible DRAM size");
+    mem[20] ^= 1;
+    check(native_memory_save(b, readback, memsize) && !memcmp(mem, readback, memsize),
+          "invalid memory component unchanged");
+    check(!native_memory_load(b, mem, memsize - 1), "truncated memory component");
+    rtc[124] = 255;
+    check(!stmp3770_rtc_load_state(STMP3770_RTC(b->rtc), rtc, rtcsize),
+          "reject invalid RTC copy index");
+    rtc[124] = 1;
+    check(stmp3770_rtc_save_state(STMP3770_RTC(b->rtc), readback, rtcsize) &&
+              !memcmp(rtc, readback, rtcsize),
+          "invalid RTC component unchanged");
+    for (unsigned i = 0; i < 2; ++i) {
+        uint64_t delta = i == 0 ? 249999 : 1;
+        check(aspem_machine_advance(a, delta) && aspem_machine_advance(b, delta),
+              "continue partially completed RTC event");
+        check(stmp3770_rtc_save_state(STMP3770_RTC(a->rtc), rtc, rtcsize) &&
+                  stmp3770_rtc_save_state(STMP3770_RTC(b->rtc), readback, rtcsize) &&
+                  !memcmp(rtc, readback, rtcsize),
+              "identical RTC continuation");
+    }
+    check(aspem_machine_read(b, 0x8005c010, 4, &value) && !(value & (2u << 8)),
+          "RTC copy retired on restored deadline");
+    b->dram[987654] = 0;
+    check(a->dram[987654] == 0xc3, "memory remains independent");
+    free(readback);
+    free(rtc);
+    free(sched);
+    free(mem);
+    aspem_machine_destroy(b);
+    aspem_machine_destroy(a);
 }
 int main(void) {
     Fixture a, b;
@@ -185,6 +253,7 @@ int main(void) {
     destroy(&a);
     destroy(&b);
     test_soc_scheduler();
+    test_memory_and_rtc_components();
     puts("PASS: scheduler codec, rational phase, tie ordering, gate and powered-off deadlines");
     return 0;
 }

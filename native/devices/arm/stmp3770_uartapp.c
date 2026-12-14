@@ -305,6 +305,7 @@ static bool uartapp_tx_send_next(STMP3770UARTAppState* s) {
         }
     }
 
+    stmp3770_dma_request_channel(s->dma, s->rx_dma_channel);
     return true;
 }
 
@@ -340,6 +341,7 @@ static void uartapp_tx_baud_cb(void* opaque) {
 
     s->tx_baud_timer_active = false;
     if (uartapp_tx_send_next(s)) {
+        stmp3770_dma_request_channel(s->dma, s->tx_dma_channel);
         uartapp_tx_start_timer(s);
     }
     uartapp_update_irq_full(s);
@@ -356,29 +358,6 @@ static void uartapp_tx_process(STMP3770UARTAppState* s) {
     }
 
     uartapp_tx_start_timer(s);
-    uartapp_update_irq_full(s);
-}
-
-static void uartapp_rx_process(STMP3770UARTAppState* s) {
-    unsigned depth = uartapp_fifo_depth(s);
-
-    if (!s->rx_dma_active) {
-        return;
-    }
-
-    while (s->rx_xfer_count > 0 && s->rx_count < depth) {
-        if (s->ctrl2 & UARTAPP_CTRL2_LBE) {
-            uint8_t byte;
-            if (!uartapp_tx_pop(s, &byte)) {
-                break;
-            }
-            uartapp_rx_push(s, byte);
-        } else {
-            uartapp_rx_push(s, 0xff);
-        }
-    }
-
-    uartapp_rx_dma_complete_check(s);
     uartapp_update_irq_full(s);
 }
 
@@ -407,7 +386,38 @@ static void uartapp_start_rx_dma(STMP3770UARTAppState* s) {
     s->rx_xfer_count = (xfer > s->rx_count) ? (xfer - s->rx_count) : 0;
     s->rx_dma_active = true;
     s->rx_dma_wait4endcmd = false;
-    uartapp_rx_process(s);
+}
+
+/* Request only bytes actually accepted by the UART FIFO. The transmit
+ * count is the remaining on-wire count, including bytes already queued.
+ * RX is fed only by actual incoming/looped-back characters. */
+static bool uartapp_dma_enabled(STMP3770UARTAppState* s, bool receive) {
+    uint32_t required = UARTAPP_CTRL2_UARTEN | (receive ? UARTAPP_CTRL2_RXE | UARTAPP_CTRL2_RXDMAE
+                                                        : UARTAPP_CTRL2_TXE | UARTAPP_CTRL2_TXDMAE);
+    return !(s->ctrl0 & (UARTAPP_CTRL0_SFTRST | UARTAPP_CTRL0_CLKGATE)) &&
+           (s->ctrl2 & required) == required && (s->linectrl & UARTAPP_LINECTRL_FEN);
+}
+
+static size_t uartapp_dma_request(void* opaque, bool to_memory) {
+    STMP3770UARTAppState* s = STMP3770_UARTAPP(opaque);
+    if (!uartapp_dma_enabled(s, to_memory))
+        return 0;
+    if (to_memory)
+        return s->rx_dma_active ? MIN((size_t)s->rx_count, 4u) : 0;
+    if (!s->tx_dma_active || s->tx_xfer_count <= s->tx_count)
+        return 0;
+    return MIN(
+        MIN((size_t)(UARTAPP_FIFO_DEPTH - s->tx_count), (size_t)(s->tx_xfer_count - s->tx_count)),
+        4u);
+}
+
+static void uartapp_update_dma_requests(STMP3770UARTAppState* s) {
+    if ((s->ctrl1 & UARTAPP_CTRL1_RUN) && uartapp_dma_enabled(s, false))
+        uartapp_start_tx_dma(s);
+    if ((s->ctrl0 & UARTAPP_CTRL0_RUN) && uartapp_dma_enabled(s, true))
+        uartapp_start_rx_dma(s);
+    stmp3770_dma_request_channel(s->dma, s->rx_dma_channel);
+    stmp3770_dma_request_channel(s->dma, s->tx_dma_channel);
 }
 
 static void uartapp_dma_complete_tx(STMP3770UARTAppState* s) {
@@ -584,17 +594,22 @@ static void uartapp_write(void* opaque, hwaddr offset, uint64_t value, unsigned 
         uartapp_apply_sct(&s->ctrl0, value, sct, 0xFFFFFFFFU);
         if (s->ctrl0 & UARTAPP_CTRL0_SFTRST) {
             uartapp_reset(DEVICE(s));
+        } else {
+            uartapp_update_dma_requests(s);
         }
         break;
     case UARTAPP_CTRL1:
         uartapp_apply_sct(&s->ctrl1, value, sct, UARTAPP_CTRL1_RW_MASK);
+        uartapp_update_dma_requests(s);
         break;
     case UARTAPP_CTRL2:
         uartapp_apply_sct(&s->ctrl2, value, sct, UARTAPP_CTRL2_RW_MASK);
+        uartapp_update_dma_requests(s);
         uartapp_update_irq_full(s);
         break;
     case UARTAPP_LINECTRL:
         uartapp_apply_sct(&s->linectrl, value, sct, UARTAPP_LINECTRL_RW_MASK);
+        uartapp_update_dma_requests(s);
         break;
     case UARTAPP_LINECTRL2:
         uartapp_apply_sct(&s->linectrl2, value, sct, UARTAPP_LINECTRL2_RW_MASK);
@@ -659,6 +674,7 @@ static void uartapp_receive(void* opaque, const uint8_t* buf, int size) {
 
     for (i = 0; i < size; i++) {
         uartapp_rx_push(s, buf[i]);
+        stmp3770_dma_request_channel(s->dma, s->rx_dma_channel);
     }
     uartapp_update_irq_full(s);
 }
@@ -708,7 +724,7 @@ static int stmp3770_uartapp_dma_handler(STMP3770DMAState* dma, int channel, STMP
         if (event == STMP3770_DMA_EVENT_PIO) {
             uint32_t* pio = (uint32_t*)buf;
             if (len >= sizeof(uint32_t)) {
-                uartapp_apply_sct(&s->ctrl1, pio[0], 0, UARTAPP_CTRL1_RW_MASK);
+                uartapp_write(s, UARTAPP_CTRL1, pio[0], 4);
             }
             return (int)len;
         }
@@ -734,7 +750,7 @@ static int stmp3770_uartapp_dma_handler(STMP3770DMAState* dma, int channel, STMP
         if (event == STMP3770_DMA_EVENT_PIO) {
             uint32_t* pio = (uint32_t*)buf;
             if (len >= sizeof(uint32_t)) {
-                uartapp_apply_sct(&s->ctrl0, pio[0], 0, 0xFFFFFFFFU);
+                uartapp_write(s, UARTAPP_CTRL0, pio[0], 4);
             }
             return (int)len;
         }
@@ -748,9 +764,6 @@ static int stmp3770_uartapp_dma_handler(STMP3770DMAState* dma, int channel, STMP
             if (s->rx_dma_active) {
                 for (i = 0; i < len; i++) {
                     uint8_t byte;
-                    if (s->rx_count == 0) {
-                        uartapp_rx_process(s);
-                    }
                     if (!uartapp_rx_pop(s, &byte)) {
                         break;
                     }
@@ -787,6 +800,8 @@ void stmp3770_uartapp_set_dma(STMP3770UARTAppState* s, STMP3770DMAState* dma, in
 
     stmp3770_dma_set_channel_handler(dma, tx_channel, stmp3770_uartapp_dma_handler, s);
     stmp3770_dma_set_channel_handler(dma, rx_channel, stmp3770_uartapp_dma_handler, s);
+    stmp3770_dma_set_channel_request(dma, tx_channel, uartapp_dma_request);
+    stmp3770_dma_set_channel_request(dma, rx_channel, uartapp_dma_request);
     stmp3770_dma_set_channel_completion_callback(dma, tx_channel,
                                                  stmp3770_uartapp_tx_dma_completion, s);
     stmp3770_dma_set_channel_completion_callback(dma, rx_channel,

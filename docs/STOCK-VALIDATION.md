@@ -984,3 +984,21 @@ nominal-model time checks based on the existing 24 MHz timing model,
 not measured silicon timing, and do not qualify every APBX clock
 source or every DMA peripheral. No new private firmware acceptance
 is claimed.
+
+## Application UART request-paced DMA (2026-12-14)
+
+STMP3770 data sheet v1.04, section 22.2.3 and Table 927:
+https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+
+UARTAPP uses the same request-driven APBX data phase as I2C. It requests
+one to four actual FIFO bytes, respecting UARTEN, direction enable,
+DMA enable, FIFO enable and the UART local clock state for admission.
+TX refill follows baud events; RX drains received characters rather than
+manufacturing data on an empty FIFO. A still-asserted request can admit
+another bounded burst only while it makes progress. The legacy four-byte
+loopback contract now explicitly enables the DMA/FIFO and ungates UART.
+A timed 39-byte loopback verifies RX buffer preservation while idle,
+intermediate residue, both channel completions and exact readback across
+multiple 16-byte FIFO capacities. This does not implement UART receive
+timeout dummy-data/status semantics or physical serial input transport;
+the preexisting UART timing model is nominal, not cycle accurate.

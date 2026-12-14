@@ -82,3 +82,35 @@ realized SoC test compares the encoded scheduler and RTC callback
 progress after loading the component into an independent fork with
 matching CPU and peripheral states. This qualifies the scheduler
 component, not cross-process full-machine restore.
+
+## RAM / DFLPT component v1
+
+The internal platform API `native_memory_state_size`, `native_memory_save`
+and `native_memory_load` encodes mutable physical backing memory, not ROM
+or NAND. The 64-byte little-endian header contains the eight-byte ASPMEM
+magic, version (1), total size, SRAM size, DRAM size, eight DFLPT MPTE
+words, the DFLPT PTE 2048 word, and a reserved zero word. The header is
+followed by exactly the SRAM bytes and DRAM bytes in physical order.
+Loading requires the destination's realized sizes to match. Size/header
+validation precedes mutation; CPU, ROM, devices and NAND remain separate.
+
+## RTC component v1
+
+The internal RTC state codec is a 128-byte little-endian component:
+eight-byte ASPRTC magic, uint32 version (1), uint32 size, then 28
+uint32 fields in canonical order: six digital control/status/counter
+registers (CTRL, STAT, MILLISECONDS, SECONDS, ALARM, WATCHDOG), PERSISTENT0
+through PERSISTENT5, DEBUG and VERSION, analog seconds and alarm,
+six analog persistent registers, flags, off-millisecond counter,
+millisecond resolution phase, copy-to-shadow bitmap, copy-to-analog
+bitmap, and current copy register index. Flags bits 0..3 are analog
+initialized, power-off, alarm match and active copy direction (shadow).
+Timer deadlines are in the scheduler component; interrupt-controller
+input latches need coordinated device restoration. The RTC loader
+does not fire callbacks.
+
+The component regression realizes two independent machines with matching
+memory sizes. It restores RAM, DFLPT, RTC and scheduler state in the
+second one, rejects malformed headers and invalid RTC indices, and
+compares the continued in-flight RTC copy at its original deadline.
+This is a component continuation test, not full machine restore.

@@ -533,6 +533,88 @@ static void stmp3770_rtc_finalize(Object* obj) {
     ptimer_free(s->seconds_tick);
 }
 
+/* Fixed little-endian RTC component; timer deadlines and IRQ latches
+ * belong to the coordinated scheduler and interrupt-controller sections. */
+#define RTC_STATE_BYTES 128u
+static const uint8_t rtc_magic[8] = {'A', 'S', 'P', 'R', 'T', 'C', 0, 0};
+size_t stmp3770_rtc_state_size(void) {
+    return RTC_STATE_BYTES;
+}
+bool stmp3770_rtc_save_state(const STMP3770RTCState* s, uint8_t* bytes, size_t size) {
+    if (!s || !bytes || size != RTC_STATE_BYTES)
+        return false;
+    memcpy(bytes, rtc_magic, sizeof(rtc_magic));
+    stl_le_p(bytes + 8, 1);
+    stl_le_p(bytes + 12, RTC_STATE_BYTES);
+    uint32_t values[28] = {
+        s->ctrl,
+        s->stat,
+        s->milliseconds,
+        s->seconds,
+        s->alarm,
+        s->watchdog,
+        s->persistent[0],
+        s->persistent[1],
+        s->persistent[2],
+        s->persistent[3],
+        s->persistent[4],
+        s->persistent[5],
+        s->debug,
+        s->version,
+        s->analog_seconds,
+        s->analog_alarm,
+        s->analog_persistent[0],
+        s->analog_persistent[1],
+        s->analog_persistent[2],
+        s->analog_persistent[3],
+        s->analog_persistent[4],
+        s->analog_persistent[5],
+        (s->analog_initialized ? 1u : 0u) | (s->power_off ? 2u : 0u) | (s->alarm_match ? 4u : 0u) |
+            (s->copy_shadow ? 8u : 0u),
+        s->off_msec,
+        s->msec_resolution_phase,
+        s->copy_to_shadow,
+        s->copy_to_analog,
+        s->copy_reg,
+    };
+    for (unsigned i = 0; i < ARRAY_SIZE(values); ++i)
+        stl_le_p(bytes + 16 + 4 * i, values[i]);
+    return true;
+}
+bool stmp3770_rtc_load_state(STMP3770RTCState* s, const uint8_t* bytes, size_t size) {
+    if (!s || !bytes || size != RTC_STATE_BYTES || memcmp(bytes, rtc_magic, sizeof(rtc_magic)) ||
+        ldl_le_p(bytes + 8) != 1 || ldl_le_p(bytes + 12) != RTC_STATE_BYTES)
+        return false;
+    uint32_t v[28];
+    for (unsigned i = 0; i < ARRAY_SIZE(v); ++i)
+        v[i] = ldl_le_p(bytes + 16 + 4 * i);
+    if (v[22] & ~15u || v[23] > 180 || v[24] >= 16 || v[25] > 255 || v[26] > 255 ||
+        v[27] >= RTC_COPY_REG_COUNT || v[13] != 0x02000000)
+        return false;
+    s->ctrl = v[0];
+    s->stat = v[1];
+    s->milliseconds = v[2];
+    s->seconds = v[3];
+    s->alarm = v[4];
+    s->watchdog = v[5];
+    memcpy(s->persistent, v + 6, sizeof(s->persistent));
+    s->debug = v[12];
+    s->version = v[13];
+    s->analog_seconds = v[14];
+    s->analog_alarm = v[15];
+    memcpy(s->analog_persistent, v + 16, sizeof(s->analog_persistent));
+    s->analog_initialized = (v[22] & 1u) != 0;
+    s->power_off = (v[22] & 2u) != 0;
+    s->alarm_match = (v[22] & 4u) != 0;
+    s->copy_shadow = (v[22] & 8u) != 0;
+    s->off_msec = v[23];
+    s->msec_resolution_phase = (uint8_t)v[24];
+    s->copy_to_shadow = (uint8_t)v[25];
+    s->copy_to_analog = (uint8_t)v[26];
+    s->copy_reg = (uint8_t)v[27];
+    return true;
+}
+
 /* In-memory fork: preserve the destination's host connections and callbacks. */
 static bool copy_rtc_state(DeviceState* target, const DeviceState* source) {
     STMP3770RTCState* dst = (STMP3770RTCState*)target;

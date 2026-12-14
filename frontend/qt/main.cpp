@@ -39,6 +39,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
+#include <QVariant>
 #include <array>
 #include <memory>
 #include <optional>
@@ -264,6 +265,8 @@ class Window final : public QMainWindow {
         auto* open = file->addAction("Open calculator...");
         open->setShortcut(QKeySequence::Open);
         connect(open, &QAction::triggered, this, [this] { choose_image(); });
+        recent_menu_ = file->addMenu("Recent calculators");
+        refresh_recent_menu();
         auto* export_action = file->addAction("Export virtual NAND...");
         connect(export_action, &QAction::triggered, this, [this] {
             if (!machine_)
@@ -440,6 +443,7 @@ class Window final : public QMainWindow {
         if (persist_layout_) {
             QSettings settings;
             restore_window_settings(settings);
+            restore_recent(settings);
         } else {
             apply_layout(false);
         }
@@ -507,6 +511,31 @@ class Window final : public QMainWindow {
             file.write(reinterpret_cast<const char*>(program.data()), program.size());
         }
         load(options, false);
+        if (recent_.size() != 1)
+            return false;
+        {
+            QSettings settings(temporary.filePath("recent.ini"), QSettings::IniFormat);
+            remember_calculator(options);
+            if (recent_.size() != 1)
+                return false;
+            save_recent(settings);
+            Window reopened;
+            reopened.restore_recent(settings);
+            if (reopened.recent_ != recent_ || reopened.recent_menu_->actions().isEmpty())
+                return false;
+            reopened.recent_menu_->actions().front()->trigger();
+            reopened.pause();
+            if (!reopened.machine_ || !reopened.controls_ ||
+                reopened.boot_->options().image != options.image ||
+                aspem_machine_slots(reopened.machine_.get()) != 0)
+                return false;
+            auto invalid = recent_.front().toMap();
+            invalid["kind"] = 99;
+            settings.setValue("recent/calculators", QVariantList{invalid, recent_.front()});
+            reopened.restore_recent(settings);
+            if (reopened.recent_ != recent_)
+                return false;
+        }
         if (!machine_ || !controls_ || storage_->isEnabled() || import_program_->isEnabled())
             return false;
         controls_->change_breakpoint(4, true, 0, 0xff, 7);
@@ -658,6 +687,7 @@ class Window final : public QMainWindow {
         if (persist_layout_) {
             QSettings settings;
             save_window_settings(settings);
+            save_recent(settings);
         }
         QMainWindow::closeEvent(event);
     }
@@ -766,6 +796,99 @@ class Window final : public QMainWindow {
         dialog.resize(550, 480);
         dialog.exec();
     }
+    static constexpr qsizetype max_recent = 8;
+    static QVariantMap recent_record(const aspem::LaunchOptions& options) {
+        const auto absolute = [](const std::filesystem::path& path) {
+            return path.empty() ? QString{} : QFileInfo(show_path(path)).absoluteFilePath();
+        };
+        return {{"kind", static_cast<int>(options.kind)},
+                {"image", absolute(options.image)},
+                {"ocrom", absolute(options.ocrom)},
+                {"nand", absolute(options.nand)},
+                {"profile", QString::fromStdString(options.profile)},
+                {"format", QString::fromStdString(options.nand_format)},
+                {"chip", options.chip_id},
+                {"entry", options.entry}};
+    }
+    static std::optional<aspem::LaunchOptions> recent_options(const QVariantMap& record) {
+        bool kind_ok = false, chip_ok = false, entry_ok = false;
+        const auto kind = record.value("kind").toInt(&kind_ok);
+        const auto chip = record.value("chip").toUInt(&chip_ok);
+        const auto entry = record.value("entry").toUInt(&entry_ok);
+        const auto image = record.value("image").toString();
+        const auto profile = record.value("profile").toString();
+        const auto format = record.value("format").toString();
+        if (!kind_ok || !chip_ok || !entry_ok || kind < static_cast<int>(aspem::ImageKind::Sram) ||
+            kind > static_cast<int>(aspem::ImageKind::Nand) || image.isEmpty() ||
+            !QFileInfo(image).isAbsolute() ||
+            (profile != "legacy" && profile != "k9f1g08u0d-cs0" && profile != "h27u1g8f2b-cs0") ||
+            (format != "normalized" && format != "stmp3770-ecc4"))
+            return std::nullopt;
+        aspem::LaunchOptions result;
+        result.kind = static_cast<aspem::ImageKind>(kind);
+        result.image = host_path(image);
+        result.ocrom = host_path(record.value("ocrom").toString());
+        result.nand = host_path(record.value("nand").toString());
+        result.profile = profile.toStdString();
+        result.nand_format = format.toStdString();
+        result.chip_id = chip;
+        result.entry = entry;
+        return result;
+    }
+    void refresh_recent_menu() {
+        recent_menu_->clear();
+        for (const auto& value : recent_) {
+            const auto options = recent_options(value.toMap());
+            if (!options)
+                continue;
+            auto* action = recent_menu_->addAction(QFileInfo(show_path(options->image)).fileName());
+            action->setToolTip(show_path(options->image));
+            connect(action, &QAction::triggered, this, [this, options = *options] {
+                pause();
+                release_keys();
+                guarded([&] { load(options, true); });
+            });
+        }
+        if (!recent_.empty())
+            recent_menu_->addSeparator();
+        auto* clear = recent_menu_->addAction("Clear recent");
+        clear->setEnabled(!recent_.empty());
+        connect(clear, &QAction::triggered, this, [this] {
+            recent_.clear();
+            refresh_recent_menu();
+            if (persist_layout_) {
+                QSettings settings;
+                save_recent(settings);
+            }
+        });
+        recent_menu_->setToolTipsVisible(true);
+    }
+    void restore_recent(QSettings& settings) {
+        recent_.clear();
+        for (const auto& value : settings.value("recent/calculators").toList()) {
+            if (recent_.size() >= max_recent)
+                break;
+            if (recent_options(value.toMap()) && !recent_.contains(value))
+                recent_.append(value);
+        }
+        refresh_recent_menu();
+    }
+    void save_recent(QSettings& settings) const {
+        settings.setValue("recent/calculators", recent_);
+        settings.sync();
+    }
+    void remember_calculator(const aspem::LaunchOptions& options) {
+        const QVariant record(recent_record(options));
+        recent_.removeAll(record);
+        recent_.prepend(record);
+        while (recent_.size() > max_recent)
+            recent_.removeLast();
+        refresh_recent_menu();
+        if (persist_layout_) {
+            QSettings settings;
+            save_recent(settings);
+        }
+    }
     void choose_image() {
         pause();
         release_keys();
@@ -789,6 +912,7 @@ class Window final : public QMainWindow {
         host_keys_.fill(false);
         mouse_keys_.fill(false);
         setWindowTitle("Aspem — " + QFileInfo(show_path(options.image)).fileName());
+        remember_calculator(options);
         refresh_checkpoints();
         if (start)
             timer_.start();
@@ -868,6 +992,8 @@ class Window final : public QMainWindow {
         child->controls_ = std::make_unique<aspem::SessionControls>(
             child->machine_, [window = child.get()] { window->boot_->restart(window->machine_); });
         controls_->fork_into(*child->controls_);
+        child->recent_ = recent_;
+        child->refresh_recent_menu();
         child->layout_states_ = layout_states_;
         child->layout_states_[developer_mode_ ? 1 : 0] = saveState(layout_version);
         child->layout_initialized_ = false;
@@ -1295,7 +1421,8 @@ class Window final : public QMainWindow {
     QAction* checkpoint_create_{};
     QAction* fork_{};
     QAction *storage_{}, *import_program_{};
-    QMenu *checkpoint_restore_{}, *checkpoint_drop_{};
+    QMenu *checkpoint_restore_{}, *checkpoint_drop_{}, *recent_menu_{};
+    QVariantList recent_;
     QTimer timer_;
 };
 } // namespace

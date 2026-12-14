@@ -156,6 +156,8 @@ bool native_scheduler_load(NativeMachine* m, const uint8_t* bytes, size_t size) 
         /* Prevent impossible/overflowing future event times. Preserve
          * past deadlines for powered-down non-always-on clocks. */
         if (timers[index].armed) {
+            if (!v.freq)
+                return false;
             __uint128_t unit = (__uint128_t)1000000000u * v.divisor;
             __uint128_t units = (__uint128_t)(v.count ? v.count : 1) * unit - v.phase;
             __uint128_t delay = (units + v.freq - 1) / v.freq;
