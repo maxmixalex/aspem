@@ -56,10 +56,12 @@ The functional SB loader validates original SB1.1 image integrity under the
 modeled reset configuration and executes bounded guest CALL/JUMP operations.
 It is not a hardware secure-boot implementation. Exact ARM926 cache/MMU corner cases,
 Jazelle, execution of the original mask ROM, arbitrary stock applications,
-ECC8 NAND, USB host-side file transfer, sound/serial host transport, snapshots
-and debugger functionality remain unqualified or unimplemented. Original
-Rev 17818 HOME, power-cycle persistence, physical ECC4 NAND and both cold
-and normal-OS USB enumeration/suspend-resume have been verified against
+ECC8 NAND, arbitrary USB object formats, user-facing USB transfer commands,
+sound/serial host transport, snapshots and debugger functionality remain
+unqualified or unimplemented. Original Rev 17818 HOME, power-cycle
+persistence, physical ECC4 NAND, both cold and normal-OS USB enumeration,
+suspend/resume, sustained HID object transfer and exact 16 KiB Program
+readback after reconnect and power cycle have been verified against
 a private matching NAND/OCROM pair; see
 docs/STOCK-VALIDATION.md for the exact scope. Model instruction time is functional,
 not cycle-accurate. The Qt UI is an initial calculator interface, not the

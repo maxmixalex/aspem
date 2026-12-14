@@ -612,3 +612,37 @@ was again read back exactly. No unbacked OCROM accesses occurred. This
 qualifies reconnect and stock power-cycle persistence for the tested
 short object, not arbitrary long sessions. The new host helper is not
 yet exposed as a general interactive CLI feature.
+
+## Sustained stock USB session qualification (2026-12-14)
+
+The previously observed two-second failure coincided with the first
+14-bit FRINDEX wrap (2.048 virtual seconds). Before the wrap, the stock
+OS serviced USB status normally; afterward USBSTS remained at 0x88
+(SOF and Frame List Rollover), and the next SETUP was not consumed.
+FRI is a host periodic-schedule event, not a device-mode received-frame
+event. The controller now wraps the device frame number without
+asserting FRI. The original host-mode rollover behavior is unchanged.
+The synthetic regression covers both full- and high-speed device
+rollover, interrupt state, and continued SOF reception.
+
+On the same private Rev 17818 NAND/OCROM pair, the repeated-identity
+test that formerly failed at the seventh query completed all 14
+queries. The previously failing 3,008-byte Program transferred in both
+directions with exact source readback and the expected directory count.
+
+A separate 16,384-byte ordinary test Program was uploaded and read
+back exactly. Its reply comprised 267 HID reports, exercising the
+continuation sequence wrap. The same object was then read back exactly
+after 30 seconds of connected idle, after detach/reconnect and a fresh
+application handshake, and after stock OFF/ON followed by reconnection.
+All these stages completed in one virtual board lifecycle. Original
+NAND/OCROM digests remained unchanged; there were no unbacked OCROM
+accesses. No guest patch, application reply synthesis, or proprietary
+input publication was used.
+
+The known sustained-session blocker is resolved for this original-OS
+workflow. The native peripheral baseline is ready for interactive CLI
+integration; this evidence does not claim arbitrary object formats,
+unlimited object length, physical USB timing, or calculator-to-calculator
+host-mode support. The user-facing object-transfer CLI remains to be
+implemented.

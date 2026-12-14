@@ -87,6 +87,46 @@ static void test_usb_control_write_pacing() {
     } catch (const std::runtime_error&) {
     }
 }
+static void test_usb_device_frame_rollover() {
+    for (bool high_speed : {false, true}) {
+        std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> machine(
+            aspem_machine_create(nullptr), &aspem_machine_destroy);
+        check(machine != nullptr, "USB frame fixture machine");
+        auto* m = machine.get();
+        constexpr uint32_t usb = 0x80080000;
+        const auto wr = [&](uint32_t offset, uint32_t value) {
+            check(aspem_machine_write(m, usb + offset, 4, value), "USB frame register write");
+        };
+        const auto rd = [&](uint32_t offset) {
+            uint32_t value = 0;
+            check(aspem_machine_read(m, usb + offset, 4, &value), "USB frame register read");
+            return value;
+        };
+        check(aspem_machine_set_usb_connected(m, true), "attach USB frame fixture");
+        wr(0x140, 2);
+        wr(0x1a8, 2);
+        wr(0x140, 1);
+        check(aspem_machine_usb_reset(m, true, high_speed) == ASPEM_USB_OK &&
+                  aspem_machine_usb_reset(m, false, high_speed) == ASPEM_USB_OK,
+              "reset USB frame fixture");
+        wr(0x144, 0xffffffff);
+        wr(0x148, 8); // FRI alone must not assert an interrupt in device mode.
+        const uint64_t period = high_speed ? 125000 : 1000000;
+        check(aspem_machine_advance(m, 2048000000 - period), "advance to last USB frame");
+        check(rd(0x14c) == (high_speed ? 0x3fff : 0x3ff8), "last frame before wrap");
+        wr(0x144, 0xffffffff);
+        check(aspem_machine_advance(m, period), "advance through USB frame rollover");
+        check(rd(0x14c) == 0 && rd(0x144) == 0x80,
+              "device rollover reports SOF, not host frame-list rollover");
+        uint32_t raw = 0;
+        check(aspem_machine_read(m, 0x80000040, 4, &raw) && !(raw & (1U << 11)),
+              "device rollover does not assert frame-list IRQ");
+        wr(0x144, 0xffffffff);
+        check(aspem_machine_advance(m, period) && rd(0x14c) == (high_speed ? 1U : 8U) &&
+                  rd(0x144) == 0x80,
+              "device frame reception continues after rollover");
+    }
+}
 static void test_ocrom_backing() {
     std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> m(aspem_machine_create(nullptr),
                                                                       &aspem_machine_destroy);
@@ -730,6 +770,7 @@ int main() {
     test_usb_host(machine.get());
     machine.reset();
     test_usb_control_write_pacing();
+    test_usb_device_frame_rollover();
     test_ocrom_backing();
     test_ecc4_codec();
     test_physical_nand();

@@ -837,7 +837,9 @@ static void usb_frindex_tick(void* opaque) {
     uint32_t next = (s->frindex + increment) & FRINDEX_MASK;
     int64_t t0 = EMU_PROF_TIME_START();
 
-    if (next < s->frindex) {
+    /* Frame List Rollover belongs to the host periodic schedule. A
+     * device still wraps its received frame number, but has no frame list. */
+    if (usb_host_mode(s) && next < s->frindex) {
         s->usbsts |= USBSTS_FRI;
     }
     s->frindex = next;
