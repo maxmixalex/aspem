@@ -1154,8 +1154,9 @@ static void test_usb_host(AspemMachine* m) {
           "short OUT transfer");
     check(rd(buffer) == 0x4433aa99 && rd(rx + 4) == 0x00028000,
           "short OUT preserves tail and reports remaining bytes");
-    check(!(rd(usb + 0x1b8) & 2) && rd(tx_next + 4) == 0x00048080,
-          "short OUT leaves subsequent descriptor untouched");
+    check((rd(usb + 0x1b8) & 2) && rd(tx_next + 4) == 0x00048080 && rd(qh + 2 * 64 + 4) == tx_next,
+          "short OUT leaves next original dTD untouched but fetches it");
+    wr(usb + 0x1b4, 2);
     wr(usb + 0x178, 0xffffffff);
     wr(usb + 0x17c, 2);
     check(aspem_machine_usb_out(m, 7, 1, short_out.data(), short_out.size(), &actual) ==
@@ -1221,7 +1222,227 @@ static void test_usb_host(AspemMachine* m) {
     check((rd(usb + 0x1a4) & 0x1f00) == 0x1100, "B-session end on detach");
 }
 
+static void test_usb_packets() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine a(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(a), "USB packet fixture");
+    constexpr uint32_t usb = 0x80080000, qh = 0x10000;
+    constexpr uint32_t rxqh = qh + 128, txqh = qh + 192;
+    constexpr uint32_t rx = 0x12000, next = 0x12020, tx = 0x12040;
+    constexpr uint32_t page0 = 0x13fe0, page1 = 0x17000, ep_in = 1u << 17;
+    auto wr = [](AspemMachine* m, uint32_t addr, uint32_t value, unsigned width = 4) {
+        check(aspem_machine_write(m, addr, width, value), "USB packet fixture write");
+    };
+    auto rd = [](AspemMachine* m, uint32_t addr, unsigned width = 4) {
+        uint32_t value = 0;
+        check(aspem_machine_read(m, addr, width, &value), "USB packet fixture read");
+        return value;
+    };
+    auto* m = a.get();
+    check(aspem_machine_set_usb_connected(m, true), "USB packet host connected");
+    wr(m, usb + 0x140, 2);
+    wr(m, usb + 0x1a8, 2);
+    wr(m, usb + 0x140, 1);
+    check(aspem_machine_usb_reset(m, true, false) == ASPEM_USB_OK &&
+              aspem_machine_usb_reset(m, false, false) == ASPEM_USB_OK,
+          "USB packet reset");
+    wr(m, usb + 0x158, qh);
+    wr(m, usb + 0x1c4, 0x00880088);
+    wr(m, usb + 0x148, 3);
+    wr(m, usb + 0x144, 0xffffffff);
+    auto descriptor = [&](uint32_t addr, uint32_t link, uint32_t size, uint32_t ptr) {
+        wr(m, addr, link);
+        wr(m, addr + 4, (size << 16) | 0x8080);
+        wr(m, addr + 8, ptr);
+        wr(m, addr + 12, page1);
+        wr(m, addr + 28, 0xabadcafe);
+    };
+    wr(m, rxqh, 64u << 16);
+    wr(m, rxqh + 0x24, 0x12345678);
+    wr(m, rxqh + 8, rx);
+    descriptor(rx, 1, 160, page0);
+    descriptor(next, 1, 16, 0x18000);
+    for (unsigned i = 0; i < 192; ++i)
+        wr(m, i < 32 ? page0 + i : page1 + i - 32, 0xcc, 1);
+    wr(m, usb + 0x1b0, 2);
+    check(rd(m, rxqh + 0x24) == 0x12345678, "prime leaves reserved dQH word untouched");
+    std::array<uint8_t, 64> packet{};
+    for (unsigned i = 0; i < packet.size(); ++i)
+        packet[i] = static_cast<uint8_t>(i + 1);
+    size_t actual = 0;
+    check(aspem_machine_usb_packet_out(m, 0, 1, packet.data(), packet.size(), &actual) ==
+                  ASPEM_USB_OK &&
+              actual == 64,
+          "full OUT packet accepted");
+    check(rd(m, rx + 4) == 0x00a08080 && rd(m, rxqh + 12) == 0x00608080 &&
+              (rd(m, usb + 0x1b8) & 2) && !(rd(m, usb + 0x1bc) & 2),
+          "full packet retains descriptor ownership and remaining count");
+    for (unsigned i = 0; i < 64; ++i)
+        check(rd(m, i < 32 ? page0 + i : page1 + i - 32, 1) == packet[i],
+              "OUT packet crosses noncontiguous page pointers");
+    check(rd(m, page1 + 32, 1) == 0xcc, "unreceived suffix unchanged");
+    wr(m, rx, next); // append while the original descriptor is in progress
+    wr(m, usb + 0x1b0, 2);
+    check(rd(m, rxqh + 4) == rx && rd(m, rxqh + 12) == 0x00608080,
+          "duplicate PRIME cannot replace active overlay");
+    check(aspem_machine_usb_idle(m, true) == ASPEM_USB_OK && aspem_machine_advance(m, 3000000),
+          "suspend with partial OUT");
+    check(aspem_machine_usb_packet_out(m, 0, 1, packet.data(), 1, &actual) == ASPEM_USB_NAK &&
+              actual == 0 && rd(m, rxqh + 12) == 0x00608080,
+          "suspend preserves progress");
+    Machine b(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(b), "fork suspended partial OUT");
+    for (unsigned branch = 0; branch < 2; ++branch) {
+        AspemMachine* target = branch ? b.get() : m;
+        check(aspem_machine_usb_idle(target, false) == ASPEM_USB_OK, "resume USB");
+        check(aspem_machine_advance(target, 20000000), "USB resume interval");
+        std::array<uint8_t, 7> short_packet{};
+        short_packet.fill(branch ? 0x77 : 0x55);
+        check(aspem_machine_usb_packet_out(target, 0, 1, short_packet.data(), short_packet.size(),
+                                           &actual) == ASPEM_USB_OK &&
+                  actual == 7,
+              "short OUT retires active dTD");
+        check(rd(target, rx + 4) == 0x00598000 && rd(target, rx) == next &&
+                  rd(target, rx + 28) == 0xabadcafe && rd(target, rxqh + 4) == next &&
+                  (rd(target, usb + 0x1bc) & 2) && (rd(target, usb + 0x1b8) & 2),
+              "short completion preserves original link and follows appended dTD");
+        for (unsigned i = 32; i < 39; ++i)
+            check(rd(target, page1 + i, 1) == short_packet[0], "restored OUT data offset");
+        check(rd(target, page1 + 39, 1) == 0xcc, "short OUT tail untouched");
+    }
+    check(rd(m, page1 + 32, 1) != rd(b.get(), page1 + 32, 1), "independent packet branches");
+    b.reset();
+    // Flush abandons the active descriptor without pretending it completed.
+    wr(m, usb + 0x1bc, 2);
+    wr(m, usb + 0x1b4, 2);
+    check(!(rd(m, usb + 0x1b8) & 2) && rd(m, next + 4) == 0x00108080 && !(rd(m, usb + 0x1bc) & 2),
+          "flush does not retire dTD");
+    // Exact multiple of MPS: ZLT clear requires a separate ZLP ACK.
+    wr(m, txqh, 64u << 16);
+    wr(m, txqh + 8, tx);
+    descriptor(tx, 1, 128, page0);
+    wr(m, usb + 0x1b0, ep_in);
+    check(aspem_machine_usb_packet_in(m, 0, 1, packet.data(), 63, &actual) ==
+                  ASPEM_USB_BUFFER_SIZE &&
+              rd(m, txqh + 12) == 0x00808080,
+          "undersized host packet buffer preserves progress");
+    check(aspem_machine_usb_packet_in(m, 0, 1, packet.data(), packet.size(), &actual) ==
+                  ASPEM_USB_OK &&
+              actual == 64 && packet[0] == 1 && packet[63] == 64,
+          "first IN packet crosses pages");
+    check(rd(m, tx + 4) == 0x00808080 && rd(m, txqh + 12) == 0x00408080,
+          "partial IN remains active");
+    check(aspem_machine_usb_packet_in(m, 0, 1, packet.data(), packet.size(), &actual) ==
+                  ASPEM_USB_OK &&
+              actual == 64 && packet[0] == 0x55 && packet[6] == 0x55 && packet[7] == 0xcc,
+          "second IN uses saved offset");
+    check(rd(m, txqh + 12) == 0x8080 && (rd(m, usb + 0x1b8) & ep_in) &&
+              !(rd(m, usb + 0x1bc) & ep_in),
+          "pending ZLP not yet complete");
+    check(aspem_machine_usb_packet_in(m, 0, 1, nullptr, 0, &actual) == ASPEM_USB_OK &&
+              actual == 0 && rd(m, tx + 4) == 0x8000 && (rd(m, usb + 0x1bc) & ep_in),
+          "automatic zero-length termination retires descriptor");
+    wr(m, usb + 0x1bc, ep_in);
+    wr(m, txqh, (64u << 16) | (1u << 29));
+    wr(m, txqh + 8, tx);
+    descriptor(tx, 1, 64, page0);
+    wr(m, usb + 0x1b0, ep_in);
+    check(aspem_machine_usb_packet_in(m, 0, 1, packet.data(), packet.size(), &actual) ==
+                  ASPEM_USB_OK &&
+              actual == 64 && !(rd(m, usb + 0x1b8) & ep_in),
+          "ZLT disables automatic ZLP");
+    // Receive exactly a full packet with ZLT enabled and disabled.
+    for (unsigned zlt = 0; zlt < 2; ++zlt) {
+        wr(m, usb + 0x1bc, 2);
+        wr(m, rxqh, (64u << 16) | (zlt << 29));
+        wr(m, rxqh + 8, rx);
+        descriptor(rx, 1, 64, page0);
+        wr(m, usb + 0x1b0, 2);
+        check(aspem_machine_usb_packet_out(m, 0, 1, packet.data(), 64, &actual) == ASPEM_USB_OK &&
+                  actual == 64,
+              "exact OUT maximum packet");
+        if (!zlt) {
+            check(rd(m, rxqh + 12) == 0x8080 && (rd(m, usb + 0x1b8) & 2) &&
+                      !(rd(m, usb + 0x1bc) & 2),
+                  "OUT awaits ZLP");
+            check(aspem_machine_usb_packet_out(m, 0, 1, nullptr, 0, &actual) == ASPEM_USB_OK &&
+                      actual == 0,
+                  "OUT zero-length termination");
+        }
+        check(rd(m, rx + 4) == 0x8000 && !(rd(m, usb + 0x1b8) & 2) && (rd(m, usb + 0x1bc) & 2),
+              "OUT completes with chosen ZLT policy");
+    }
+    // DMA buffer error across a page boundary: 32 bytes succeed before
+    // the invalid page. The original token and overlay show error/residue.
+    wr(m, usb + 0x1bc, 0xffffffff);
+    wr(m, usb + 0x144, 0xffffffff);
+    wr(m, txqh + 8, tx);
+    descriptor(tx, 1, 64, page0);
+    wr(m, tx + 12, 0xdead0000);
+    wr(m, usb + 0x1b0, ep_in);
+    check(aspem_machine_usb_packet_in(m, 0, 1, packet.data(), packet.size(), &actual) ==
+                  ASPEM_USB_ERROR &&
+              actual == 0,
+          "invalid buffer page reports error");
+    check(rd(m, tx + 4) == 0x00208060 && rd(m, txqh + 12) == 0x00208060 &&
+              !(rd(m, usb + 0x1b8) & ep_in) && (rd(m, usb + 0x144) & 2) &&
+              (rd(m, 0x80000040) & (1u << 11)),
+          "dTD halt and buffer-error IRQ");
+    wr(m, usb + 0x144, 2);
+    check(!(rd(m, 0x80000040) & (1u << 11)), "acknowledge buffer error");
+    // Long packet is a guest buffer error, unlike undersized host output
+    // storage. Only bytes within the current dTD are admitted.
+    wr(m, rxqh + 8, rx);
+    descriptor(rx, 1, 5, 0x18000);
+    wr(m, 0x18004, 0xcccccccc);
+    wr(m, usb + 0x1b0, 2);
+    check(aspem_machine_usb_packet_out(m, 0, 1, packet.data(), 8, &actual) == ASPEM_USB_ERROR &&
+              actual == 0 && rd(m, rx + 4) == 0x8060 && rd(m, 0x18005, 1) == 0xcc &&
+              !(rd(m, usb + 0x1b8) & 2),
+          "long OUT faults without overwriting suffix");
+    // PHY clock disable prevents packet acceptance while preserving
+    // the currently primed dTD. A fresh SETUP aborts an old EP0 transfer.
+    wr(m, usb + 0x144, 0xffffffff);
+    wr(m, usb + 0x1bc, 0xffffffff);
+    wr(m, qh, (64u << 16) | (1u << 29));
+    wr(m, qh + 8, rx);
+    descriptor(rx, 1, 128, page0);
+    wr(m, usb + 0x1b0, 1);
+    check(aspem_machine_usb_packet_out(m, 0, 0, packet.data(), 64, &actual) == ASPEM_USB_OK &&
+              actual == 64,
+          "partial EP0 OUT");
+    wr(m, usb + 0x184, 1u << 23);
+    check(aspem_machine_usb_packet_out(m, 0, 0, packet.data(), 64, &actual) == ASPEM_USB_NAK &&
+              rd(m, qh + 12) == 0x00408080,
+          "PHCD stops packet traffic without discarding progress");
+    wr(m, usb + 0x184, 0);
+    wr(m, usb + 0x154, (7u << 25) | (1u << 24));
+    const std::array<uint8_t, 8> setup{0x80, 6, 0, 1, 0, 0, 18, 0};
+    check(aspem_machine_usb_setup(m, 0, setup.data()) == ASPEM_USB_OK &&
+              !(rd(m, usb + 0x1b8) & 1) && rd(m, usb + 0x154) == 0 && rd(m, usb + 0x1ac) == 1,
+          "new SETUP aborts EP0 and staged address");
+    check(rd(m, rx + 4) == 0x00808080 && !(rd(m, usb + 0x1bc) & 1),
+          "SETUP does not invent old dTD completion");
+    wr(m, usb + 0x1ac, 1);
+    // Reset mid-transfer invalidates progress and all old endpoint claims.
+    wr(m, usb + 0x144, 0xffffffff);
+    wr(m, rxqh + 8, rx);
+    descriptor(rx, 1, 128, page0);
+    wr(m, usb + 0x1b0, 2);
+    check(aspem_machine_usb_packet_out(m, 0, 1, packet.data(), 64, &actual) == ASPEM_USB_OK,
+          "start a new partial transfer");
+    check(aspem_machine_usb_reset(m, true, false) == ASPEM_USB_OK && !(rd(m, usb + 0x1b8) & 2) &&
+              rd(m, usb + 0x1bc) == 0 && aspem_machine_usb_reset(m, false, false) == ASPEM_USB_OK,
+          "bus reset aborts partial endpoint");
+    wr(m, rxqh + 8, rx);
+    descriptor(rx, 1, 4, 0x18000);
+    wr(m, usb + 0x1b0, 2);
+    check(aspem_machine_usb_packet_out(m, 0, 1, packet.data(), 4, &actual) == ASPEM_USB_OK &&
+              actual == 4 && rd(m, 0x18000, 1) == packet[0],
+          "new descriptor starts at offset zero after bus reset");
+}
 int main() {
+    test_usb_packets();
     std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> machine(
         aspem_machine_create(nullptr), &aspem_machine_destroy);
     check(machine != nullptr, "machine creation");

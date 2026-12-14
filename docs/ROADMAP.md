@@ -1,7 +1,7 @@
 # Aspem integration roadmap
 
-Current integration baseline: Aspem `c91aad2` plus request-paced LCDIF
-and audio DMA and SPDIF drain/underflow semantics (2026-12-14). Historical Emu98 comparison:
+Current integration baseline: Aspem `3374fe5` plus USB packet-level
+dTD progress, retirement and endpoint lifetimes (2026-12-15). Historical Emu98 comparison:
 `fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
@@ -242,6 +242,19 @@ Analog output, upstream clocks, DMA throttle and video FIFO/stream
 timing remain open. Continue USB endpoint and other peripheral
 lifetime details, representative stock validation, and the
 full-machine snapshot container. Desktop scope stays single-model.
+
+## USB packet and endpoint lifetime checkpoint
+
+Native packet IN/OUT supports partial dTDs, noncontiguous buffer pages,
+short packets and bidirectional ZLT, alongside the existing descriptor
+host API. Completion preserves original links/reserved data, recognizes
+appended dTDs, and exposes buffer faults. Reset/flush/SETUP and PHCD
+are exercised, including suspended partial-transfer fork continuation.
+Device USB schema v2 retains the progress. The new API is not exposed
+as a separate desktop feature. Continue USB clock/PHY and descriptor
+overlay fidelity, remaining peripheral completion semantics, and
+representative stock validation. The machine snapshot container
+remains open.
 
 ## First desktop checkpoint
 

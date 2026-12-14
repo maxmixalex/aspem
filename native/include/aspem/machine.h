@@ -161,6 +161,16 @@ AspemUSBResult aspem_machine_usb_in(AspemMachine* machine, unsigned address, uns
 AspemUSBResult aspem_machine_usb_out(AspemMachine* machine, unsigned address, unsigned endpoint,
                                      const uint8_t* data, size_t length, size_t* actual);
 
+/* Explicit one-packet device-mode IN/OUT, honoring dQH max packet size,
+ * short-packet retirement and ZLP termination. Non-isochronous only;
+ * no wire-level timing. */
+AspemUSBResult aspem_machine_usb_packet_in(AspemMachine* machine, unsigned address,
+                                           unsigned endpoint, uint8_t* data, size_t capacity,
+                                           size_t* actual);
+AspemUSBResult aspem_machine_usb_packet_out(AspemMachine* machine, unsigned address,
+                                            unsigned endpoint, const uint8_t* data, size_t length,
+                                            size_t* actual);
+
 /* Raw 12-bit physical battery ADC input; sampled only by guest conversions. */
 bool aspem_machine_set_battery_adc(AspemMachine* machine, unsigned code);
 bool aspem_machine_frame(const AspemMachine* machine, uint8_t* pixels, size_t length);

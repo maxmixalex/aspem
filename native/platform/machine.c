@@ -974,6 +974,28 @@ AspemUSBResult aspem_machine_usb_out(AspemMachine* m, unsigned address, unsigned
                                                   address, endpoint, data, length, actual);
     return complete(m, true) ? result : ASPEM_USB_ERROR;
 }
+AspemUSBResult aspem_machine_usb_packet_in(AspemMachine* m, unsigned address, unsigned endpoint,
+                                           uint8_t* data, size_t capacity, size_t* actual) {
+    if (actual)
+        *actual = 0;
+    if (!m || m->powered_off)
+        return ASPEM_USB_DISCONNECTED;
+    native_enter(m);
+    AspemUSBResult result = stmp3770_usb_host_packet_in(
+        STMP3770_USB(device_at(m, STMP3770_USB_ADDR)), address, endpoint, data, capacity, actual);
+    return complete(m, true) ? result : ASPEM_USB_ERROR;
+}
+AspemUSBResult aspem_machine_usb_packet_out(AspemMachine* m, unsigned address, unsigned endpoint,
+                                            const uint8_t* data, size_t length, size_t* actual) {
+    if (actual)
+        *actual = 0;
+    if (!m || m->powered_off)
+        return ASPEM_USB_DISCONNECTED;
+    native_enter(m);
+    AspemUSBResult result = stmp3770_usb_host_packet_out(
+        STMP3770_USB(device_at(m, STMP3770_USB_ADDR)), address, endpoint, data, length, actual);
+    return complete(m, true) ? result : ASPEM_USB_ERROR;
+}
 bool aspem_machine_set_battery_adc(AspemMachine* m, unsigned code) {
     if (!m || code > 0xfff)
         return false;

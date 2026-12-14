@@ -1162,3 +1162,47 @@ the SPDIF AHB error test uses its legal transmit direction. The DAC
 fork regression compares actual ordered FIFO words after independently
 modifying an unsent source word. No new private stock-firmware or
 physical timing acceptance is claimed.
+
+## USB packet-level device transfer and descriptor lifetime (2026-12-15)
+
+STMP3770 data sheet v1.04, Chapter 9, Tables 314/316:
+https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+Related ARC/ChipIdea device controller queue-head and transfer behavior:
+https://docs.amd.com/r/en-US/ug585-zynq-7000-SoC-TRM/Endpoint-Queue-Head-Descriptor-dQH
+https://docs.amd.com/r/en-US/ug585-zynq-7000-SoC-TRM/Rx-dTD-Completes
+https://docs.amd.com/r/en-US/ug585-zynq-7000-SoC-TRM/dQH.ZLT-0-the-default-value
+
+The existing descriptor-level virtual host API remains available.
+The new native packet_in/packet_out entry points service one
+non-isochronous packet, using dQH maximum packet length. Partial
+transfers retain the active overlay, remaining byte count and
+controller-owned offset across noncontiguous page pointers. The
+original descriptor token is written at retirement. Repeated PRIME
+does not replace a ready overlay. Retirement rereads the original
+next link, allowing software to append a descriptor while the
+current one is active, and does not overwrite the reserved word or
+SETUP buffer. A successful short OUT retires the current descriptor
+and fetches the next active one. Packet-level ZLT=0 waits for the
+additional zero-length packet in both directions after an exact
+full-packet end; ZLT=1 retires without it. The descriptor-level
+host interface abstracts packet boundaries and ZLP.
+
+Guest buffer faults or oversized OUT packets halt the active dTD,
+retain actual remaining bytes, clear ready state and raise USBERR.
+A too-small host-side IN buffer does not consume the guest descriptor.
+Flush, reset and accepted SETUP invalidate affected endpoint progress
+without inventing a successful completion; EP0 SETUP cancels a pending
+address change. Suspend/resume retains in-progress transfers, and
+PORTSC.PHCD prevents packet traffic while gated. USB state schema v2
+stores the active byte offsets, so native fork retains packet progress.
+
+Native regressions exercise cross-page IN/OUT, appended links, duplicate
+PRIME, short packets, IN/OUT ZLT policies, buffer errors, reset, flush,
+EP0 cancellation, PHCD and independent continuation after suspend/fork.
+The packet API is a functional accepted-transaction model, not a wire
+PHY model. It does not implement isochronous scheduling, packet CRC
+retries, bus-speed arbitration, asynchronous prime/flush latency, or
+current-page overlay pointer updates. The related controller's packet
+rules are model assumptions, not measured STMP3770 silicon behavior.
+The existing 328 Python tests and all four CTest targets pass. No fresh
+private original-firmware or physical USB acceptance is claimed.

@@ -227,6 +227,7 @@
 
 /* USBSTS.UI - USB interrupt (transfer complete). */
 #define USBSTS_UI (1U << 0)
+#define USBSTS_UEI (1U << 1)
 
 /* Forward declarations (used by device-mode transfer helpers below). */
 static void usb_update_irq(STMP3770USBState* s);
@@ -271,26 +272,50 @@ static bool usb_dtd_read(hwaddr dtd_addr, uint32_t dtd[8]) {
     return true;
 }
 
-/* Write a dTD (32 bytes) back to guest memory. */
-static bool usb_dtd_write(hwaddr dtd_addr, const uint32_t dtd[8]) {
-    uint32_t le[8];
-    for (int i = 0; i < 8; i++) {
+/* Fetch only the seven architectural dTD words into the dQH overlay.
+ * The guest's reserved word and adjacent SETUP data are not DMA payload. */
+static bool usb_overlay_write(hwaddr addr, const uint32_t dtd[8]) {
+    uint32_t le[7];
+    for (unsigned i = 0; i < ARRAY_SIZE(le); ++i)
         le[i] = cpu_to_le32(dtd[i]);
+    return address_space_write(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED, le,
+                               sizeof(le)) == MEMTX_OK;
+}
+
+static unsigned usb_ep_index(unsigned ep, bool tx) {
+    return ep * 2 + tx;
+}
+static void usb_forget_endpoints(STMP3770USBState* s, uint32_t mask) {
+    s->endptstat &= ~mask;
+    for (unsigned ep = 0; ep < STMP3770_USB_NUM_ENDPOINTS; ++ep) {
+        if (mask & (1u << ep))
+            s->ep_progress[usb_ep_index(ep, false)] = 0;
+        if (mask & (1u << (16 + ep)))
+            s->ep_progress[usb_ep_index(ep, true)] = 0;
     }
-    return address_space_write(&address_space_memory, dtd_addr, MEMTXATTRS_UNSPECIFIED, le,
-                               USB_DTD_SIZE) == MEMTX_OK;
+}
+static uint32_t usb_dtd_remaining(const uint32_t dtd[8]) {
+    return (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
+}
+static bool usb_mem_read32(hwaddr addr, uint32_t* value) {
+    uint32_t le;
+    if (address_space_read(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED, &le, sizeof(le)) !=
+        MEMTX_OK)
+        return false;
+    *value = le32_to_cpu(le);
+    return true;
 }
 
 /* Read a contiguous buffer from guest memory using dTD page pointers. */
-static bool usb_dtd_buffer_read(const uint32_t dtd[8], uint8_t* buf, uint32_t max_len,
-                                uint32_t* transferred) {
+static bool usb_dtd_buffer_read(const uint32_t dtd[8], uint32_t offset, uint8_t* buf,
+                                uint32_t max_len, uint32_t* transferred) {
     uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
     uint32_t to_read = MIN(total, max_len);
     uint32_t page0_addr = dtd[2]; /* page[0] has full address */
     uint32_t done = 0;
 
     while (done < to_read) {
-        uint32_t position = (page0_addr & 0xFFFU) + done;
+        uint32_t position = (page0_addr & 0xFFFU) + offset + done;
         unsigned int page_idx = position / USB_DTD_PAGE_SIZE;
         uint32_t page_offset = position % USB_DTD_PAGE_SIZE;
         uint32_t chunk;
@@ -317,15 +342,15 @@ static bool usb_dtd_buffer_read(const uint32_t dtd[8], uint8_t* buf, uint32_t ma
 }
 
 /* Write a contiguous buffer to guest memory using dTD page pointers. */
-static bool usb_dtd_buffer_write(const uint32_t dtd[8], const uint8_t* buf, uint32_t len,
-                                 uint32_t* transferred) {
+static bool usb_dtd_buffer_write(const uint32_t dtd[8], uint32_t offset, const uint8_t* buf,
+                                 uint32_t len, uint32_t* transferred) {
     uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
     uint32_t to_write = MIN(len, total);
     uint32_t page0_addr = dtd[2];
     uint32_t done = 0;
 
     while (done < to_write) {
-        uint32_t position = (page0_addr & 0xFFFU) + done;
+        uint32_t position = (page0_addr & 0xFFFU) + offset + done;
         unsigned int page_idx = position / USB_DTD_PAGE_SIZE;
         uint32_t page_offset = position % USB_DTD_PAGE_SIZE;
         uint32_t chunk;
@@ -361,61 +386,104 @@ static bool usb_dtd_buffer_write(const uint32_t dtd[8], const uint8_t* buf, uint
  * that original dTD into the overlay and records its address at dQH+4.
  * The updater later reads completion from the ORIGINAL dTD, not the overlay.
  */
+/* A CPU PRIME cannot replace an already-owned active overlay. The
+ * controller may advance to the next active dTD only after retirement. */
 static bool usb_device_prime(STMP3770USBState* s, unsigned ep, bool is_tx) {
     hwaddr qh = usb_dqh_addr(s, ep, is_tx);
-    uint32_t next_le;
-    uint32_t dtd[8];
-    uint32_t bit = 1U << (ep + (is_tx ? 16 : 0));
-
-    if (address_space_read(&address_space_memory, qh + 8, MEMTXATTRS_UNSPECIFIED, &next_le, 4) !=
-        MEMTX_OK) {
+    uint32_t bit = 1u << (ep + (is_tx ? 16 : 0));
+    uint32_t next, dtd[8];
+    if (s->endptstat & bit)
+        return true;
+    if (!usb_mem_read32(qh + 8, &next))
+        goto fault;
+    if (next & DTD_NEXT_TERMINATE)
         return false;
-    }
-    uint32_t next = le32_to_cpu(next_le);
-    if ((next & DTD_NEXT_TERMINATE) || !usb_dtd_read(next & ~0x1FU, dtd) ||
-        !(dtd[1] & DTD_STATUS_ACTIVE)) {
-        s->endptstat &= ~bit;
+    if (!usb_dtd_read(next & ~0x1fu, dtd))
+        goto fault;
+    if (!(dtd[1] & DTD_STATUS_ACTIVE) || (dtd[1] & DTD_STATUS_HALTED))
         return false;
-    }
-    if (!usb_mem_write32(qh + 4, next & ~0x1FU) || !usb_dtd_write(qh + 8, dtd))
-        return false;
+    if (!usb_mem_write32(qh + 4, next & ~0x1fu) || !usb_overlay_write(qh + 8, dtd))
+        goto fault;
+    s->ep_progress[usb_ep_index(ep, is_tx)] = 0;
     s->endptstat |= bit;
     return true;
+
+fault:
+    s->usbsts |= USBSTS_UEI;
+    usb_forget_endpoints(s, bit);
+    usb_update_irq(s);
+    return false;
 }
 
-static bool usb_device_complete(STMP3770USBState* s, unsigned ep, bool is_tx, uint32_t dtd[8],
-                                uint32_t done) {
-    hwaddr qh = usb_dqh_addr(s, ep, is_tx);
-    uint32_t current_le;
-    uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
-    uint32_t bit = 1U << (ep + (is_tx ? 16 : 0));
-
-    if (done > total || address_space_read(&address_space_memory, qh + 4, MEMTXATTRS_UNSPECIFIED,
-                                           &current_le, 4) != MEMTX_OK) {
+/* Transfer offset belongs to the active controller overlay, not to the
+ * guest's original dTD. The original token is retired only at completion
+ * or error. Do not rewrite its next link or reserved/software words. */
+static bool usb_device_advance(STMP3770USBState* s, unsigned ep, bool tx, uint32_t dtd[8],
+                               uint32_t done, bool retire, uint32_t error) {
+    hwaddr qh = usb_dqh_addr(s, ep, tx);
+    unsigned index = usb_ep_index(ep, tx);
+    uint32_t bit = 1u << (ep + (tx ? 16 : 0));
+    uint32_t total = usb_dtd_remaining(dtd);
+    bool status_ack = tx && total == 0 && s->ep_progress[index] == 0;
+    if (done > total || s->ep_progress[index] > 0x7fffu - done)
+        goto fault;
+    uint32_t token = (dtd[1] & ~DTD_TOTAL_BYTES_MASK) | ((total - done) << DTD_TOTAL_BYTES_SHIFT);
+    if (!retire && !error) {
+        if (!usb_mem_write32(qh + 12, token))
+            goto fault;
+        s->ep_progress[index] += done;
+        if (ep == 0 && !tx) {
+            s->device_addr &= ~DEVICEADDR_USBADRA;
+            s->device_addr_staged = 0;
+        }
+        return true;
+    }
+    uint32_t current, next;
+    if (!usb_mem_read32(qh + 4, &current))
+        goto fault;
+    current &= ~0x1fu;
+    token &= ~DTD_STATUS_ACTIVE;
+    if (error)
+        token |= DTD_STATUS_HALTED | error;
+    /* Fetch the original link again: software can append a dTD while
+     * this one is in progress. Preserve all other original words. */
+    if (!usb_mem_read32(current, &next) || !usb_mem_write32(current + 4, token) ||
+        !usb_mem_write32(qh + 12, token))
+        goto fault;
+    usb_forget_endpoints(s, bit);
+    if (error) {
+        s->usbsts |= USBSTS_UEI;
+        usb_update_irq(s);
         return false;
     }
-    /* TOTAL_BYTES is the number of bytes REMAINING after a transfer. */
-    dtd[1] = (dtd[1] & ~(DTD_STATUS_ACTIVE | DTD_TOTAL_BYTES_MASK)) |
-             ((total - done) << DTD_TOTAL_BYTES_SHIFT);
-    if (!usb_dtd_write(le32_to_cpu(current_le) & ~0x1FU, dtd) || !usb_dtd_write(qh + 8, dtd))
-        return false;
+    if (!usb_mem_write32(qh + 8, next))
+        goto fault;
     s->endptcomplete |= bit;
-    s->endptstat &= ~bit;
-    if (ep == 0 && is_tx && total == 0 && (s->device_addr & DEVICEADDR_USBADRA)) {
+    if (ep == 0 && !tx) {
+        s->device_addr &= ~DEVICEADDR_USBADRA;
+        s->device_addr_staged = 0;
+    }
+    if (ep == 0 && status_ack && (s->device_addr & DEVICEADDR_USBADRA)) {
         s->device_addr = s->device_addr_staged;
         s->device_addr_staged = 0;
     }
-    if (dtd[1] & DTD_IOC) {
+    if (token & DTD_IOC)
         s->usbsts |= USBSTS_UI;
-    }
-    /* A completed full descriptor may have another active descriptor queued.
-     * Fetch it into the overlay now; the next host call services that dTD.
-     * A short OUT terminates the current transfer instead of consuming the
-     * remainder of the chain. No unbounded chain walk occurs here. */
-    if (done == total && !(dtd[0] & DTD_NEXT_TERMINATE))
-        usb_device_prime(s, ep, is_tx);
+    if (!(next & DTD_NEXT_TERMINATE))
+        usb_device_prime(s, ep, tx);
     usb_update_irq(s);
     return true;
+
+fault:
+    usb_forget_endpoints(s, bit);
+    s->usbsts |= USBSTS_UEI;
+    usb_update_irq(s);
+    return false;
+}
+
+static bool usb_device_complete(STMP3770USBState* s, unsigned ep, bool tx, uint32_t dtd[8],
+                                uint32_t done) {
+    return usb_device_advance(s, ep, tx, dtd, done, true, 0);
 }
 
 static void usb_device_in_transfer(STMP3770USBState* s, unsigned int ep) {
@@ -432,7 +500,9 @@ static void usb_device_in_transfer(STMP3770USBState* s, unsigned int ep) {
     uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
     buf = g_malloc(MAX(total, 1));
     s->vh_in_status = VH_IN_STATUS_ERROR;
-    if (!usb_dtd_buffer_read(dtd, buf, total, &bytes_transferred)) {
+    if (!usb_dtd_buffer_read(dtd, s->ep_progress[usb_ep_index(ep, true)], buf, total,
+                             &bytes_transferred)) {
+        usb_device_advance(s, ep, true, dtd, bytes_transferred, true, DTD_STATUS_DATA_BUF_ERR);
         goto out;
     }
     /* Optional, non-architectural virtual-host sink; zero preserves the old
@@ -466,7 +536,9 @@ static void usb_device_out_transfer(STMP3770USBState* s, unsigned int ep) {
         buf = g_malloc(len);
         if (address_space_read(&address_space_memory, s->vh_out_addr, MEMTXATTRS_UNSPECIFIED, buf,
                                len) != MEMTX_OK ||
-            !usb_dtd_buffer_write(dtd, buf, len, &bytes_transferred)) {
+            !usb_dtd_buffer_write(dtd, s->ep_progress[usb_ep_index(ep, false)], buf, len,
+                                  &bytes_transferred)) {
+            usb_device_advance(s, ep, false, dtd, bytes_transferred, true, DTD_STATUS_DATA_BUF_ERR);
             return;
         }
     }
@@ -478,6 +550,12 @@ static void usb_device_out_transfer(STMP3770USBState* s, unsigned int ep) {
  * acknowledges ENDPTSETUPSTAT. See IMX23RM Rev. 1, Table 8-80 and 8-82.
  * Each direction is considered separately; bulk/interrupt stalls survive.
  */
+static void usb_abort_control_transfer(STMP3770USBState* s) {
+    s->device_addr &= ~DEVICEADDR_USBADRA;
+    s->device_addr_staged = 0;
+    usb_forget_endpoints(s, 0x00010001U);
+}
+
 static void usb_setup_clear_control_stalls(STMP3770USBState* s, unsigned int ep) {
     if (ep == 0 || !(s->endptctrl[ep] & (3U << 2))) {
         s->endptctrl[ep] &= ~(1U << 0);
@@ -503,6 +581,8 @@ static void usb_device_setup_inject(STMP3770USBState* s, unsigned int ep) {
     if (!usb_mem_write32(qh_addr + 0x28, setup[0]) || !usb_mem_write32(qh_addr + 0x2C, setup[1]))
         return;
 
+    if (ep == 0)
+        usb_abort_control_transfer(s);
     usb_setup_clear_control_stalls(s, ep);
 
     /* Set ENDPTSETUPSTAT for this endpoint. */
@@ -594,8 +674,9 @@ AspemUSBResult stmp3770_usb_host_reset(STMP3770USBState* s, bool asserted, bool 
         s->portsc1 =
             (s->portsc1 & ~(PORTSC1_PE | PORTSC1_PSPD | PORTSC1_HSP)) | PORTSC1_PR | PORTSC1_CCS;
         s->device_addr = s->device_addr_staged = 0;
-        s->endptstat = s->endptprime = 0;
-        s->endptsetupstat = s->endptcomplete = 0;
+        usb_forget_endpoints(s, USBCTRL_ENDPOINT_BITMAP_MASK);
+        s->endptprime = 0;
+        s->endptsetupstat = s->endptcomplete = s->endptnak = 0;
         s->usbsts |= USBSTS_URI;
         usb_update_irq(s);
     } else if (!asserted && s->host_reset_active) {
@@ -617,7 +698,7 @@ static AspemUSBResult usb_host_address(const STMP3770USBState* s, unsigned addre
     if (address > 127)
         return ASPEM_USB_ERROR;
     if (s->host_reset_active || s->host_idle || s->host_resuming || !(s->portsc1 & PORTSC1_PE) ||
-        address != (s->device_addr >> 25))
+        (s->portsc1 & PORTSC1_PHCD) || address != (s->device_addr >> 25))
         return ASPEM_USB_NAK;
     return ASPEM_USB_OK;
 }
@@ -635,9 +716,7 @@ AspemUSBResult stmp3770_usb_host_setup(STMP3770USBState* s, unsigned address,
                             MEMTXATTRS_UNSPECIFIED, setup, 8) != MEMTX_OK)
         return ASPEM_USB_ERROR;
     /* A new control request aborts any previous pending address/transfer. */
-    s->device_addr &= ~DEVICEADDR_USBADRA;
-    s->device_addr_staged = 0;
-    s->endptstat &= ~0x00010001U;
+    usb_abort_control_transfer(s);
     usb_setup_clear_control_stalls(s, 0);
     s->endptsetupstat |= 1U;
     s->usbsts |= USBSTS_UI;
@@ -659,8 +738,12 @@ static AspemUSBResult usb_host_dtd(STMP3770USBState* s, unsigned address, unsign
         return ASPEM_USB_STALL;
     uint32_t bit = 1U << (ep + shift);
     if (s->endptstat & bit) {
-        if (!usb_dtd_read(usb_dqh_addr(s, ep, tx) + 8, dtd))
+        if (!usb_dtd_read(usb_dqh_addr(s, ep, tx) + 8, dtd)) {
+            usb_forget_endpoints(s, bit);
+            s->usbsts |= USBSTS_UEI;
+            usb_update_irq(s);
             return ASPEM_USB_ERROR;
+        }
         if (dtd[1] & DTD_STATUS_ACTIVE)
             return ASPEM_USB_OK;
     }
@@ -684,8 +767,11 @@ AspemUSBResult stmp3770_usb_host_in(STMP3770USBState* s, unsigned address, unsig
     uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
     if (capacity < total)
         return ASPEM_USB_BUFFER_SIZE;
-    if (!usb_dtd_buffer_read(dtd, data, total, &done) ||
-        !usb_device_complete(s, ep, true, dtd, done))
+    if (!usb_dtd_buffer_read(dtd, s->ep_progress[usb_ep_index(ep, true)], data, total, &done)) {
+        usb_device_advance(s, ep, true, dtd, done, true, DTD_STATUS_DATA_BUF_ERR);
+        return ASPEM_USB_ERROR;
+    }
+    if (!usb_device_complete(s, ep, true, dtd, done))
         return ASPEM_USB_ERROR;
     *actual = done;
     return ASPEM_USB_OK;
@@ -703,8 +789,77 @@ AspemUSBResult stmp3770_usb_host_out(STMP3770USBState* s, unsigned address, unsi
     uint32_t total = (dtd[1] & DTD_TOTAL_BYTES_MASK) >> DTD_TOTAL_BYTES_SHIFT;
     if (length > total)
         return ASPEM_USB_BUFFER_SIZE;
-    if (!usb_dtd_buffer_write(dtd, data, (uint32_t)length, &done) ||
-        !usb_device_complete(s, ep, false, dtd, done))
+    if (!usb_dtd_buffer_write(dtd, s->ep_progress[usb_ep_index(ep, false)], data, (uint32_t)length,
+                              &done)) {
+        usb_device_advance(s, ep, false, dtd, done, true, DTD_STATUS_DATA_BUF_ERR);
+        return ASPEM_USB_ERROR;
+    }
+    if (!usb_device_complete(s, ep, false, dtd, done))
+        return ASPEM_USB_ERROR;
+    *actual = done;
+    return ASPEM_USB_OK;
+}
+
+/* Explicit one-packet API for exercising dTD progress. Existing
+ * descriptor-level host clients retain their at-most-one-dTD API. */
+AspemUSBResult stmp3770_usb_host_packet_in(STMP3770USBState* s, unsigned address, unsigned ep,
+                                           uint8_t* data, size_t capacity, size_t* actual) {
+    if (!actual || (!data && capacity))
+        return ASPEM_USB_ERROR;
+    *actual = 0;
+    uint32_t dtd[8], cap, done = 0;
+    AspemUSBResult result = usb_host_dtd(s, address, ep, true, dtd);
+    if (result != ASPEM_USB_OK)
+        return result;
+    if (((s->endptctrl[ep] >> 18) & 3u) == 1u)
+        return ASPEM_USB_ERROR; /* Isochronous scheduling is not modeled. */
+    if (!usb_mem_read32(usb_dqh_addr(s, ep, true), &cap))
+        return ASPEM_USB_ERROR;
+    uint32_t mps = (cap & QH_MAX_PKT_MASK) >> QH_MAX_PKT_SHIFT;
+    if (!mps || mps > 1024)
+        return ASPEM_USB_ERROR;
+    uint32_t total = usb_dtd_remaining(dtd), count = MIN(total, mps);
+    if (capacity < count)
+        return ASPEM_USB_BUFFER_SIZE;
+    if (!usb_dtd_buffer_read(dtd, s->ep_progress[usb_ep_index(ep, true)], data, count, &done)) {
+        usb_device_advance(s, ep, true, dtd, done, true, DTD_STATUS_DATA_BUF_ERR);
+        return ASPEM_USB_ERROR;
+    }
+    /* With ZLT clear a full final packet is followed by a zero-length
+     * packet. Keep the zero-residue active overlay until its ACK. */
+    bool retire = done == total && (done < mps || (cap & QH_ZLT));
+    if (!usb_device_advance(s, ep, true, dtd, done, retire, 0))
+        return ASPEM_USB_ERROR;
+    *actual = done;
+    return ASPEM_USB_OK;
+}
+
+AspemUSBResult stmp3770_usb_host_packet_out(STMP3770USBState* s, unsigned address, unsigned ep,
+                                            const uint8_t* data, size_t length, size_t* actual) {
+    if (!actual || (!data && length))
+        return ASPEM_USB_ERROR;
+    *actual = 0;
+    uint32_t dtd[8], cap, done = 0;
+    AspemUSBResult result = usb_host_dtd(s, address, ep, false, dtd);
+    if (result != ASPEM_USB_OK)
+        return result;
+    if (((s->endptctrl[ep] >> 2) & 3u) == 1u)
+        return ASPEM_USB_ERROR; /* Isochronous scheduling is not modeled. */
+    if (!usb_mem_read32(usb_dqh_addr(s, ep, false), &cap))
+        return ASPEM_USB_ERROR;
+    uint32_t mps = (cap & QH_MAX_PKT_MASK) >> QH_MAX_PKT_SHIFT;
+    if (!mps || mps > 1024)
+        return ASPEM_USB_ERROR;
+    uint32_t total = usb_dtd_remaining(dtd);
+    uint32_t count = (uint32_t)MIN(MIN(length, (size_t)mps), (size_t)total);
+    bool ok =
+        usb_dtd_buffer_write(dtd, s->ep_progress[usb_ep_index(ep, false)], data, count, &done);
+    if (!ok || length > mps || length > total) {
+        usb_device_advance(s, ep, false, dtd, done, true, DTD_STATUS_DATA_BUF_ERR);
+        return ASPEM_USB_ERROR;
+    }
+    bool retire = done < mps || (done == total && (cap & QH_ZLT));
+    if (!usb_device_advance(s, ep, false, dtd, done, retire, 0))
         return ASPEM_USB_ERROR;
     *actual = done;
     return ASPEM_USB_OK;
@@ -791,7 +946,7 @@ void stmp3770_usb_set_host_connected(STMP3770USBState* s, bool connected) {
         s->host_reset_active = false;
         if (!usb_host_mode(s)) {
             s->portsc1 &= ~(PORTSC1_PR | PORTSC1_PE | PORTSC1_CCS | PORTSC1_PSPD | PORTSC1_HSP);
-            s->endptstat = 0;
+            usb_forget_endpoints(s, USBCTRL_ENDPOINT_BITMAP_MASK);
             s->device_addr = s->device_addr_staged = 0;
         }
     }
@@ -950,7 +1105,7 @@ static void usb_controller_reset(STMP3770USBState* s) {
     s->endptsetupstat = 0;
     s->endptprime = 0;
     s->endptflush = 0;
-    s->endptstat = 0;
+    usb_forget_endpoints(s, USBCTRL_ENDPOINT_BITMAP_MASK);
     s->endptcomplete = 0;
     memset(s->endptctrl, 0, sizeof(s->endptctrl));
     s->endptctrl[0] = USBCTRL_ENDPTCTRL0_RESET;
@@ -1372,7 +1527,7 @@ static void usb_write(void* opaque, hwaddr offset, uint64_t value, unsigned size
         break;
     case REG_ENDPTFLUSH:
         s->endptflush = 0;
-        s->endptstat &= ~((uint32_t)value & USBCTRL_ENDPOINT_BITMAP_MASK);
+        usb_forget_endpoints(s, (uint32_t)value & USBCTRL_ENDPOINT_BITMAP_MASK);
         break;
     case REG_ENDPTCOMPLETE:
         s->endptcomplete &= ~((uint32_t)value & USBCTRL_ENDPOINT_BITMAP_MASK);
@@ -1557,6 +1712,7 @@ static const NativeStateField usb_state_fields[] = {
     NS_WORD(STMP3770USBState, endptflush),
     NS_WORD(STMP3770USBState, endptstat),
     NS_WORD(STMP3770USBState, endptcomplete),
+    NS_WORD(STMP3770USBState, ep_progress),
     NS_WORD(STMP3770USBState, endptctrl),
     NS_WORD(STMP3770USBState, gptimer_load),
     NS_WORD(STMP3770USBState, gptimer),
@@ -1576,6 +1732,13 @@ static const NativeStateField usb_state_fields[] = {
 };
 static bool validate_usb_state(const DeviceState* device) {
     const STMP3770USBState* s = (const STMP3770USBState*)device;
+    for (unsigned ep = 0; ep < STMP3770_USB_NUM_ENDPOINTS; ++ep) {
+        for (unsigned tx = 0; tx < 2; ++tx) {
+            uint32_t progress = s->ep_progress[usb_ep_index(ep, tx)];
+            if (progress > 0x7fffu || (progress && !(s->endptstat & (1u << (ep + 16 * tx)))))
+                return false;
+        }
+    }
     return s->otg_candidate_since >= 0 &&
            (s->frindex_period_us == 0 || s->frindex_period_us == 125 ||
             s->frindex_period_us == 1000);
@@ -1593,6 +1756,6 @@ const NativeDeviceType native_type_stmp3770_usb = {
     .copy_state = native_device_copy_fields,
     .state_fields = usb_state_fields,
     .state_field_count = ARRAY_SIZE(usb_state_fields),
-    .state_version = 1,
+    .state_version = 2,
     .validate_state = validate_usb_state,
 };

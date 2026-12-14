@@ -214,3 +214,15 @@ the active FIFO-drain request latch. SPDIF includes its consecutive
 empty-frame counter. These guest fields are shared by fork and state
 encoding; DMA connections remain realized host links. Frame deadlines
 remain in the scheduler. All three schemas are version 2.
+
+## USB component schema v2
+
+The USB state component adds ten uint32 active dTD byte offsets (one
+per realized endpoint direction). The native overlay and original
+descriptors remain in guest RAM. Packet progress is bounded by the
+dTD length field; a nonzero offset requires an active endpoint.
+Reset, flush and accepted EP0 SETUP discard the affected progress;
+suspend preserves it. Restore requires matching memory, device and
+scheduler state. Native fork is tested during a partially received
+packet sequence with the bus suspended. This is not yet an exported
+full-machine snapshot format.

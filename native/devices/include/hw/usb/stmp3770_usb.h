@@ -82,6 +82,7 @@ struct STMP3770USBState {
     uint32_t endptflush;
     uint32_t endptstat;
     uint32_t endptcomplete;
+    uint32_t ep_progress[STMP3770_USB_NUM_ENDPOINTS * 2]; /* Bytes in active dTD. */
     uint32_t endptctrl[STMP3770_USB_MIGRATION_ENDPOINTS];
 
     uint32_t gptimer_load[2];
@@ -112,5 +113,10 @@ AspemUSBResult stmp3770_usb_host_in(STMP3770USBState* s, unsigned address, unsig
                                     uint8_t* data, size_t capacity, size_t* actual);
 AspemUSBResult stmp3770_usb_host_out(STMP3770USBState* s, unsigned address, unsigned endpoint,
                                      const uint8_t* data, size_t length, size_t* actual);
+
+AspemUSBResult stmp3770_usb_host_packet_in(STMP3770USBState* s, unsigned address, unsigned ep,
+                                           uint8_t* data, size_t capacity, size_t* actual);
+AspemUSBResult stmp3770_usb_host_packet_out(STMP3770USBState* s, unsigned address, unsigned ep,
+                                            const uint8_t* data, size_t length, size_t* actual);
 
 #endif /* STMP3770_USB_H */
