@@ -702,6 +702,10 @@ void stmp3770_lradc_set_battery_adc(STMP3770LRADCState* s, uint32_t code) {
     s->battery_adc_code = code;
 }
 
+uint32_t stmp3770_lradc_get_battery_adc(const STMP3770LRADCState* s) {
+    return s->battery_adc_code;
+}
+
 static void native_type_stmp3770_lradc_defaults(DeviceState* dev) {
     ((STMP3770LRADCState*)dev)->battery_adc_code = 0xABC;
 }

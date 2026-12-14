@@ -908,10 +908,13 @@ bool aspem_machine_board_inputs(const AspemMachine* m, AspemBoardInputs* inputs)
         return false;
     const STMP3770LRADCState* adc =
         (const STMP3770LRADCState*)device_at(m, STMP3770_LRADC_ADDR);
-    if (!adc || adc->battery_adc_code > 0xfff)
+    if (!adc)
+        return false;
+    uint32_t battery_adc = stmp3770_lradc_get_battery_adc(adc);
+    if (battery_adc > 0xfff)
         return false;
     const STMP3770PINCTRLState* pins = (const STMP3770PINCTRLState*)m->pinctrl;
-    *inputs = (AspemBoardInputs){{pins->key_state[0], pins->key_state[1]}, adc->battery_adc_code,
+    *inputs = (AspemBoardInputs){{pins->key_state[0], pins->key_state[1]}, battery_adc,
                                  m->usb_connected};
     return true;
 }
