@@ -697,3 +697,41 @@ changing the live status or LCD digest; a 72-byte new Program imported and read
 back exactly, increasing the count to 59. No unbacked OCROM reads occurred and
 both source-image digests remained unchanged. This run verifies immediate
 runtime object readback, not durable save of the newly imported Program.
+
+## PWM compare, pending configuration and XTAL gate (2026-12-14)
+
+The STMP3770 product data sheet v1.04 (2008-03-14), sections 4.8.6 and
+20.2–20.4, describes two compare fields, ordered ACTIVE/PERIOD programming,
+boundary-latched parameters and both the upstream and module clock gates.
+Reference: https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf
+
+The old model ignored the start compare, retained a stale divider after a
+boundary update, missed a pending update when the 16-bit counter wrapped,
+and rounded the /1024 clock rate to integer Hz. It also ignored the
+CLKCTRL XTAL PWM gate. PWM now uses half-crystal ticks (48 MHz) and integer
+intervals, including the MATT half-cycle, so all eight dividers remain exact
+at nominal XTAL frequency. An expiry callback can replace its next interval
+without discarding fractional tick carry. PERIOD stages both registers while
+cycling and commits the latest pair when stopped or at the next boundary;
+ACTIVE alone does not commit. The upstream gate pauses the channel and
+preserves its phase/output independently of the module gate. Forks preserve
+both gate state and pending configuration. The compare window follows the
+chapter 20.2 operational description (start inclusive, end inclusive); the
+ACTIVE bit-field wording differs on equality. No physical edge capture or
+analog backlight/clock-transition qualification is claimed.
+
+Seven directed PWM cases failed on the preceding source and pass on the
+new implementation. The extended contract tests all eight documented divider
+codes, initial XTAL gating, ordered writes, maximum period, MATT exit, and
+nested gates. A native fork taken with a fractional tick and pending divider
+while the XTAL clock is stopped retains exact relative output-edge timing.
+These are synthetic hardware-register tests, not a physical oscilloscope trace.
+
+The same private original Rev 17818 NAND and OCROM booted successfully; a
+read-only stock catalog contained 58 entries and preserved live status/LCD.
+A fresh 74-byte Program imported and exported byte-for-byte, producing 59
+entries. The initial rapid key sequence left a HOME edit expression; a separate
+run with longer per-key intervals visibly completed `2+3=5` at 1,015,172,242
+slots. This confirms functional HOME and immediate Program transfer, not
+physical keyboard timing or newly imported durable storage. Neither original
+image changed, and no unbacked OCROM reads were recorded.

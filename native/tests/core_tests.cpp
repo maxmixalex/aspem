@@ -189,6 +189,41 @@ static void test_timer_phase_fork() {
         check(read(machine, 0x20) & 0x8000, "exact deadline restored across fork");
     }
 }
+static void test_pwm_phase_fork() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "PWM phase fixture creation");
+    const auto write = [](AspemMachine* m, uint32_t address, uint32_t value) {
+        check(aspem_machine_write(m, address, 4, value), "PWM phase register write");
+    };
+    const auto level = [](AspemMachine* m) {
+        uint32_t value = 0;
+        check(aspem_machine_read(m, 0x80018520, 4, &value), "PWM phase pin read");
+        return (value & 1) != 0;
+    };
+    auto* m = original.get();
+    write(m, 0x80018140, 0);
+    write(m, 0x80040058, 1U << 29);
+    write(m, 0x80064008, 0xc0000000);
+    write(m, 0x80064010, 0x00010000);
+    write(m, 0x80064020, 0x004b0003);
+    write(m, 0x80064004, 1);
+    check(aspem_machine_advance(m, 500) && level(m), "PWM partial tick");
+    write(m, 0x80064020, 0x000b0003); // stage a faster divider
+    write(m, 0x80040054, 1U << 29);
+    Machine branch(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(branch), "fork gated PWM with staged divider");
+    check(aspem_machine_advance(branch.get(), 10000) && level(branch.get()),
+          "fork retains gated output");
+    for (auto* machine : {m, branch.get()}) {
+        write(machine, 0x80040058, 1U << 29);
+        check(aspem_machine_advance(machine, 833) && level(machine), "PWM phase before edge");
+        check(aspem_machine_advance(machine, 1) && !level(machine), "PWM exact falling edge");
+        check(aspem_machine_advance(machine, 1333) && level(machine), "PWM staged period boundary");
+        check(aspem_machine_advance(machine, 82) && level(machine), "new divider before edge");
+        check(aspem_machine_advance(machine, 1) && !level(machine), "new divider falling edge");
+    }
+}
 static void test_native_fork() {
     AspemMachineConfig config{};
     config.dram_bytes = 1024 * 1024;
@@ -985,6 +1020,7 @@ int main() {
     test_usb_device_frame_rollover();
     test_native_fork();
     test_timer_phase_fork();
+    test_pwm_phase_fork();
     test_ocrom_backing();
     test_ecc4_codec();
     test_physical_nand();

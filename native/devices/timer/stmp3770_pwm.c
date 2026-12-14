@@ -68,31 +68,28 @@ static uint8_t pwm_state_to_level(uint32_t state) {
 }
 
 static bool pwm_channel_enabled(const STMP3770PWMState* s, unsigned ch) {
-    return !(s->ctrl0 & (CTRL0_SFTRST | CTRL0_CLKGATE)) && (s->ctrl0 & CTRL0_PWM_ENABLE(ch)) &&
+    return !(s->ctrl0 & CTRL0_SFTRST) && (s->ctrl0 & CTRL0_PWM_ENABLE(ch)) &&
            (ch != 2 || !(s->ctrl0 & CTRL0_PWM2_ANA_CTRL_ENABLE) || s->pwm2_analog_enable);
+}
+
+static bool pwm_clock_gated(const STMP3770PWMState* s) {
+    return (s->ctrl0 & CTRL0_CLKGATE) || s->xtal_gated;
 }
 
 static void pwm_update_output(STMP3770PWMState* s, unsigned ch) {
     STMP3770PWMChannel* channel = &s->channel[ch];
-    uint32_t active;
     uint32_t state;
     uint8_t level = STMP3770_PINCTRL_PWM_HI_Z;
 
-    if (pwm_channel_enabled(s, ch) && channel->latched) {
+    if (pwm_channel_enabled(s, ch) && channel->latched && channel->running) {
         if (channel->latched_period & PERIOD_MATT) {
             level = channel->counter & 1;
         } else {
-            /*
-             * ACTIVE register layout (observed in the contract tests):
-             *   bits 31:16 -> active tick count
-             *   bits 15:0  -> inactive tick count
-             * The counter runs from 0 to PERIOD (period+1 ticks).
-             * Output is driven with the active state while the counter is
-             * within the active window (0 .. active, inclusive).
-             */
-            active = channel->latched_active >> 16;
-
-            if (channel->counter <= active) {
+            /* Chapter 20.2: enter the active window at ACTIVE, and
+             * leave after INACTIVE. The period has PERIOD + 1 ticks. */
+            uint32_t active = channel->latched_active & 0xffff;
+            uint32_t inactive = channel->latched_active >> 16;
+            if (channel->counter >= active && channel->counter <= inactive) {
                 state = channel->latched_period >> PERIOD_ACTIVE_STATE_SHIFT;
             } else {
                 state = channel->latched_period >> PERIOD_INACTIVE_STATE_SHIFT;
@@ -109,22 +106,30 @@ static void pwm_update_output(STMP3770PWMState* s, unsigned ch) {
     }
 }
 
-static void pwm_latch_channel(STMP3770PWMState* s, unsigned ch) {
+/* Use half-crystal ticks for both ordinary PWM and MATT. In particular,
+ * /1024 is a rational rate (23437.5 Hz), not an integer-Hz frequency. */
+static uint32_t pwm_tick_interval(uint32_t period) {
+    return period & PERIOD_MATT ? 1 : 2U * pwm_dividers[(period >> PERIOD_CDIV_SHIFT) & 7];
+}
+
+static void pwm_latch_channel(STMP3770PWMState* s, unsigned ch, bool boundary) {
     STMP3770PWMChannel* channel = &s->channel[ch];
-    uint32_t cdiv = (channel->pending_period >> PERIOD_CDIV_SHIFT) & 0x7;
-    uint32_t frequency = channel->pending_period & PERIOD_MATT ? PWM_CLOCK_HZ * 2
-                                                               : PWM_CLOCK_HZ / pwm_dividers[cdiv];
 
     channel->latched_active = channel->pending_active;
     channel->latched_period = channel->pending_period;
     channel->pending = false;
     channel->latched = true;
     channel->counter = 0;
+    uint32_t interval = pwm_tick_interval(channel->latched_period);
 
-    ptimer_transaction_begin(channel->ptimer);
-    ptimer_set_freq(channel->ptimer, frequency);
-    ptimer_set_limit(channel->ptimer, 1, 1);
-    ptimer_transaction_commit(channel->ptimer);
+    if (boundary) {
+        native_ptimer_reload_period(channel->ptimer, interval);
+    } else {
+        ptimer_transaction_begin(channel->ptimer);
+        ptimer_set_freq(channel->ptimer, PWM_CLOCK_HZ * 2);
+        ptimer_set_limit(channel->ptimer, interval, 1);
+        ptimer_transaction_commit(channel->ptimer);
+    }
 }
 
 static void pwm_channel_tick(void* opaque) {
@@ -135,7 +140,8 @@ static void pwm_channel_tick(void* opaque) {
     uint32_t period;
     int64_t t0 = EMU_PROF_TIME_START();
 
-    if (!pwm_channel_enabled(s, ch) || !channel->running || !channel->latched) {
+    if (!pwm_channel_enabled(s, ch) || pwm_clock_gated(s) || !channel->running ||
+        !channel->latched) {
         goto out;
     }
 
@@ -143,21 +149,14 @@ static void pwm_channel_tick(void* opaque) {
         channel->counter ^= 1;
     } else {
         period = channel->latched_period & 0xffff;
-        channel->counter++;
-        if (channel->counter > period) {
+        /* Test before incrementing: the 16-bit counter wraps at 0xffff. */
+        if (channel->counter == period)
             channel->counter = 0;
-            if (channel->pending) {
-                /*
-                 * Commit staged parameters at the period boundary.
-                 * We are inside the ptimer callback, so do not touch the
-                 * ptimer state here; the periodic timer keeps running.
-                 */
-                channel->latched_active = channel->pending_active;
-                channel->latched_period = channel->pending_period;
-                channel->pending = false;
-            }
-        }
+        else
+            channel->counter++;
     }
+    if (channel->counter == 0 && channel->pending)
+        pwm_latch_channel(s, ch, true);
     pwm_update_output(s, ch);
 
 out:
@@ -171,7 +170,7 @@ static void pwm_stop_channel(STMP3770PWMState* s, unsigned ch, bool preserve_pha
     ptimer_transaction_begin(channel->ptimer);
     ptimer_stop(channel->ptimer);
     if (!preserve_phase) {
-        ptimer_set_limit(channel->ptimer, 1, 1);
+        ptimer_set_limit(channel->ptimer, pwm_tick_interval(channel->latched_period), 1);
         channel->counter = 0;
         channel->running = false;
     }
@@ -185,20 +184,17 @@ static void pwm_stop_channel(STMP3770PWMState* s, unsigned ch, bool preserve_pha
 static void pwm_rearm_channel(STMP3770PWMState* s, unsigned ch) {
     STMP3770PWMChannel* channel = &s->channel[ch];
 
-    if (s->ctrl0 & CTRL0_SFTRST) {
+    if (!pwm_channel_enabled(s, ch) || !channel->latched) {
         pwm_stop_channel(s, ch, false);
         return;
     }
-    if (s->ctrl0 & CTRL0_CLKGATE) {
-        if (channel->running) {
+    if (pwm_clock_gated(s)) {
+        if (channel->running)
             pwm_stop_channel(s, ch, true);
-        }
         return;
     }
-    if (!(s->ctrl0 & CTRL0_PWM_ENABLE(ch)) || !channel->latched) {
-        pwm_stop_channel(s, ch, false);
-        return;
-    }
+    if (!channel->running && channel->pending)
+        pwm_latch_channel(s, ch, false);
 
     ptimer_transaction_begin(channel->ptimer);
     ptimer_run(channel->ptimer, 0);
@@ -295,8 +291,8 @@ static void pwm_write(void* opaque, hwaddr offset, uint64_t value, unsigned size
             s->channel[ch].pending_active = s->active[ch];
             s->channel[ch].pending_period = s->period[ch];
             s->channel[ch].pending = true;
-            if (!s->channel[ch].latched) {
-                pwm_latch_channel(s, ch);
+            if (!s->channel[ch].running) {
+                pwm_latch_channel(s, ch, false);
             }
             pwm_rearm_channel(s, ch);
             return;
@@ -382,7 +378,15 @@ void stmp3770_pwm_set_pinctrl(STMP3770PWMState* s, STMP3770PINCTRLState* pinctrl
 
 void stmp3770_pwm_set_pwm2_analog_enable(STMP3770PWMState* s, bool enabled) {
     s->pwm2_analog_enable = enabled;
-    pwm_update_output(s, 2);
+    pwm_rearm_channel(s, 2);
+}
+
+void stmp3770_pwm_set_xtal_gate(void* opaque, bool gated) {
+    STMP3770PWMState* s = opaque;
+    if (s->xtal_gated != gated) {
+        s->xtal_gated = gated;
+        pwm_rearm_all(s);
+    }
 }
 
 void stmp3770_pwm_set_timer(STMP3770PWMState* s, STMP3770TimerState* timer) {
@@ -403,6 +407,7 @@ static bool copy_pwm_state(DeviceState* target, const DeviceState* source) {
     memcpy(dst->duty, src->duty, sizeof(dst->duty));
     memcpy(dst->active, src->active, sizeof(dst->active));
     dst->pwm2_analog_enable = src->pwm2_analog_enable;
+    dst->xtal_gated = src->xtal_gated;
     for (unsigned i = 0; i < STMP3770_PWM_NUM_CHANNELS; ++i) {
         dst->channel[i].latched_active = src->channel[i].latched_active;
         dst->channel[i].latched_period = src->channel[i].latched_period;

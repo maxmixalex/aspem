@@ -126,3 +126,11 @@ from stock OS acceptance and physical observations. Keep checkpoint coverage
 in sync with timing state. The CPU execution slot remains a 20 ns functional
 scheduler unit; it is not an instruction-specific ARM926 hardware cycle model.
 The existing desktop/Agent feature roadmap remains in scope.
+
+PWM now applies both compare fields, commits clock/compare updates at
+period boundaries (including maximum-length periods), and retains exact
+nominal XTAL ratios and gate phase through forks. The CLKCTRL PWM clock gate
+is wired to the device, not merely stored as a register. See the directed
+PWM contracts and stock validation. Other CLKCTRL domain propagation,
+interrupt collector and DMA timing still require targeted review; keep
+silicon measurements separate from manual-derived model tests.

@@ -1,5 +1,5 @@
 import pytest
-from framework.constants import ICOLL_BASE, PWM_BASE, TIMROT_BASE
+from framework.constants import CLKCTRL_BASE, ICOLL_BASE, PWM_BASE, TIMROT_BASE
 
 
 @pytest.mark.asyncio
@@ -42,6 +42,7 @@ async def test_timrot_external_edge_contract(machine):
     await machine.writel(TIMROT_BASE + 0x040, 0x00000181)
     await machine.writel(TIMROT_BASE + 0x050, 1)
 
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
     await machine.writel(PWM_BASE + 0x008, 0xC0000000)
     await machine.writel(PWM_BASE + 0x010, pwm0_active)
     await machine.writel(PWM_BASE + 0x020, pwm0_period)
@@ -69,6 +70,7 @@ async def test_timrot_duty_cycle_contract(machine):
         "TIMROT Timer3 control must decode at its documented 0x80 offset"
     )
 
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
     await machine.writel(PWM_BASE + 0x008, 0xC0000000)
     await machine.writel(PWM_BASE + 0x030, 0x00010000)
     await machine.writel(PWM_BASE + 0x040, 0x000B0003)
@@ -107,6 +109,7 @@ async def test_timrot_rotary_contract(machine):
     pwm_period = 0x000B4E20
 
     await machine.writel(TIMROT_BASE + 0x000, 0x00000C32)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
     await machine.writel(PWM_BASE + 0x008, 0xC0000000)
     await machine.writel(PWM_BASE + 0x030, pwm_active)
     await machine.writel(PWM_BASE + 0x040, pwm_period)
@@ -141,6 +144,7 @@ async def test_timrot_rotary_invalid_transition_contract(machine):
     pwm_period = 0x000B4E20
 
     await machine.writel(TIMROT_BASE + 0x000, 0x00000C32)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
     await machine.writel(PWM_BASE + 0x008, 0xC0000000)
     await machine.writel(PWM_BASE + 0x030, pwm_active)
     await machine.writel(PWM_BASE + 0x040, pwm_period)

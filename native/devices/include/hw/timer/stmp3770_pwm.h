@@ -3,7 +3,7 @@
 /*
  * STMP3770 PWM controller emulation
  *
- * Based on STMP3770 Reference Manual Chapter 19
+ * Based on STMP3770 Reference Manual Chapter 20
  *
  * Copyright (C) 2024
  *
@@ -60,10 +60,12 @@ struct STMP3770PWMState {
     STMP3770PINCTRLState* pinctrl;
     STMP3770TimerState* timer;
     bool pwm2_analog_enable;
+    bool xtal_gated;
 };
 
 void stmp3770_pwm_set_pinctrl(STMP3770PWMState* s, STMP3770PINCTRLState* pinctrl);
 void stmp3770_pwm_set_pwm2_analog_enable(STMP3770PWMState* s, bool enabled);
+void stmp3770_pwm_set_xtal_gate(void* opaque, bool gated);
 void stmp3770_pwm_set_timer(STMP3770PWMState* s, STMP3770TimerState* timer);
 
 #endif /* STMP3770_PWM_H */

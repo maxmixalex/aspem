@@ -361,6 +361,12 @@ void ptimer_set_limit(ptimer_state* p, uint64_t lim, int reload) {
     if (!p->transaction)
         ptimer_schedule(p);
 }
+/* A periodic expiry callback can change the next interval without losing the
+ * fractional input-clock progress beyond the rounded event timestamp. */
+void native_ptimer_reload_period(ptimer_state* p, uint64_t ticks) {
+    g_assert(p->running && !p->timer->armed && !p->transaction && ticks);
+    p->limit = p->count = ticks;
+}
 void ptimer_set_count(ptimer_state* p, uint64_t n) {
     p->count = n;
     p->phase = 0;

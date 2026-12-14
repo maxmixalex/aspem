@@ -394,6 +394,7 @@ static bool wire_machine(NativeMachine* m, const AspemMachineConfig* config) {
     stmp3770_dri_set_dma(STMP3770_DRI(dri), apb, 5);
     stmp3770_pwm_set_pinctrl(STMP3770_PWM(pwm), STMP3770_PINCTRL(pin));
     stmp3770_pwm_set_timer(STMP3770_PWM(pwm), STMP3770_TIMER(timer));
+    stmp3770_clkctrl_set_pwm_gate_callback(c, stmp3770_pwm_set_xtal_gate, pwm);
     stmp3770_lradc_set_pwm(STMP3770_LRADC(lradc), STMP3770_PWM(pwm));
     stmp3770_lradc_set_battery_sink(STMP3770_LRADC(lradc), stmp3770_power_battery_update, power);
     stmp3770_ssp_set_dma(STMP3770_SSP(ssp1), ahb, 1);

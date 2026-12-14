@@ -1,5 +1,5 @@
 import pytest
-from framework.constants import LRADC_BASE, PINCTRL_BASE, PWM_BASE
+from framework.constants import CLKCTRL_BASE, LRADC_BASE, PINCTRL_BASE, PWM_BASE
 
 
 @pytest.mark.asyncio
@@ -65,6 +65,7 @@ async def test_pwm_waveform_contract(machine):
     pwm0_period = 0x004B0003
 
     await machine.writel(PINCTRL_BASE + 0x140, 0)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
     await machine.writel(PWM_BASE + 0x008, 0xC0000000)
     await machine.writel(PWM_BASE + 0x010, 0x00010000)
     await machine.writel(PWM_BASE + 0x020, pwm0_period)
@@ -114,6 +115,7 @@ async def test_pwm_waveform_contract(machine):
 async def test_pwm_matt_contract(machine):
     """PWM MATT contract"""
     await machine.writel(PINCTRL_BASE + 0x140, 0)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
     await machine.writel(PWM_BASE + 0x008, 0xC0000000)
     await machine.writel(PWM_BASE + 0x010, 0xFFFFFFFF)
     await machine.writel(PWM_BASE + 0x020, 0x00800000)
@@ -134,6 +136,7 @@ async def test_pwm_matt_contract(machine):
 async def test_pwm2_analog_enable_contract(machine):
     """PWM2 analog enable contract"""
     await machine.writel(PINCTRL_BASE + 0x140, 0)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
     await machine.writel(PWM_BASE + 0x008, 0xC0000000)
     await machine.writel(PWM_BASE + 0x050, 0xFFFFFFFF)
     await machine.writel(PWM_BASE + 0x060, 0x000F0003)
@@ -154,3 +157,157 @@ async def test_pwm2_analog_enable_contract(machine):
     assert ((await machine.readl(PINCTRL_BASE + 0x520)) & 0x4) != 0, (
         "clearing PWM2_ANA_CTRL_ENABLE must restore ordinary PWM2 behavior"
     )
+
+
+async def configure_pwm0(machine, active, period):
+    await machine.writel(PINCTRL_BASE + 0x140, 0)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
+    await machine.writel(PWM_BASE + 0x008, 0xC0000000)
+    await machine.writel(PWM_BASE + 0x010, active)
+    await machine.writel(PWM_BASE + 0x020, period)
+
+
+async def pwm0_level(machine):
+    return (await machine.readl(PINCTRL_BASE + 0x520)) & 1
+
+
+@pytest.mark.asyncio
+async def test_pwm_active_start_and_inactive_end(machine):
+    """The two compare fields define a window, not simply a duty count."""
+    await configure_pwm0(machine, (4 << 16) | 2, 0x000B0007)
+    await machine.writel(PWM_BASE + 0x004, 1)
+    assert await pwm0_level(machine) == 0
+    await machine.clock_step(83)
+    assert await pwm0_level(machine) == 0
+    await machine.clock_step(1)
+    assert await pwm0_level(machine) == 1
+    await machine.clock_step(124)
+    assert await pwm0_level(machine) == 1
+    await machine.clock_step(1)
+    assert await pwm0_level(machine) == 0
+
+
+@pytest.mark.asyncio
+async def test_pwm_programming_disabled_and_write_order(machine):
+    """PERIOD commits both registers; ACTIVE alone does not change output."""
+    await configure_pwm0(machine, 0, 0x000A0003)
+    await machine.writel(PWM_BASE + 0x010, 0x00030000)
+    await machine.writel(PWM_BASE + 0x020, 0x000B0003)
+    await machine.writel(PWM_BASE + 0x010, 0x00000003)
+    await machine.writel(PWM_BASE + 0x004, 1)
+    assert await pwm0_level(machine) == 1
+    await machine.clock_step(1_000)
+    assert await pwm0_level(machine) == 1
+
+
+@pytest.mark.asyncio
+async def test_pwm_divider_latches_at_period_boundary(machine):
+    """A new divider belongs to the next period, not the current one."""
+    await configure_pwm0(machine, 0x00010000, 0x000B0003)
+    await machine.writel(PWM_BASE + 0x004, 1)
+    await machine.clock_step(42)
+    assert await pwm0_level(machine) == 1
+    await machine.writel(PWM_BASE + 0x020, 0x004B0003)  # /16
+    await machine.clock_step(42)
+    assert await pwm0_level(machine) == 0
+    await machine.clock_step(82)
+    assert await pwm0_level(machine) == 0
+    await machine.clock_step(1)
+    assert await pwm0_level(machine) == 1
+    await machine.clock_step(1_332)
+    assert await pwm0_level(machine) == 1
+    await machine.clock_step(1)
+    assert await pwm0_level(machine) == 0
+
+
+@pytest.mark.asyncio
+async def test_pwm_full_16bit_period_latches(machine):
+    await configure_pwm0(machine, 0, 0x000AFFFF)
+    await machine.writel(PWM_BASE + 0x004, 1)
+    await machine.writel(PWM_BASE + 0x020, 0x000F0003)
+    await machine.clock_step(2_730_666)
+    assert await pwm0_level(machine) == 0
+    await machine.clock_step(1)
+    assert await pwm0_level(machine) == 1
+
+
+@pytest.mark.asyncio
+async def test_pwm_div1024_exact_xtal_ratio(machine):
+    """24 MHz / 1024 is 23437.5 Hz, not 23437 Hz."""
+    await configure_pwm0(machine, 0x00010000, 0x007B0003)
+    await machine.writel(PWM_BASE + 0x004, 1)
+    # Three divided ticks are exactly 128000 ns; four-tick waveform.
+    await machine.clock_step(511_999)
+    assert await pwm0_level(machine) == 0
+    await machine.clock_step(1)
+    assert await pwm0_level(machine) == 1
+
+
+@pytest.mark.asyncio
+async def test_pwm_xtal_gate_preserves_phase(machine):
+    await configure_pwm0(machine, 0x00010000, 0x004B0003)
+    await machine.writel(PWM_BASE + 0x004, 1)
+    await machine.clock_step(500)
+    assert await pwm0_level(machine) == 1
+    await machine.writel(CLKCTRL_BASE + 0x054, 1 << 29)
+    await machine.clock_step(10_000)
+    assert await pwm0_level(machine) == 1
+    # Module gate must remain effective even after the trunk is ungated.
+    await machine.writel(PWM_BASE + 0x004, 1 << 30)
+    await machine.writel(CLKCTRL_BASE + 0x058, 1 << 29)
+    await machine.clock_step(10_000)
+    assert await pwm0_level(machine) == 1
+    await machine.writel(PWM_BASE + 0x008, 1 << 30)
+    await machine.clock_step(833)
+    assert await pwm0_level(machine) == 1
+    await machine.clock_step(1)
+    assert await pwm0_level(machine) == 0
+
+
+@pytest.mark.asyncio
+async def test_pwm_matt_switches_back_to_divided_clock(machine):
+    await configure_pwm0(machine, 0, 0x00800000)
+    await machine.writel(PWM_BASE + 0x004, 1)
+    await machine.clock_step(21)
+    assert await pwm0_level(machine) == 1
+    await machine.writel(PWM_BASE + 0x020, 0x004B0003)
+    await machine.clock_step(21)
+    assert await pwm0_level(machine) == 1
+    await machine.clock_step(666)
+    assert await pwm0_level(machine) == 1
+    await machine.clock_step(1)
+    assert await pwm0_level(machine) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cdiv,divisor", enumerate((1, 2, 4, 8, 16, 64, 256, 1024)))
+async def test_pwm_all_clock_dividers(machine, cdiv, divisor):
+    """Observe both edges of the four-tick period on every documented divider."""
+    await configure_pwm0(machine, 0x00010000, (cdiv << 20) | 0x000B0003)
+    await machine.writel(PWM_BASE + 0x004, 1)
+    previous = 0
+    for count, level in ((2, 0), (4, 1), (6, 0), (8, 1)):
+        edge = (count * divisor * 1_000_000_000 + 24_000_000 - 1) // 24_000_000
+        await machine.clock_step(edge - previous - 1)
+        assert await pwm0_level(machine) == 1 - level
+        await machine.clock_step(1)
+        assert await pwm0_level(machine) == level
+        previous = edge
+
+
+@pytest.mark.asyncio
+async def test_pwm_requires_ungated_xtal_at_start(machine):
+    assert (await machine.readl(CLKCTRL_BASE + 0x050)) & (1 << 29)
+    await machine.writel(PINCTRL_BASE + 0x140, 0)
+    await machine.writel(PWM_BASE + 0x008, 0xC0000000)
+    await machine.writel(PWM_BASE + 0x010, 0x00010000)
+    await machine.writel(PWM_BASE + 0x020, 0x004B0003)
+    await machine.writel(PWM_BASE + 0x004, 1)
+    await machine.clock_step(100_000)
+    assert await pwm0_level(machine) == 0
+    await machine.writel(CLKCTRL_BASE + 0x05C, 1 << 29)
+    assert await pwm0_level(machine) == 1
+    await machine.clock_step(1_333)
+    assert await pwm0_level(machine) == 1
+    await machine.clock_step(1)
+    assert await pwm0_level(machine) == 0
