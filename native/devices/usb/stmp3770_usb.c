@@ -602,6 +602,7 @@ static AspemUSBResult usb_host_ready(const STMP3770USBState* s) {
 /* Upstream idle and resume are timed logical bus events, not wire packets. */
 static void usb_cancel_idle(STMP3770USBState* s) {
     s->host_idle = s->host_resuming = false;
+    s->bus_transition_due = false;
     s->portsc1 &= ~(PORTSC1_SUSP | PORTSC1_FPR);
     ptimer_transaction_begin(s->bus_transition_ptimer);
     ptimer_stop(s->bus_transition_ptimer);
@@ -609,6 +610,7 @@ static void usb_cancel_idle(STMP3770USBState* s) {
 }
 
 static void usb_schedule_bus_transition(STMP3770USBState* s, unsigned delay_us) {
+    s->bus_transition_due = false;
     ptimer_transaction_begin(s->bus_transition_ptimer);
     ptimer_set_limit(s->bus_transition_ptimer, delay_us, 1);
     ptimer_run(s->bus_transition_ptimer, 1);
@@ -617,6 +619,13 @@ static void usb_schedule_bus_transition(STMP3770USBState* s, unsigned delay_us) 
 
 static void usb_bus_transition(void* opaque) {
     STMP3770USBState* s = opaque;
+    /* The upstream bus interval elapses independently of the controller clock.
+     * Only the clocked controller may consume the resulting status event. */
+    if (s->clock_gated) {
+        s->bus_transition_due = true;
+        return;
+    }
+    s->bus_transition_due = false;
     if (usb_host_ready(s) != ASPEM_USB_OK || s->host_reset_active || !(s->portsc1 & PORTSC1_PE)) {
         usb_cancel_idle(s);
     } else if (s->host_resuming) {
@@ -644,11 +653,13 @@ AspemUSBResult stmp3770_usb_host_idle(STMP3770USBState* s, bool idle) {
     if (idle) {
         s->host_idle = true;
         usb_schedule_bus_transition(s, USB_SUSPEND_US);
-    } else if (s->portsc1 & PORTSC1_SUSP) {
+    } else if ((s->portsc1 & PORTSC1_SUSP) || s->bus_transition_due) {
         s->host_idle = false;
         s->host_resuming = true;
-        s->portsc1 |= PORTSC1_FPR;
-        s->usbsts |= USBSTS_PCI;
+        if (!s->clock_gated) {
+            s->portsc1 |= PORTSC1_FPR;
+            s->usbsts |= USBSTS_PCI;
+        }
         stmp3770_usbphy_signal_resume(s->phy);
         usb_schedule_bus_transition(s, USB_RESUME_US);
     } else {
@@ -664,6 +675,15 @@ AspemUSBResult stmp3770_usb_host_reset(STMP3770USBState* s, bool asserted, bool 
         return ASPEM_USB_DISCONNECTED;
     if (asserted && usb_host_ready(s) != ASPEM_USB_OK)
         return ASPEM_USB_NAK;
+    /* The PHY can detect reset during suspend even if USBCTRL cannot.
+     * Record the external level without fabricating a clocked URI event. */
+    if (s->clock_gated && asserted && !s->host_reset_level)
+        stmp3770_usbphy_signal_resume(s->phy);
+    s->host_reset_level = asserted;
+    if (!asserted)
+        s->host_reset_high_speed = high_speed;
+    if (s->clock_gated)
+        return ASPEM_USB_OK;
     if (asserted && !s->host_reset_active) {
         if (s->portsc1 & PORTSC1_SUSP)
             stmp3770_usbphy_signal_resume(s->phy);
@@ -697,8 +717,9 @@ static AspemUSBResult usb_host_address(const STMP3770USBState* s, unsigned addre
         return result;
     if (address > 127)
         return ASPEM_USB_ERROR;
-    if (s->host_reset_active || s->host_idle || s->host_resuming || !(s->portsc1 & PORTSC1_PE) ||
-        (s->portsc1 & PORTSC1_PHCD) || address != (s->device_addr >> 25))
+    if (s->clock_gated || s->host_reset_active || s->host_idle || s->host_resuming ||
+        !(s->portsc1 & PORTSC1_PE) || (s->portsc1 & PORTSC1_PHCD) ||
+        address != (s->device_addr >> 25))
         return ASPEM_USB_NAK;
     return ASPEM_USB_OK;
 }
@@ -876,8 +897,8 @@ static void usb_vh_process_action(STMP3770USBState* s, uint32_t action) {
         return;
     }
 
-    /* Only valid in device mode. */
-    if (usb_host_mode(s)) {
+    /* Only valid in a clocked device controller. */
+    if (s->clock_gated || usb_host_mode(s)) {
         return;
     }
 
@@ -918,7 +939,7 @@ static void usb_update_irq(STMP3770USBState* s) {
  * B-side connector (ID high). Sample the status inputs at the existing
  * 1 ms OTG clock; require at least 1 ms of stable sampled input. */
 static void usb_sample_otg_inputs(STMP3770USBState* s) {
-    if (!s->cable_configured)
+    if (s->clock_gated || !s->cable_configured)
         return;
     uint32_t old = s->otgsc & OTGSC_CABLE_MASK;
     uint32_t power = stmp3770_power_otg_status(s->power);
@@ -943,7 +964,7 @@ void stmp3770_usb_set_host_connected(STMP3770USBState* s, bool connected) {
     if (!connected) {
         if (!usb_host_mode(s))
             usb_cancel_idle(s);
-        s->host_reset_active = false;
+        s->host_reset_active = s->host_reset_level = false;
         if (!usb_host_mode(s)) {
             s->portsc1 &= ~(PORTSC1_PR | PORTSC1_PE | PORTSC1_CCS | PORTSC1_PSPD | PORTSC1_HSP);
             usb_forget_endpoints(s, USBCTRL_ENDPOINT_BITMAP_MASK);
@@ -1039,6 +1060,38 @@ static void usb_otgsc_1ms_tick(void* opaque) {
     EMU_PROF_TIME_END(EMU_PROF_USB_OTG1MS, t0);
 }
 
+void stmp3770_usb_set_clock_gate(void* opaque, bool gated) {
+    STMP3770USBState* s = opaque;
+    if (s->clock_gated == gated)
+        return;
+    s->clock_gated = gated;
+    /* Controller-local counters retain both remaining ticks and fractional
+     * phase. The upstream bus transition timer is an external interval. */
+    const uint32_t rate = gated ? 0 : 1000000;
+    for (unsigned i = 0; i < 2; ++i)
+        ptimer_set_freq(s->gptimer_ptimer[i], rate);
+    ptimer_set_freq(s->port_reset_ptimer, rate);
+    ptimer_set_freq(s->otgsc_1ms_ptimer, rate);
+    ptimer_set_freq(s->frindex_ptimer, rate);
+    if (gated)
+        return;
+
+    /* No comparator sampling took place while gated. Restart debounce. */
+    s->otg_candidate = s->otgsc & OTGSC_CABLE_MASK;
+    s->otg_candidate_since = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    usb_sample_otg_inputs(s);
+    if (s->host_reset_level != s->host_reset_active) {
+        stmp3770_usb_host_reset(s, s->host_reset_level, s->host_reset_high_speed);
+    } else if (s->bus_transition_due) {
+        usb_bus_transition(s);
+    } else if (s->host_resuming) {
+        s->portsc1 |= PORTSC1_FPR;
+        s->usbsts |= USBSTS_PCI;
+    }
+    usb_update_frindex_timer(s);
+    usb_update_irq(s);
+}
+
 static void usb_gptimer_configure(STMP3770USBState* s, unsigned int idx, bool reload) {
     ptimer_state* ptimer = s->gptimer_ptimer[idx];
     uint32_t control = s->gptimer[idx];
@@ -1100,7 +1153,7 @@ static void usb_controller_reset(STMP3770USBState* s) {
     s->otg_candidate_since = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     s->usbmode = 0;
     s->usbmode_written = false;
-    s->host_reset_active = false;
+    s->host_reset_active = s->host_reset_level = s->host_reset_high_speed = false;
     usb_cancel_idle(s);
     s->endptsetupstat = 0;
     s->endptprime = 0;
@@ -1516,6 +1569,8 @@ static void usb_write(void* opaque, hwaddr offset, uint64_t value, unsigned size
         break;
     case REG_ENDPTPRIME:
         s->endptprime = 0;
+        if (s->clock_gated)
+            break;
         for (unsigned ep = 0; ep < STMP3770_USB_NUM_ENDPOINTS; ep++) {
             if (value & (1U << ep)) {
                 usb_device_prime(s, ep, false);
@@ -1728,6 +1783,10 @@ static const NativeStateField usb_state_fields[] = {
     NS_FLAG(STMP3770USBState, host_reset_active),
     NS_FLAG(STMP3770USBState, host_idle),
     NS_FLAG(STMP3770USBState, host_resuming),
+    NS_FLAG(STMP3770USBState, clock_gated),
+    NS_FLAG(STMP3770USBState, bus_transition_due),
+    NS_FLAG(STMP3770USBState, host_reset_level),
+    NS_FLAG(STMP3770USBState, host_reset_high_speed),
     NS_LONG(STMP3770USBState, otg_candidate_since),
 };
 static bool validate_usb_state(const DeviceState* device) {
@@ -1756,6 +1815,6 @@ const NativeDeviceType native_type_stmp3770_usb = {
     .copy_state = native_device_copy_fields,
     .state_fields = usb_state_fields,
     .state_field_count = ARRAY_SIZE(usb_state_fields),
-    .state_version = 2,
+    .state_version = 3,
     .validate_state = validate_usb_state,
 };

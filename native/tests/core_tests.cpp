@@ -101,6 +101,7 @@ static void test_usb_control_write_pacing() {
         check(aspem_machine_read(m, address, 4, &value), "USB fixture read");
         return value;
     };
+    check(aspem_machine_write(m, 0x8001c008, 4, 4), "enable USB controller clock");
     check(aspem_machine_set_usb_connected(m, true), "control fixture attach");
     wr(usb + 0x140, 2);
     wr(usb + 0x1a8, 2);
@@ -634,6 +635,7 @@ static void test_native_fork() {
     check(aspem_machine_run(m, 3), "fork pre-run");
     check(aspem_machine_write(m, 0x40000000, 4, 0xaabbccdd), "fork DRAM write");
     check(aspem_machine_key(m, 64, true), "fork held key");
+    check(aspem_machine_write(m, 0x8001c008, 4, 4), "enable USB controller clock");
     check(aspem_machine_set_usb_connected(m, true), "fork USB attach");
     constexpr uint32_t usb = 0x80080000;
     const auto wr = [&](uint32_t off, uint32_t value) {
@@ -693,6 +695,7 @@ static void test_usb_device_frame_rollover() {
             check(aspem_machine_read(m, usb + offset, 4, &value), "USB frame register read");
             return value;
         };
+        check(aspem_machine_write(m, 0x8001c008, 4, 4), "enable USB controller clock");
         check(aspem_machine_set_usb_connected(m, true), "attach USB frame fixture");
         wr(0x140, 2);
         wr(0x1a8, 2);
@@ -991,6 +994,7 @@ static void test_physical_nand() {
     check(rd(ecc8 + 0x20) == 0xccccffff, "physical erase restores ECC erased state");
 }
 static void test_usb_host(AspemMachine* m) {
+    check(aspem_machine_write(m, 0x8001c008, 4, 4), "enable USB controller clock");
     constexpr uint32_t usb = 0x80080000;
     auto wr = [&](uint32_t addr, uint32_t value) {
         check(aspem_machine_write(m, addr, 4, value), "USB register/memory write");
@@ -1222,6 +1226,90 @@ static void test_usb_host(AspemMachine* m) {
     check((rd(usb + 0x1a4) & 0x1f00) == 0x1100, "B-session end on detach");
 }
 
+static void test_usb_controller_clock_gate() {
+    using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
+    Machine original(aspem_machine_create(nullptr), &aspem_machine_destroy);
+    check(bool(original), "USB clock fixture");
+    auto* m = original.get();
+    constexpr uint32_t dig = 0x8001c000, usb = 0x80080000, phy = 0x8007c000;
+    const auto wr = [](AspemMachine* target, uint32_t address, uint32_t value) {
+        check(aspem_machine_write(target, address, 4, value), "USB clock write");
+    };
+    const auto rd = [](AspemMachine* target, uint32_t address) {
+        uint32_t value = 0;
+        check(aspem_machine_read(target, address, 4, &value), "USB clock read");
+        return value;
+    };
+    check(rd(m, dig) & 4, "USB controller clock gated at reset");
+    wr(m, usb + 0x80, 3);
+    wr(m, usb + 0x84, 0xc0000000);
+    check(aspem_machine_advance(m, 10000) && !(rd(m, usb + 0x144) & 0x1000000),
+          "clock-gated GPTIMER cannot expire");
+    wr(m, dig + 8, 4);
+    check(aspem_machine_advance(m, 1500), "partial GPTIMER clock");
+    wr(m, dig + 4, 4);
+    Machine forked(aspem_machine_fork(m), &aspem_machine_destroy);
+    check(bool(forked), "gated controller fork");
+    for (auto* target : {m, forked.get()}) {
+        check(aspem_machine_advance(target, 5000000) && !(rd(target, usb + 0x144) & 0x1000000),
+              "GPTIMER phase held during gate");
+        wr(target, dig + 8, 4);
+        check(aspem_machine_advance(target, 2499) && !(rd(target, usb + 0x144) & 0x1000000),
+              "GPTIMER deadline not early");
+        check(aspem_machine_advance(target, 1) && (rd(target, usb + 0x144) & 0x1000000),
+              "GPTIMER exact remaining phase after gate and fork");
+    }
+    forked.reset();
+
+    check(aspem_machine_set_usb_connected(m, true), "USB clock host attached");
+    wr(m, phy + 0x38, 0xc0000000);
+    wr(m, phy + 0x34, 1u << 9);
+    wr(m, usb + 0x140, 2);
+    wr(m, usb + 0x1a8, 2);
+    wr(m, usb + 0x140, 1);
+    wr(m, usb + 0x158, 0x10000);
+    check(aspem_machine_usb_reset(m, true, true) == ASPEM_USB_OK &&
+              aspem_machine_usb_reset(m, false, true) == ASPEM_USB_OK,
+          "clock fixture bus reset");
+    wr(m, usb + 0x144, 0xffffffff);
+    check(aspem_machine_advance(m, 25000), "partial microframe");
+    wr(m, dig + 4, 4);
+    const auto frame = rd(m, usb + 0x14c);
+    const std::array<uint8_t, 8> setup{0, 5, 7, 0, 0, 0, 0, 0};
+    check(aspem_machine_usb_setup(m, 0, setup.data()) == ASPEM_USB_NAK,
+          "gated controller cannot receive SETUP");
+    check(aspem_machine_advance(m, 1000000) && rd(m, usb + 0x14c) == frame &&
+              !(rd(m, usb + 0x144) & 0x80),
+          "no frame advancement or SOF while gated");
+    wr(m, dig + 8, 4);
+    check(aspem_machine_advance(m, 99999) && rd(m, usb + 0x14c) == frame, "frame phase not early");
+    check(aspem_machine_advance(m, 1) && rd(m, usb + 0x14c) == frame + 1, "frame phase resumes");
+
+    check(aspem_machine_usb_idle(m, true) == ASPEM_USB_OK && aspem_machine_advance(m, 3000000) &&
+              (rd(m, usb + 0x184) & 0x80),
+          "device suspended before clock gate");
+    wr(m, usb + 0x144, 0xffffffff);
+    wr(m, dig + 4, 4);
+    check(aspem_machine_usb_idle(m, false) == ASPEM_USB_OK && (rd(m, phy + 0x30) & 0x400) &&
+              !(rd(m, usb + 0x144) & 4),
+          "PHY observes resume without clocked PCI");
+    check(aspem_machine_advance(m, 20000000) && (rd(m, usb + 0x184) & 0x80),
+          "external resume interval finishes while controller is gated");
+    wr(m, dig + 8, 4);
+    check(!(rd(m, usb + 0x184) & 0xc0) && (rd(m, usb + 0x144) & 4),
+          "controller consumes completed resume on ungate");
+
+    wr(m, usb + 0x144, 0xffffffff);
+    wr(m, phy + 0x38, 0x400);
+    wr(m, dig + 4, 4);
+    check(aspem_machine_usb_reset(m, true, true) == ASPEM_USB_OK && (rd(m, phy + 0x30) & 0x400) &&
+              !(rd(m, usb + 0x144) & 0x40),
+          "gated bus reset wakes PHY but not controller");
+    wr(m, dig + 8, 4);
+    check(rd(m, usb + 0x144) & 0x40, "controller observes still-asserted reset on ungate");
+    check(aspem_machine_usb_reset(m, false, true) == ASPEM_USB_OK, "complete clocked reset");
+}
+
 static void test_usb_packets() {
     using Machine = std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)>;
     Machine a(aspem_machine_create(nullptr), &aspem_machine_destroy);
@@ -1239,6 +1327,7 @@ static void test_usb_packets() {
         return value;
     };
     auto* m = a.get();
+    check(aspem_machine_write(m, 0x8001c008, 4, 4), "enable USB controller clock");
     check(aspem_machine_set_usb_connected(m, true), "USB packet host connected");
     wr(m, usb + 0x140, 2);
     wr(m, usb + 0x1a8, 2);
@@ -1442,6 +1531,7 @@ static void test_usb_packets() {
           "new descriptor starts at offset zero after bus reset");
 }
 int main() {
+    test_usb_controller_clock_gate();
     test_usb_packets();
     std::unique_ptr<AspemMachine, decltype(&aspem_machine_destroy)> machine(
         aspem_machine_create(nullptr), &aspem_machine_destroy);

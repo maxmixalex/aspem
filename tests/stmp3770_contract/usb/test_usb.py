@@ -1,5 +1,5 @@
 import pytest
-from framework.constants import ICOLL_BASE, USB_BASE, USBPHY_BASE
+from framework.constants import DIGCTL_BASE, ICOLL_BASE, USB_BASE, USBPHY_BASE
 
 
 @pytest.mark.asyncio
@@ -78,6 +78,7 @@ async def test_usb_phy_register_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_capability_register_contract(machine):
     """USBCTRL capability register contract"""
+    await machine.writel(DIGCTL_BASE + 8, 4)
     fixed_registers = [
         [0x000, 0x0042FA05, "ID"],
         [0x004, 0x00000015, "ARC_GENERAL"],
@@ -109,6 +110,7 @@ async def test_usb_capability_register_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_device_control_contract(machine):
     """USBCTRL device control contract"""
+    await machine.writel(DIGCTL_BASE + 8, 4)
     assert await machine.readl(USB_BASE + 0x140) == 0x00080000
     assert await machine.readl(USB_BASE + 0x144) == 0x00000000
     assert await machine.readl(USB_BASE + 0x148) == 0x00000000
@@ -177,6 +179,7 @@ async def test_usb_device_control_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_portsc1_and_otgsc_contract(machine):
     """USBCTRL PORTSC1 and OTGSC contract"""
+    await machine.writel(DIGCTL_BASE + 8, 4)
     portsc1_pe = 0x00000004
     portsc1_pec = 0x00000008
     portsc1_ccs = 0x00000001
@@ -315,6 +318,7 @@ async def test_usb_portsc1_and_otgsc_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_endpoint_register_contract(machine):
     """USBCTRL endpoint register contract"""
+    await machine.writel(DIGCTL_BASE + 8, 4)
     assert await machine.readl(USB_BASE + 0x1C0) == 0x00800080, (
         "USBCTRL ENDPTCTRL0 must reset as the fixed enabled control endpoint"
     )
@@ -378,6 +382,7 @@ async def test_usb_endpoint_register_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_gptimer_contract(machine):
     """USBCTRL GPTIMER contract"""
+    await machine.writel(DIGCTL_BASE + 8, 4)
     await machine.writel(USB_BASE + 0x080, 0x00000001)
     assert await machine.readl(USB_BASE + 0x080) == 0x00000001, (
         "USBCTRL GPTIMER0LD must retain its documented 24-bit load value"
@@ -461,6 +466,7 @@ async def test_usb_gptimer_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_frindex_and_status_contract(machine):
     """USBCTRL FRINDEX and host status contract"""
+    await machine.writel(DIGCTL_BASE + 8, 4)
     usbcmd = USB_BASE + 0x140
     usbsts = USB_BASE + 0x144
     usbintr = USB_BASE + 0x148
@@ -517,6 +523,7 @@ async def test_usb_frindex_and_status_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_addr_sched_and_iaa_contract(machine):
     """USBCTRL addr/sched and IAA contract"""
+    await machine.writel(DIGCTL_BASE + 8, 4)
     usbcmd = USB_BASE + 0x140
     usbsts = USB_BASE + 0x144
     usbmode = USB_BASE + 0x1A8
@@ -588,6 +595,7 @@ async def test_usb_addr_sched_and_iaa_contract(machine):
 @pytest.mark.asyncio
 async def test_usb_device_transfer_contract(machine):
     """USBCTRL device transfer contract"""
+    await machine.writel(DIGCTL_BASE + 8, 4)
     usbcmd = USB_BASE + 0x140
     usbsts = USB_BASE + 0x144
     usbintr = USB_BASE + 0x148

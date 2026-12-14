@@ -2,7 +2,7 @@
 """USB controller SETUP/stall contracts migrated from Aspex."""
 
 import pytest
-from framework.constants import USB_BASE
+from framework.constants import DIGCTL_BASE, USB_BASE
 from framework.machine import QTestMachine
 
 
@@ -21,6 +21,7 @@ async def test_setup_clears_only_control_endpoint_stalls(machine: QTestMachine) 
         await write(0x808, 0x00120000)
         await write(0x800, 0x80000000 | endpoint)
 
+    await machine.writel(DIGCTL_BASE + 8, 4)
     await write(0x1A8, 2)
     await write(0x158, 0x10000)
     await write(0x1C0, stall)

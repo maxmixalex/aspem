@@ -1219,3 +1219,21 @@ admit host data while reset/gated or disabled. The new pause interval
 is part of UARTAPP device schema v2. Tests pause a 3070 ns character
 after 1000 ns and observe the resumed byte only after 2070 ns.
 This is functional byte-level timing, not bit-level signal fidelity.
+
+
+## DIGCTL USB controller clock domain
+
+STMP3770 data sheet v1.04, Table 104 (p. 135) defines USB_CLKGATE as
+reset-gated and specifically distinguishes the PHY wake IRQ from a clocked
+USBCTRL reset indication. The model now routes DIGCTL gate changes to the
+controller, preserves local timer phase, blocks packet admission and
+descriptor priming while gated, and lets upstream reset/resume signal the
+PHY independently. The external bus interval is modeled in virtual time;
+a completed resume status is consumed when the controller clock returns.
+An asserted reset is observed at ungate; a complete pulse missed by the
+gated controller is not retroactively manufactured into URI.
+The existing logical frame timer retains its local phase; this is not a
+physical wire-clock or PLL-lock simulation. Register access remains
+available for functional inspection; gated MMIO bus timing is not modeled.
+Only synthetic hardware contracts are claimed here; private original
+firmware acceptance must be repeated.

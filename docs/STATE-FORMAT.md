@@ -259,3 +259,13 @@ file and never overwrites an existing image. A failed restore does
 not replace a running machine. Session/Qt debugger metadata and
 portable state compatibility across incompatible model revisions
 are not yet supported by this file workflow.
+
+
+## USB component schema v3
+
+USB v3 additionally stores the controller clock gate, pending external
+bus-transition completion, and physical upstream reset level and speed.
+Controller timer rates and remaining fractional phases remain in the
+scheduler component. DIGCTL clock callback wiring is realized host
+topology, not serialized. Older USB component versions cannot be restored
+into this schema.

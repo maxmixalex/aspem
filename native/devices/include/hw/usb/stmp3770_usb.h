@@ -73,6 +73,8 @@ struct STMP3770USBState {
     bool usbmode_written;
     bool host_connected, cable_configured, host_reset_active;
     bool host_idle, host_resuming;
+    bool clock_gated, bus_transition_due;
+    bool host_reset_level, host_reset_high_speed;
     struct STMP3770USBPHYState* phy;
     const struct STMP3770PowerState* power;
     uint32_t otg_candidate;
@@ -105,6 +107,7 @@ struct STMP3770USBState {
 };
 
 void stmp3770_usb_set_host_connected(STMP3770USBState* s, bool connected);
+void stmp3770_usb_set_clock_gate(void* opaque, bool gated);
 AspemUSBResult stmp3770_usb_host_reset(STMP3770USBState* s, bool asserted, bool high_speed);
 AspemUSBResult stmp3770_usb_host_idle(STMP3770USBState* s, bool idle);
 AspemUSBResult stmp3770_usb_host_setup(STMP3770USBState* s, unsigned address,

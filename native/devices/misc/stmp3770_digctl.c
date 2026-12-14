@@ -158,6 +158,8 @@ struct STMP3770DIGCTLState {
 
     MemoryRegion iomem;
     qemu_irq irq_trap;
+    void (*usb_gate)(void*, bool);
+    void* usb_gate_opaque;
 
     /* Read-only hardware identity, configured before realization. */
     uint32_t chip_id;
@@ -709,6 +711,8 @@ static void stmp3770_digctl_write(void* opaque, hwaddr offset, uint64_t value, u
                 }
                 s->ctrl = (s->ctrl & ~CTRL_TRAP_IRQ) | trap_irq;
             }
+            if (s->usb_gate && ((old_ctrl ^ s->ctrl) & CTRL_USB_CLKGATE))
+                s->usb_gate(s->usb_gate_opaque, (s->ctrl & CTRL_USB_CLKGATE) != 0);
         }
 
         if (latch_entropy) {
@@ -730,10 +734,18 @@ static const MemoryRegionOps stmp3770_digctl_ops = {
     .valid.max_access_size = 4,
 };
 
+void stmp3770_digctl_set_usb_gate_callback(STMP3770DIGCTLState* s, void (*callback)(void*, bool),
+                                           void* opaque) {
+    s->usb_gate = callback;
+    s->usb_gate_opaque = opaque;
+}
+
 static void stmp3770_digctl_reset(DeviceState* dev) {
     STMP3770DIGCTLState* s = STMP3770_DIGCTL(dev);
 
-    s->ctrl = CTRL_USB_CLKGATE;      /* USB_CLKGATE reset = 1 */
+    s->ctrl = CTRL_USB_CLKGATE; /* USB_CLKGATE reset = 1 */
+    if (s->usb_gate)
+        s->usb_gate(s->usb_gate_opaque, true);
     s->status = STATUS_USB_FEATURES; /* USB features present */
     s->ramctrl = 0;
     s->ramrepair = 0;
