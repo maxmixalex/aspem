@@ -1,7 +1,7 @@
 # Aspem integration roadmap
 
-Current integration baseline: Aspem `4d69300` plus shared CLI/Agent/Qt
-portable state integration (2026-12-15). Historical Emu98 comparison:
+Current integration baseline: Aspem `c0827ea`, with shared CLI/Agent/Qt
+portable state and USB PLL/PHY clock-domain integration. Historical Emu98 comparison:
 `fec3b1f`. The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
@@ -19,7 +19,7 @@ until the desktop is complete.
 | Milestone | Current state | Completion target |
 | --- | --- | --- |
 | Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Exception/data trace events, register and peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
-| Portable snapshots | Native forks, immutable in-memory checkpoints and launch-bound full-machine disk states shared by CLI, Agent and Qt; synthetic cross-process continuation | Original-firmware continuation, file size and load/save performance, and optional session metadata. Preserve transactional restore. |
+| Portable snapshots | Native forks, immutable in-memory checkpoints and launch-bound full-machine disk states shared by CLI, Agent and Qt; synthetic and Rev 17818 cross-process continuation | File size and load/save performance, and optional session metadata. Preserve transactional restore. |
 | Desktop and Agent | Qt persistent per-preset calculator/developer layouts, recent calculator configurations, native keypad feedback, debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, one built-in HP 39gII panel and responsive workbench. Structured automation, no frontend-specific emulator. |
 | Guest storage | Stock HID catalog, exact Program read/export and verified new Program import via independent forks | Expand confirmed object formats and management operations through the guest protocol; verify data across normal OFF/ON and export. |
 | Release | Native core and Qt build/test infrastructure | Windows/Linux packages, localization, reproducible assets and original-firmware desktop acceptance; no proprietary images bundled. |
@@ -30,9 +30,10 @@ than an indefinite hardware audit, is the dependency for durable state
 experiments. A working new feature needs focused contracts and ordinary
 regression coverage. Original-firmware acceptance is required when a
 change materially affects boot, guest storage or USB, and before release.
-The original matching Rev 17818 NAND/OCROM are presently absent from the
-retained development workspace; do not substitute synthetic test results
-for that acceptance. CPU slots remain functional rather than cycle-exact.
+The matching private Rev 17818 NAND/OCROM have been recovered and exercised
+against the USB clock-domain candidate `c0827ea`. Keep proprietary inputs
+outside the repository; require fresh original-firmware acceptance for
+material guest-facing changes. CPU slots remain functional rather than cycle-exact.
 
 ## Lessons from Emu98's development
 

@@ -1262,3 +1262,38 @@ time across independently toggled source and UTMI gates, power cycle,
 and full-speed receive-path power-down. The older PHY wake contract
 now expects FPR/PCI only once the controller clock returns. These
 are functional clock-domain contracts, not measured PLL/analog timing.
+
+## USB clock-domain integration: original Rev 17818 acceptance
+
+The exact clock-domain candidate `c0827ea` was built independently with
+Clang 17 in Release/headless mode. A private original Rev 17818
+interleaved-OOB NAND (138,412,032 bytes) and matching dual-pass OCROM
+(65,536 bytes) were recovered from the owner's backup. Both original
+inputs remained byte-identical throughout the runs. No ROM, NAND, user
+objects, or snapshots are distributed.
+
+- Native CLI: all 18 boot commands and the SB CALL returned; zero
+  unbacked OCROM reads; CPU stop status 0. At HOME, normal virtual
+  hot-plug enumerated HP USB 1.10 HID (03f0:d507), including configuration
+  and report descriptors. The suspend/resume verification passed.
+- Agent: a disconnected HOME session listed 58 original objects on a
+  disposable fork without changing live session state or LCD digest.
+  A new synthetic 16,384-byte UTF-16LE Program was imported, increasing
+  the catalog to 59 entries. Independent readback matched every byte
+  (SHA-256 0a34688d99ebe176ab57b4c5a53f9665a981577693b9473a61849749b0d6153a).
+- Real guest snapshot: saved 277,462,362 bytes; advanced the guest by
+  10,000,000 slots; restored and compared CPU, slot count, virtual time,
+  activity, OCROM state and LCD digest. A fresh CLI process restored
+  the same snapshot and continued the original guest.
+- Normal stock Shift then ON/C shutdown, followed by four virtual
+  seconds with zero additional executed CPU instructions, then fresh
+  ON/C wake and HOME. The 59-entry catalog and exact 16 KiB synthetic
+  Program were read back again with the same SHA-256. This verifies
+  durability through guest OFF/ON, not arbitrary interrupted writes.
+- GitHub Actions run 49353176646 passed 332 Python tests, all four CTest
+  targets (including Qt smoke), formatting, lint, mypy and clang-tidy.
+
+The original-firmware runs used the native Agent/CLI, not a manual Qt
+acceptance session or a physical calculator. The oscillator/PLL timing
+remains functional and nominal; real electrical timing and other
+firmware revisions are not established by these results.
