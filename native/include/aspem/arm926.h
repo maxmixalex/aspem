@@ -52,6 +52,21 @@ typedef struct {
     bool sleeping;
     AspemArmStop stop;
 } AspemArmState;
+/* CPU data-path observation, excluding fetch, table walks and DMA. The
+ * original VA is retained; physical is the aligned bus address if known.
+ * Value is the width-masked bus value or attempted write, not a rotated LDR. */
+typedef enum { // NOLINT(performance-enum-size)
+    ASPEM_DATA_OK,
+    ASPEM_DATA_ALIGNMENT,
+    ASPEM_DATA_TRANSLATION,
+    ASPEM_DATA_BUS
+} AspemDataResult;
+typedef struct {
+    uint32_t virtual_address, physical_address, width, value, fault_status, fault_address;
+    AspemDataResult result;
+    AspemArmStatus stop_status;
+    bool write, user, has_physical, has_value, has_fault;
+} AspemArmDataAccess;
 AspemArm* aspem_arm_create(AspemArmBus bus);
 void aspem_arm_destroy(AspemArm* arm);
 void aspem_arm_reset(AspemArm* arm, uint32_t entry, bool thumb, bool high_vectors);

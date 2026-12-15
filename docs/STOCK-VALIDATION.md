@@ -1318,3 +1318,29 @@ unexpected or a complete validation of all original firmware behavior.
 Native regression tests separately cover six architectural exception
 vectors, ARM high vectors, interrupt-only and failed-fetch slots,
 breakpoint/step ordering, erased media and divergent storage fallback.
+
+## CPU data trace: original Rev 17818 key event
+
+The unchanged private Rev 17818 interleaved-OOB NAND and matching OCROM
+were booted with the existing functional SB loader in a native Clang
+Release build. With the guest at slot 755,172,242 (PC 0x00027e3c,
+zero unbacked OCROM reads and CPU stop status 0), a checkpoint was
+created. A data-only capture with physical filter 0x80000000..0x800fffff
+and capacity 1024 observed a normal key 2 press (2,000,000 hold slots,
+3,000,000 settle slots). It retained 262 CPU data accesses, all
+successful: 57 reads and 205 writes. The blocks were PINCTRL
+(235), TIMROT (15), ICOLL (12); no rows were overwritten. The LCD did
+not change in this particular short key-event interval.
+
+The same checkpoint and key sequence were replayed with capture
+disabled. CPU/session status (apart from host generation) and LCD
+digest matched exactly at slot 760,172,242. Original NAND and OCROM
+SHA-256 digests remained unchanged. This is real guest MMIO observation
+and a trace/no-trace continuation comparison, not a complete manual
+desktop usability test or an assertion that all bus masters are traced.
+
+Directed native tests additionally cover a full 16-register STM,
+unaligned word rotation, VA/PA alias, all three load/store failure
+stages and ordered exception entry. Agent/CLI directed regressions
+compare byte-identical complete snapshots of traced/untraced machines,
+and the Qt smoke test exercises physical write-only filtering.

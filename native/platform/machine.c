@@ -638,11 +638,24 @@ static void observe_instruction_fetch(void* opaque, uint32_t pc, uint32_t physic
     entry->cpsr = cpsr;
 }
 
-bool aspem_machine_run_event_trace(AspemMachine* m, uint64_t steps,
-                                   const AspemBreakpoint* breakpoints, size_t count, bool* hit,
-                                   const AspemWatchpoint* watches, size_t watch_count,
-                                   AspemWatchHit* watch_hit, AspemTraceFn trace,
-                                   AspemExceptionTraceFn exception, void* opaque) {
+/* ARM block transfers have at most 16 register accesses per instruction.
+ * SWP and doubleword transfers use two; Thumb transfers use at most nine.
+ * Buffer one slot so instruction metadata precedes its data/exception rows. */
+typedef struct {
+    AspemArmDataAccess entries[16];
+    unsigned count;
+} DataObservation;
+static void observe_access(void* opaque, const AspemArmDataAccess* access) {
+    DataObservation* observation = opaque;
+    g_assert(observation->count < ARRAY_SIZE(observation->entries));
+    observation->entries[observation->count++] = *access;
+}
+bool aspem_machine_run_full_trace(AspemMachine* m, uint64_t steps,
+                                  const AspemBreakpoint* breakpoints, size_t count, bool* hit,
+                                  const AspemWatchpoint* watches, size_t watch_count,
+                                  AspemWatchHit* watch_hit, AspemTraceFn trace,
+                                  AspemDataTraceFn data, AspemExceptionTraceFn exception,
+                                  void* opaque) {
     if (hit)
         *hit = false;
     if (watch_hit)
@@ -657,6 +670,7 @@ bool aspem_machine_run_event_trace(AspemMachine* m, uint64_t steps,
             return false;
     }
     WatchObservation observer = {watches, watch_count, watch_hit, 0};
+    DataObservation accesses;
     for (size_t i = 0; i < count; ++i) {
         const AspemBreakpoint* bp = &breakpoints[i];
         if (bp->register_index > 16 || (bp->value & ~bp->mask))
@@ -732,7 +746,18 @@ bool aspem_machine_run_event_trace(AspemMachine* m, uint64_t steps,
                 event = (AspemExceptionTraceEntry){
                     .slot = m->ticks, .time_ns = m->now, .pc = cpu->r[15], .cpsr = cpu->cpsr};
             }
+            uint32_t data_pc = 0;
+            if (data) {
+                data_pc = cpu->r[15];
+                accesses.count = 0;
+                m->cpu->observe_access = observe_access;
+                m->cpu->access_opaque = &accesses;
+            }
             bool step_ok = aspem_arm_step(m->cpu);
+            if (data) {
+                m->cpu->observe_access = NULL;
+                m->cpu->access_opaque = NULL;
+            }
             if (trace) {
                 m->cpu->observe_fetch = NULL;
                 m->cpu->fetch_opaque = NULL;
@@ -740,6 +765,16 @@ bool aspem_machine_run_event_trace(AspemMachine* m, uint64_t steps,
                     entry.next_pc = m->cpu->cpu.r[15];
                     entry.step_ok = step_ok;
                     trace(opaque, &entry);
+                }
+            }
+            if (data) {
+                for (unsigned i = 0; i < accesses.count; ++i) {
+                    AspemDataTraceEntry event_data = {.slot = m->ticks,
+                                                      .time_ns = m->now,
+                                                      .pc = data_pc,
+                                                      .ordinal = i,
+                                                      .access = accesses.entries[i]};
+                    data(opaque, &event_data);
                 }
             }
             if (exception && step_ok && cpu->exceptions != exceptions_before) {
@@ -784,6 +819,14 @@ bool aspem_machine_run_event_trace(AspemMachine* m, uint64_t steps,
             break;
     }
     return complete(m, ok);
+}
+bool aspem_machine_run_event_trace(AspemMachine* m, uint64_t steps,
+                                   const AspemBreakpoint* breakpoints, size_t count, bool* hit,
+                                   const AspemWatchpoint* watches, size_t watch_count,
+                                   AspemWatchHit* watch_hit, AspemTraceFn trace,
+                                   AspemExceptionTraceFn exception, void* opaque) {
+    return aspem_machine_run_full_trace(m, steps, breakpoints, count, hit, watches, watch_count,
+                                        watch_hit, trace, NULL, exception, opaque);
 }
 bool aspem_machine_run_traced(AspemMachine* m, uint64_t steps, const AspemBreakpoint* breakpoints,
                               size_t count, bool* hit, const AspemWatchpoint* watches,

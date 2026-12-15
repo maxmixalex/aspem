@@ -765,6 +765,25 @@ class Window final : public QMainWindow {
         if (controls_->trace_info().count != 3)
             return false;
         watched_child.reset();
+        load(options, false);
+        trace_dock_->show();
+        trace_mode_->setCurrentIndex(3);
+        trace_address_->setText("0x80");
+        trace_length_->setText("4");
+        trace_space_->setCurrentIndex(1);
+        trace_access_->setCurrentIndex(2);
+        trace_start_->click();
+        controls_->run(4, false);
+        refresh();
+        const auto data_rows = controls_->trace_read(8);
+        if (data_rows.size() != 1 || !data_rows[0].is_data ||
+            data_rows[0].data.access.value != 42 || trace_address_->isEnabled() ||
+            !trace_text_->toPlainText().contains("[W4]") ||
+            !trace_text_->toPlainText().contains("PA=0x00000080"))
+            return false;
+        trace_stop_->click();
+        if (!trace_address_->isEnabled())
+            return false;
         options.image = host_path(temporary.filePath("exception.bin"));
         const std::array<uint8_t, 12> exception_program{0x12, 0, 0,    0xef, 0,    0,
                                                         0,    0, 0xfe, 0xff, 0xff, 0xea};
@@ -1566,7 +1585,8 @@ class Window final : public QMainWindow {
         auto* trace_layout = new QVBoxLayout(trace_panel);
         auto* actions = new QHBoxLayout;
         trace_mode_ = new QComboBox(trace_panel);
-        trace_mode_->addItems({"Instructions", "Exceptions", "Mixed"});
+        trace_mode_->addItems(
+            {"Instructions", "Exceptions", "Mixed", "Data accesses", "Full timeline"});
         actions->addWidget(trace_mode_);
         trace_start_ = new QPushButton("Start capture", trace_panel);
         trace_stop_ = new QPushButton("Stop", trace_panel);
@@ -1575,6 +1595,21 @@ class Window final : public QMainWindow {
         actions->addWidget(trace_stop_);
         actions->addWidget(trace_clear_);
         trace_layout->addLayout(actions);
+        auto* filter = new QGridLayout;
+        trace_address_ = new QLineEdit(trace_panel);
+        trace_address_->setPlaceholderText("All addresses");
+        trace_length_ = new QLineEdit("4", trace_panel);
+        trace_space_ = new QComboBox(trace_panel);
+        trace_space_->addItems({"Virtual", "Physical"});
+        trace_access_ = new QComboBox(trace_panel);
+        trace_access_->addItems({"Read / Write", "Read", "Write"});
+        filter->addWidget(new QLabel("Data range", trace_panel), 0, 0);
+        filter->addWidget(trace_address_, 0, 1);
+        filter->addWidget(new QLabel("Bytes", trace_panel), 0, 2);
+        filter->addWidget(trace_length_, 0, 3);
+        filter->addWidget(trace_space_, 1, 1);
+        filter->addWidget(trace_access_, 1, 3);
+        trace_layout->addLayout(filter);
         trace_label_ = new QLabel(trace_panel);
         trace_layout->addWidget(trace_label_);
         trace_text_ = new QPlainTextEdit(trace_panel);
@@ -1584,10 +1619,22 @@ class Window final : public QMainWindow {
         connect(trace_start_, &QPushButton::clicked, this, [this] {
             if (controls_)
                 guarded([&] {
-                    controls_->trace_start(1024, static_cast<aspem::SessionControls::TraceMode>(
-                                                     trace_mode_->currentIndex()));
+                    const auto mode =
+                        static_cast<aspem::SessionControls::TraceMode>(trace_mode_->currentIndex());
+                    std::optional<AspemWatchpoint> data_filter;
+                    if (aspem::SessionControls::includes_data(mode) &&
+                        !trace_address_->text().trimmed().isEmpty()) {
+                        const uint32_t access = trace_access_->currentIndex() == 0   ? 3u
+                                                : trace_access_->currentIndex() == 1 ? 1u
+                                                                                     : 2u;
+                        data_filter = AspemWatchpoint{parse_address(trace_address_->text()),
+                                                      parse_address(trace_length_->text()), access,
+                                                      trace_space_->currentIndex() == 1};
+                    }
+                    controls_->trace_start(1024, mode, data_filter);
                 });
         });
+        connect(trace_mode_, &QComboBox::currentIndexChanged, this, [this] { refresh_trace(); });
         connect(trace_stop_, &QPushButton::clicked, this, [this] {
             if (controls_)
                 guarded([&] { controls_->trace_stop(); });
@@ -1611,6 +1658,14 @@ class Window final : public QMainWindow {
         const auto info = loaded ? controls_->trace_info() : aspem::SessionControls::TraceInfo{};
         trace_start_->setEnabled(loaded && controls_->fault().empty() && !info.active);
         trace_mode_->setEnabled(!info.active);
+        const bool filter_enabled =
+            !info.active &&
+            aspem::SessionControls::includes_data(
+                static_cast<aspem::SessionControls::TraceMode>(trace_mode_->currentIndex()));
+        trace_address_->setEnabled(filter_enabled);
+        trace_length_->setEnabled(filter_enabled);
+        trace_space_->setEnabled(filter_enabled);
+        trace_access_->setEnabled(filter_enabled);
         trace_stop_->setEnabled(info.active);
         trace_clear_->setEnabled(info.count != 0);
         trace_label_->setText(QStringLiteral("%1 — %2/%3 retained, %4 overwritten")
@@ -1628,6 +1683,27 @@ class Window final : public QMainWindow {
             return;
         QString output;
         for (const auto& entry : controls_->trace_read(128)) {
+            if (entry.is_data) {
+                const auto& row = entry.data;
+                const auto& a = row.access;
+                output += QStringLiteral("%1  %2  [%3%4] VA=%5 PA=%6 value=%7  %8")
+                              .arg(row.slot)
+                              .arg(hex32(row.pc))
+                              .arg(a.write ? "W" : "R")
+                              .arg(a.width)
+                              .arg(hex32(a.virtual_address))
+                              .arg(a.has_physical ? hex32(a.physical_address) : QStringLiteral("—"))
+                              .arg(a.has_value ? hex32(a.value) : QStringLiteral("—"))
+                              .arg(aspem::SessionControls::data_result_name(a.result));
+                if (a.has_fault)
+                    output += QStringLiteral(" FSR=%1 FAR=%2")
+                                  .arg(hex32(a.fault_status))
+                                  .arg(hex32(a.fault_address));
+                if (a.stop_status != ASPEM_ARM_OK)
+                    output += QStringLiteral(" STOP=%1").arg(static_cast<unsigned>(a.stop_status));
+                output += '\n';
+                continue;
+            }
             if (entry.is_exception) {
                 const auto& row = entry.exception;
                 output += QStringLiteral("%1  %2  [%3] → %4  LR=%5")
@@ -1792,7 +1868,8 @@ class Window final : public QMainWindow {
     QLabel* trace_label_{};
     QPlainTextEdit* trace_text_{};
     QPushButton *trace_start_{}, *trace_stop_{}, *trace_clear_{};
-    QComboBox* trace_mode_{};
+    QComboBox *trace_mode_{}, *trace_space_{}, *trace_access_{};
+    QLineEdit *trace_address_{}, *trace_length_{};
     QTabWidget* system_tabs_{};
     QComboBox *inspector_target_{}, *translate_access_{}, *translate_privilege_{};
     QPlainTextEdit* inspector_text_{};

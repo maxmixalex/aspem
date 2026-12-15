@@ -86,7 +86,11 @@ METHODS: dict[str, dict[str, Any]] = {
     "debug.watchpoint.remove": {"address": "uint32", "space?": "virtual|physical"},
     "debug.watchpoint.list": {},
     "debug.watchpoint.clear": {},
-    "debug.trace.start": {"capacity?": "uint:1..1024", "mode?": "instruction|exception|mixed"},
+    "debug.trace.start": {
+        "capacity?": "uint:1..1024",
+        "mode?": "instruction|exception|mixed|data|full",
+        "filter?": "data address range object",
+    },
     "debug.trace.stop": {},
     "debug.trace.clear": {},
     "debug.trace.info": {},
@@ -447,11 +451,30 @@ class Calculator:
             return self._native(f"wp-add {address} {space} {length} {access}")
         if method == "debug.trace.start":
             mode = params.get("mode", "instruction")
-            if mode not in ("instruction", "exception", "mixed"):
+            if mode not in ("instruction", "exception", "mixed", "data", "full"):
                 raise AgentError("invalid_params", "Unknown trace mode")
-            return self._native(
-                f"trace-start {_uint(params.get('capacity', 1024), 1024, 1)} {mode}"
-            )
+            command = f"trace-start {_uint(params.get('capacity', 1024), 1024, 1)} {mode}"
+            if "filter" in params:
+                f = params["filter"]
+                if (
+                    mode not in ("data", "full")
+                    or not isinstance(f, dict)
+                    or not {"address", "length"} <= f.keys()
+                    or not f.keys() <= {"address", "length", "space", "access"}
+                ):
+                    raise AgentError("invalid_params", "Invalid data trace filter")
+                address = _uint(f["address"], 0xFFFFFFFF)
+                length = _uint(f["length"], 0xFFFFFFFF, 1)
+                space = f.get("space", "virtual")
+                access = f.get("access", "read_write")
+                if (
+                    address + length > 0x100000000
+                    or space not in ("virtual", "physical")
+                    or access not in ("read", "write", "read_write")
+                ):
+                    raise AgentError("invalid_params", "Invalid data trace filter")
+                command += f" {address} {length} {space} {access}"
+            return self._native(command)
         if method == "debug.trace.read":
             return self._native(f"trace-read {_uint(params.get('limit', 128), 512, 1)}")
         if method == "power.battery":

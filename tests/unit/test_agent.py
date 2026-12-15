@@ -765,3 +765,78 @@ def test_exception_and_mixed_trace(executable: Path, tmp_path: Path) -> None:
         c.call("debug.trace.start", {"capacity": 2, "mode": "exception"})
         c.run(2)
         assert c.call("debug.trace.read")["rows"] == [rows[-1]]
+
+
+def test_cpu_data_trace_and_filter(executable: Path, tmp_path: Path) -> None:
+    image = tmp_path / "data-trace.bin"
+    # Store, load, two-register STM, then a failed physical read.
+    image.write_bytes(
+        struct.pack(
+            "<7I",
+            0xE3A00080,
+            0xE3A0102A,
+            0xE5801000,
+            0xE5902000,
+            0xE8800006,
+            0xE3A00206,
+            0xE5901000,
+        )
+    )
+    with Calculator(image, executable=executable, kind="sram") as c:
+        c.call("debug.trace.start", {"capacity": 32, "mode": "full"})
+        c.call("debug.watchpoint.add", {"address": 0x80, "length": 4, "access": "write"})
+        assert c.run(7)["reason"] == "watchpoint"
+        rows = c.call("debug.trace.read")["rows"]
+        assert [r["kind"] for r in rows] == ["instruction", "instruction", "instruction", "data"]
+        assert rows[-1]["pc"] == 8 and rows[-1]["value"] == 42
+        assert rows[-1]["result"] == "ok" and rows[-1]["physical_address"] == 0x80
+        c.call("debug.watchpoint.clear")
+        c.run(4)
+        rows = c.call("debug.trace.read")["rows"]
+        data = [r for r in rows if r["kind"] == "data"]
+        assert [(r["pc"], r["ordinal"], r["access"]) for r in data] == [
+            (8, 0, "write"),
+            (12, 0, "read"),
+            (16, 0, "write"),
+            (16, 1, "write"),
+            (24, 0, "read"),
+        ]
+        assert [r["physical_address"] for r in data] == [0x80, 0x80, 0x80, 0x84, 0x60000000]
+        assert data[-1]["value"] is None and data[-1]["result"] == "bus"
+        assert data[-1]["fault_status"] == 8 and data[-1]["fault_address"] == 0x60000000
+        assert rows[-2] == data[-1] and rows[-1]["kind"] == "exception"
+        assert rows[-1]["slot"] == rows[-2]["slot"] == rows[-3]["slot"]
+        traced = tmp_path / "traced.aspstate"
+        c.call("snapshot.save", {"path": str(traced)})
+        untraced = tmp_path / "untraced.aspstate"
+        # Restart deliberately retains virtual NAND, so compare a fresh
+        # machine with the same immutable boot inputs instead.
+        with Calculator(image, executable=executable, kind="sram") as baseline:
+            baseline.run(7)
+            baseline.call("snapshot.save", {"path": str(untraced)})
+        assert traced.read_bytes() == untraced.read_bytes()
+
+        c.call("machine.restart")
+        filt = {"address": 0x85, "length": 1, "space": "physical", "access": "write"}
+        info = c.call("debug.trace.start", {"capacity": 8, "mode": "data", "filter": filt})
+        assert info["filter"] == filt
+        for invalid in (
+            {"mode": "instruction", "filter": filt},
+            {"mode": "data", "filter": {"address": 0xFFFFFFFF, "length": 2}},
+            {"mode": "data", "filter": {"address": True, "length": 1}},
+            {"mode": "data", "filter": {"address": 0, "length": 0}},
+            {"mode": "data", "filter": {**filt, "space": "bogus"}},
+        ):
+            with pytest.raises(AgentError):
+                c.call("debug.trace.start", invalid)
+            assert c.call("debug.trace.info") == info
+        c.run(7)
+        rows = c.call("debug.trace.read")["rows"]
+        assert len(rows) == 1
+        assert rows[0]["pc"] == 16 and rows[0]["ordinal"] == 1
+        assert rows[0]["physical_address"] == 0x84 and rows[0]["value"] == 42
+        c.call("machine.restart")
+        c.call("debug.trace.start", {"mode": "data", "capacity": 2})
+        c.run(7)
+        trace = c.call("debug.trace.read")
+        assert trace["info"]["dropped"] == 3 and len(trace["rows"]) == 2

@@ -829,6 +829,108 @@ static void test_architectural_exception_trace(void) {
     }
     aspem_machine_destroy(m);
 }
+typedef struct {
+    AspemDataTraceEntry entries[32];
+    unsigned count, fetched, exceptions;
+    bool ordered;
+} DataCapture;
+static void capture_data(void* opaque, const AspemDataTraceEntry* event) {
+    DataCapture* c = opaque;
+    check(c->count < ARRAY_SIZE(c->entries), "bounded data trace fixture");
+    c->entries[c->count++] = *event;
+    c->ordered = c->ordered && c->fetched != 0 && c->exceptions == 0;
+}
+static void capture_data_instruction(void* opaque, const AspemTraceEntry* event) {
+    DataCapture* c = opaque;
+    (void)event;
+    ++c->fetched;
+}
+static void capture_data_exception(void* opaque, const AspemExceptionTraceEntry* event) {
+    DataCapture* c = opaque;
+    (void)event;
+    c->ordered = c->ordered && c->count != 0;
+    ++c->exceptions;
+}
+static void test_cpu_data_trace(void) {
+    NativeMachine* m = aspem_machine_create(NULL);
+    check(m != NULL, "data trace fixture");
+    uint8_t program[64] = {0};
+    stl_le_p(program + 0x20, 0xe5801000); /* STR R1,[R0] */
+    stl_le_p(program + 0x24, 0xe5902001); /* LDR R2,[R0,#1] */
+    stl_le_p(program + 0x28, 0xe880ffff); /* STMIA R0,{R0-R15}, no writeback */
+    check(aspem_machine_load_sram(m, program, sizeof(program), 0x20), "data trace boot");
+    m->cpu->cpu.r[0] = 0x1000;
+    m->cpu->cpu.r[1] = 0x11223344;
+    DataCapture c = {.ordered = true};
+    check(aspem_machine_run_full_trace(m, 3, NULL, 0, NULL, NULL, 0, NULL, capture_data_instruction,
+                                       capture_data, capture_data_exception, &c),
+          "word accesses and 16-register block transfer");
+    check(c.ordered && c.count == 18 && c.fetched == 3 && !c.exceptions,
+          "instruction/data order and every block-transfer access");
+    const AspemArmDataAccess* a = &c.entries[0].access;
+    check(a->result == ASPEM_DATA_OK && a->write && a->has_value && a->has_physical &&
+              a->physical_address == 0x1000 && a->virtual_address == 0x1000 &&
+              a->value == 0x11223344 && !a->has_fault,
+          "successful word store");
+    a = &c.entries[1].access;
+    check(!a->write && a->virtual_address == 0x1001 && a->physical_address == 0x1000 &&
+              a->value == 0x11223344 && m->cpu->cpu.r[2] == 0x44112233,
+          "unaligned rotated load reports original VA and raw bus word");
+    for (unsigned i = 0; i < 16; ++i)
+        check(c.entries[i + 2].ordinal == i && c.entries[i + 2].pc == 0x28 &&
+                  c.entries[i + 2].access.physical_address == 0x1000 + i * 4,
+              "all block-transfer addresses in order");
+    check(!m->cpu->observe_access && !m->cpu->access_opaque, "observer cleared after run");
+
+    /* Three distinct data-path failure stages. Keep fetch mapped when the
+     * data VA has an invalid first-level descriptor. */
+    stl_le_p(program + 0x20, 0xe5901000);
+    const uint32_t va[] = {0x1001, 0x20000000, 0x60000000};
+    const AspemDataResult result[] = {ASPEM_DATA_ALIGNMENT, ASPEM_DATA_TRANSLATION, ASPEM_DATA_BUS};
+    const uint32_t fault[] = {1, 5, 8};
+    for (unsigned i = 0; i < 3; ++i) {
+        check(aspem_machine_load_sram(m, program, sizeof(program), 0x20), "fault trace boot");
+        m->cpu->cpu.r[0] = va[i];
+        if (i == 0)
+            m->cpu->cpu.control |= 2;
+        if (i == 1) {
+            m->cpu->cpu.control |= 1;
+            m->cpu->cpu.ttb = 0x4000;
+            m->cpu->cpu.domain = 1;
+            check(aspem_machine_write(m, 0x4000, 4, 0x00000c02), "identity fetch section");
+        }
+        c = (DataCapture){.ordered = true};
+        check(aspem_machine_run_full_trace(m, 1, NULL, 0, NULL, NULL, 0, NULL,
+                                           capture_data_instruction, capture_data,
+                                           capture_data_exception, &c),
+              "architectural data fault capture");
+        a = &c.entries[0].access;
+        check(c.ordered && c.count == 1 && c.fetched == 1 && c.exceptions == 1 &&
+                  a->result == result[i] && a->has_fault && a->fault_status == fault[i] &&
+                  a->fault_address == va[i] && a->virtual_address == va[i] && !a->has_value &&
+                  a->has_physical == (i == 2) && a->stop_status == ASPEM_ARM_OK,
+              "distinct failure stages, no fabricated values or physical addresses");
+    }
+
+    /* Data translation uses actual TLB/FCSE, not a second debug walk. */
+    check(aspem_machine_load_sram(m, program, sizeof(program), 0x20), "mapped data trace boot");
+    m->cpu->cpu.control |= 1;
+    m->cpu->cpu.ttb = 0x4000;
+    m->cpu->cpu.domain = 1;
+    m->cpu->cpu.r[0] = 0x10001000;
+    check(aspem_machine_write(m, 0x4000, 4, 0x00000c02) &&
+              aspem_machine_write(m, 0x4400, 4, 0x00000c02) &&
+              aspem_machine_write(m, 0x1000, 4, 0x12345678),
+          "data alias mapping");
+    c = (DataCapture){.ordered = true};
+    check(aspem_machine_run_full_trace(m, 1, NULL, 0, NULL, NULL, 0, NULL, capture_data_instruction,
+                                       capture_data, NULL, &c) &&
+              c.count == 1 && c.entries[0].access.virtual_address == 0x10001000 &&
+              c.entries[0].access.physical_address == 0x1000 &&
+              c.entries[0].access.value == 0x12345678,
+          "trace actual virtual to physical alias");
+    aspem_machine_destroy(m);
+}
 static void test_snapshot_blob_references(void) {
     NativeMachine* a = aspem_machine_create(NULL);
     check(a != NULL, "erased NAND fixture");
@@ -954,6 +1056,7 @@ int main(void) {
     test_audio_dma_fork();
     test_full_machine_snapshot();
     test_architectural_exception_trace();
+    test_cpu_data_trace();
     test_snapshot_blob_references();
     puts("PASS: scheduler codec, rational phase, tie ordering, gate and powered-off deadlines");
     return 0;

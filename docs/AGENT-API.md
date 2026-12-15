@@ -82,9 +82,9 @@ than leaving an ambiguously running request.
 | `debug.watchpoint.add` | `address`, `length`, `access`, optional `space` | Add or replace CPU data range; returns range list |
 | `debug.watchpoint.remove` | `address`, optional `space` | Remove matching range; returns range list |
 | `debug.watchpoint.list`, `.clear` | none | Range list / empty list |
-| `debug.trace.start` | optional `capacity` (1..1024), `mode` (instruction/exception/mixed) | Enable and reset trace ring; return info |
+| `debug.trace.start` | optional `capacity` (1..1024), `mode` (instruction/exception/mixed/data/full), `filter` (data range) | Enable and reset trace ring; return info |
 | `debug.trace.stop`, `.clear`, `.info` | none | Stop, clear, or inspect bounded trace |
-| `debug.trace.read` | optional `limit` (1..512) | Latest captured instruction/exception records |
+| `debug.trace.read` | optional `limit` (1..512) | Latest captured instruction/exception/data records |
 | `usb.connect`, `usb.disconnect` | none | Virtual cable state only |
 | `power.battery` | `adc` (0–4095) | Raw virtual battery ADC input, not a percentage |
 | `storage.export_nand` | `path` | Export current virtual NAND to a new local file; byte count |
@@ -215,7 +215,7 @@ Checkpoints and live forks retain the watchpoint list, not stale last-hit
 display metadata. Cold restart clears the list. Watchpoint setup and
 inspection do not advance guest time.
 
-## Bounded instruction and exception capture
+## Bounded instruction, exception and CPU data capture
 
 The native debugger records actual successful ARM/Thumb instruction
 fetches and the corresponding CPU-step outcome. It does not re-read
@@ -224,7 +224,7 @@ debug metadata, not guest state.
 
 - `debug.trace.start`: optional capacity 1..1024 (default 1024); resets
   the ring and enables capture. Optional mode is `instruction` (default),
-  `exception`, or `mixed`. The default mode retains the original response shape.
+  `exception`, `mixed`, `data` or `full`. The default mode retains the original response shape.
 - `debug.trace.stop`: stops capture while retaining rows.
 - `debug.trace.clear`: clears rows and overwrite count, keeping the
   current capture-enable state.
@@ -251,8 +251,47 @@ Abort rows also contain the raw CP15 `fault_status` and `fault_address`
 exception slots are represented without fictitious instruction records.
 Mixed capture tags instruction rows with `kind: "instruction"` and
 emits the instruction before its exception at the same slot. In
-non-default modes, info includes the mode; capacity counts both kinds.
-The Qt Execution trace dock offers the same three modes.
+non-default modes, info includes the mode; capacity counts retained rows of all selected kinds.
+Data mode captures actual CPU load/store helper attempts (not instruction
+fetches, translation table reads, DMA, or host inspection). Each data row
+has `kind: "data"`, slot/time, PC and zero-based `ordinal` within the
+instruction, requested `virtual_address`, aligned `physical_address`
+(or null if translation/alignment failed), access (read/write), width
+(1/2/4 bytes), effective user privilege and `value` (width-masked bus
+word, or attempted write value; failed reads have null). An unaligned
+rotating LDR reports the original VA and unrotated bus word.
+`result` distinguishes ok/alignment/translation/bus; raw `stop_status`
+distinguishes a diagnostic stop from an architectural fault. Fault
+status/address are present for a guest data abort, otherwise null.
+Earlier successful accesses of a partially failing multiple transfer
+are retained. Instruction-level rejection before a data helper (e.g.
+misaligned LDRD preflight) is visible through the exception/step record,
+not a fabricated bus transaction.
+
+Full mode emits instruction, zero or more data rows in transfer order,
+then the committed exception, for each slot. A bounded per-slot buffer
+holds at most the architectural maximum of 16 transfers. The older
+mixed mode still emits only instruction and exception records. Data
+and full modes accept an optional filter object with address, nonzero
+length, space (virtual default or physical), and access (read_write
+default, read, write). Ranges overlap by byte; successful/mapped
+transfers use the aligned bus range, and unmapped failures use the
+requested VA. A physical filter cannot match an unmapped attempt.
+Filters apply only to data rows, not instruction/exception rows in
+full mode; omitted rows are not counted as overwritten. The ordinal
+remains the original in-slot transfer number. Capture never changes
+watchpoint stop semantics. Qt offers the same five capture modes and
+optional data range controls.
+
+```python
+calc.call("debug.trace.start", {
+    "mode": "data", "capacity": 1024,
+    "filter": {"address": 0x80080000, "length": 0x1000,
+               "space": "physical", "access": "read_write"}
+})
+calc.run(100000)
+rows = calc.call("debug.trace.read", {"limit": 512})["rows"]
+```
 
 Capture is independent of PC breakpoints and data watchpoints: it
 includes the instruction triggering an after-slot watchpoint but not

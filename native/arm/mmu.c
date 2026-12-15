@@ -203,19 +203,51 @@ static bool aligned(AspemArm* m, uint32_t address, unsigned width) {
     }
     return true;
 }
+static void record_access(AspemArm* m, uint32_t address, unsigned width, bool user, bool write,
+                          uint32_t physical, bool mapped, uint32_t value, bool has_value,
+                          AspemDataResult result) {
+    if (!m->observe_access)
+        return;
+    uint32_t mask = width == 4 ? UINT32_MAX : (1u << (8 * width)) - 1u;
+    const bool fault =
+        result != ASPEM_DATA_OK && m->stop.status == ASPEM_ARM_OK && m->cpu.data_abort;
+    AspemArmDataAccess access = {
+        .virtual_address = address,
+        .physical_address = physical & ~(width - 1u),
+        .width = width,
+        .value = value & mask,
+        .fault_status = fault ? m->cpu.dfsr : 0,
+        .fault_address = fault ? m->cpu.far : 0,
+        .result = result,
+        .stop_status = m->stop.status,
+        .write = write,
+        .user = user,
+        .has_physical = mapped,
+        .has_value = has_value,
+        .has_fault = fault,
+    };
+    m->observe_access(m->access_opaque, &access);
+}
 static bool load(AspemArm* m, uint32_t address, unsigned width, bool user, uint32_t* value,
                  bool rotate) {
-    if (!aligned(m, address, width))
-        return false;
-    uint32_t physical;
     user = user || (m->cpu.cpsr & 31u) == O_USR;
-    if (!o_translate(m, address, false, false, user, &physical))
+    if (!aligned(m, address, width)) {
+        record_access(m, address, width, user, false, 0, false, 0, false, ASPEM_DATA_ALIGNMENT);
         return false;
+    }
+    uint32_t physical;
+    if (!o_translate(m, address, false, false, user, &physical)) {
+        record_access(m, address, width, user, false, 0, false, 0, false, ASPEM_DATA_TRANSLATION);
+        return false;
+    }
     if (!o_phys_read(m, physical & ~(width - 1u), width, value)) {
         if (m->stop.status == ASPEM_ARM_OK)
             o_fault(&m->cpu, address, 8, 0, false);
+        record_access(m, address, width, user, false, physical, true, 0, false, ASPEM_DATA_BUS);
         return false;
     }
+    if (m->observe_access)
+        record_access(m, address, width, user, false, physical, true, *value, true, ASPEM_DATA_OK);
     if (m->observe_data)
         m->observe_data(m->observe_opaque, address & ~(width - 1u), physical & ~(width - 1u), width,
                         *value, false);
@@ -232,17 +264,24 @@ bool o_load_multiple(AspemArm* m, uint32_t address, bool user, uint32_t* value) 
     return load(m, address, 4, user, value, false);
 }
 bool o_store(AspemArm* m, uint32_t address, unsigned width, bool user, uint32_t value) {
-    if (!aligned(m, address, width))
-        return false;
-    uint32_t physical;
     user = user || (m->cpu.cpsr & 31u) == O_USR;
-    if (!o_translate(m, address, true, false, user, &physical))
+    if (!aligned(m, address, width)) {
+        record_access(m, address, width, user, true, 0, false, value, true, ASPEM_DATA_ALIGNMENT);
         return false;
+    }
+    uint32_t physical;
+    if (!o_translate(m, address, true, false, user, &physical)) {
+        record_access(m, address, width, user, true, 0, false, value, true, ASPEM_DATA_TRANSLATION);
+        return false;
+    }
     if (!o_phys_write(m, physical & ~(width - 1u), width, value)) {
         if (m->stop.status == ASPEM_ARM_OK)
             o_fault(&m->cpu, address, 8, 0, false);
+        record_access(m, address, width, user, true, physical, true, value, true, ASPEM_DATA_BUS);
         return false;
     }
+    if (m->observe_access)
+        record_access(m, address, width, user, true, physical, true, value, true, ASPEM_DATA_OK);
     if (m->observe_data)
         m->observe_data(m->observe_opaque, address & ~(width - 1u), physical & ~(width - 1u), width,
                         value, true);

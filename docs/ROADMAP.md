@@ -18,7 +18,7 @@ until the desktop is complete.
 
 | Milestone | Current state | Completion target |
 | --- | --- | --- |
-| Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction/exception capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Data trace events, broader register/peripheral inspection, useful debugger UI; identical stop semantics across frontends. |
+| Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded actual instruction/exception capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | Broader register/peripheral inspection, DMA/bus observation, useful debugger UI; identical stop semantics across frontends. |
 | Portable snapshots | Native forks, immutable in-memory checkpoints and launch-bound full-machine disk states shared by CLI, Agent and Qt; synthetic and Rev 17818 cross-process continuation, exact media deduplication | Further load/save performance, and optional session metadata. Preserve transactional restore. |
 | Desktop and Agent | Qt persistent per-preset calculator/developer layouts, recent calculator configurations, native keypad feedback, debug docks, keyboard sequences, independent windows, checkpoints, bounded JSONL | Resource library, multi-instance management, one built-in HP 39gII panel and responsive workbench. Structured automation, no frontend-specific emulator. |
 | Guest storage | Stock HID catalog, exact Program read/export and verified new Program import via independent forks | Expand confirmed object formats and management operations through the guest protocol; verify data across normal OFF/ON and export. |
@@ -453,3 +453,17 @@ its PC translation matched instruction inspection, every device was
 enumerated without changing the state or LCD, and execution continued
 for a further million slots. Continue with full data-access capture,
 broader peripheral views and desktop resource/instance management.
+
+
+## CPU data access tracing
+
+The native execution timeline now exposes each attempted load/store
+helper operation, including alignment, translation and physical bus
+failure stages, actual mapped PA, requested VA and width-masked value.
+It supports up to 16 ordered transfers in one slot and places them
+between the fetched instruction row and committed exception row.
+Agent and Qt share data-only/full capture and byte-overlap filters by
+virtual/physical address and direction. No additional guest memory
+accesses are performed. Existing breakpoint, watchpoint and instruction/
+exception capture semantics are preserved. DMA, page-walk traffic and
+wire-level transactions remain separate future observation domains.

@@ -129,6 +129,22 @@ bool aspem_machine_run_event_trace(AspemMachine* machine, uint64_t steps,
                                    const AspemWatchpoint* watches, size_t watch_count,
                                    AspemWatchHit* watch_hit, AspemTraceFn trace,
                                    AspemExceptionTraceFn exception, void* opaque);
+/* A data event is one actual CPU data access attempt (including failures).
+ * Ordinal is zero-based within the slot, even when frontend filters omit rows.
+ * Full trace orders the instruction, its data accesses, then its exception.
+ * The callback must not re-enter the machine; observers are host-only. */
+typedef struct {
+    uint64_t slot, time_ns;
+    uint32_t pc, ordinal;
+    AspemArmDataAccess access;
+} AspemDataTraceEntry;
+typedef void (*AspemDataTraceFn)(void* opaque, const AspemDataTraceEntry* entry);
+bool aspem_machine_run_full_trace(AspemMachine* machine, uint64_t steps,
+                                  const AspemBreakpoint* breakpoints, size_t count, bool* hit,
+                                  const AspemWatchpoint* watches, size_t watch_count,
+                                  AspemWatchHit* watch_hit, AspemTraceFn trace,
+                                  AspemDataTraceFn data, AspemExceptionTraceFn exception,
+                                  void* opaque);
 /* Passive CPU inspection. USR and SYS share one bank (mode 0x10).
  * R8-R14 are the effective registers of each bank, including active values.
  * Only valid TLB entries are returned, in hardware-model search order. */

@@ -298,14 +298,21 @@ class AgentSession : private SessionControls {
     }
     std::string trace_info_json() const {
         const auto info = trace_info();
-        return "{\"active\":" + std::string(info.active ? "true" : "false") +
-               ",\"capacity\":" + std::to_string(info.capacity) +
-               ",\"count\":" + std::to_string(info.count) +
-               ",\"dropped\":" + std::to_string(info.dropped) +
-               (info.mode == TraceMode::Instruction
-                    ? std::string{}
-                    : ",\"mode\":" + quote(trace_mode_name(info.mode))) +
-               '}';
+        std::string result = "{\"active\":" + std::string(info.active ? "true" : "false") +
+                             ",\"capacity\":" + std::to_string(info.capacity) +
+                             ",\"count\":" + std::to_string(info.count) +
+                             ",\"dropped\":" + std::to_string(info.dropped) +
+                             (info.mode == TraceMode::Instruction
+                                  ? std::string{}
+                                  : ",\"mode\":" + quote(trace_mode_name(info.mode)));
+        if (info.filter) {
+            const auto& f = *info.filter;
+            result += ",\"filter\":{\"address\":" + std::to_string(f.address) +
+                      ",\"length\":" + std::to_string(f.length) +
+                      ",\"access\":" + quote(watch_access_name(f.access)) +
+                      ",\"space\":" + quote(f.physical ? "physical" : "virtual") + '}';
+        }
+        return result + '}';
     }
     std::string trace_json(size_t limit) const {
         std::string result = "{\"info\":" + trace_info_json() + ",\"rows\":[";
@@ -314,6 +321,28 @@ class AgentSession : private SessionControls {
             if (!first)
                 result += ',';
             first = false;
+            if (entry.is_data) {
+                const auto& row = entry.data;
+                const auto& a = row.access;
+                result +=
+                    "{\"kind\":\"data\",\"slot\":" + std::to_string(row.slot) +
+                    ",\"time_ns\":" + std::to_string(row.time_ns) +
+                    ",\"pc\":" + std::to_string(row.pc) +
+                    ",\"ordinal\":" + std::to_string(row.ordinal) +
+                    ",\"virtual_address\":" + std::to_string(a.virtual_address) +
+                    ",\"physical_address\":" +
+                    (a.has_physical ? std::to_string(a.physical_address) : "null") +
+                    ",\"width\":" + std::to_string(a.width) +
+                    ",\"value\":" + (a.has_value ? std::to_string(a.value) : "null") +
+                    ",\"access\":" + quote(a.write ? "write" : "read") +
+                    ",\"user\":" + (a.user ? "true" : "false") +
+                    ",\"result\":" + quote(data_result_name(a.result)) +
+                    ",\"stop_status\":" + std::to_string(a.stop_status) +
+                    ",\"fault_status\":" + (a.has_fault ? std::to_string(a.fault_status) : "null") +
+                    ",\"fault_address\":" +
+                    (a.has_fault ? std::to_string(a.fault_address) : "null") + '}';
+                continue;
+            }
             if (entry.is_exception) {
                 const auto& row = entry.exception;
                 result += "{\"kind\":\"exception\",\"exception\":" +
@@ -332,7 +361,8 @@ class AgentSession : private SessionControls {
                 continue;
             }
             const auto& row = entry.instruction;
-            result += trace_info().mode == TraceMode::Mixed ? "{\"kind\":\"instruction\"," : "{";
+            result +=
+                trace_info().mode == TraceMode::Instruction ? "{" : "{\"kind\":\"instruction\",";
             result += "\"slot\":" + std::to_string(row.slot) +
                       ",\"time_ns\":" + std::to_string(row.time_ns) +
                       ",\"pc\":" + std::to_string(row.pc) +
@@ -553,10 +583,22 @@ class AgentSession : private SessionControls {
                    hex(bytes.data(), bytes.size()) + "\"}";
         }
         if (op == "trace-start") {
-            if (args.size() != 2 && args.size() != 3)
+            if (args.size() != 2 && args.size() != 3 && args.size() != 7)
                 throw std::invalid_argument("Wrong number of arguments");
-            trace_start(number(args[1], max_trace_capacity),
-                        args.size() == 3 ? parse_trace_mode(args[2]) : TraceMode::Instruction);
+            const auto mode = args.size() >= 3 ? parse_trace_mode(args[2]) : TraceMode::Instruction;
+            std::optional<AspemWatchpoint> filter;
+            if (args.size() == 7) {
+                if (args[5] != "virtual" && args[5] != "physical")
+                    throw std::invalid_argument("Unknown trace address space");
+                const uint32_t access = args[6] == "read"         ? 1u
+                                        : args[6] == "write"      ? 2u
+                                        : args[6] == "read_write" ? 3u
+                                                                  : 0u;
+                filter = AspemWatchpoint{static_cast<uint32_t>(number(args[3], UINT32_MAX)),
+                                         static_cast<uint32_t>(number(args[4], UINT32_MAX)), access,
+                                         args[5] == "physical"};
+            }
+            trace_start(number(args[1], max_trace_capacity), mode, filter);
             return trace_info_json();
         }
         if (op == "trace-read") {

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -118,13 +119,17 @@ class SessionControls {
     }
     static constexpr size_t max_trace_capacity = 1024;
     static constexpr size_t max_trace_read = 512;
-    enum class TraceMode : uint8_t { Instruction, Exception, Mixed };
+    enum class TraceMode : uint8_t { Instruction, Exception, Mixed, Data, Full };
     static const char* trace_mode_name(TraceMode mode) {
         switch (mode) {
         case TraceMode::Exception:
             return "exception";
         case TraceMode::Mixed:
             return "mixed";
+        case TraceMode::Data:
+            return "data";
+        case TraceMode::Full:
+            return "full";
         default:
             return "instruction";
         }
@@ -136,6 +141,10 @@ class SessionControls {
             return TraceMode::Exception;
         if (mode == "mixed")
             return TraceMode::Mixed;
+        if (mode == "data")
+            return TraceMode::Data;
+        if (mode == "full")
+            return TraceMode::Full;
         throw std::invalid_argument("Unknown trace mode");
     }
     static const char* exception_name(uint32_t offset) {
@@ -156,25 +165,52 @@ class SessionControls {
             return "unknown";
         }
     }
+    static const char* data_result_name(AspemDataResult result) {
+        switch (result) {
+        case ASPEM_DATA_OK:
+            return "ok";
+        case ASPEM_DATA_ALIGNMENT:
+            return "alignment";
+        case ASPEM_DATA_TRANSLATION:
+            return "translation";
+        case ASPEM_DATA_BUS:
+            return "bus";
+        default:
+            return "unknown";
+        }
+    }
+    static bool includes_data(TraceMode mode) {
+        return mode == TraceMode::Data || mode == TraceMode::Full;
+    }
     struct TraceRow {
         bool is_exception{};
         AspemTraceEntry instruction{};
         AspemExceptionTraceEntry exception{};
+        bool is_data{};
+        AspemDataTraceEntry data{};
     };
     struct TraceInfo {
         bool active;
         size_t capacity, count;
         uint64_t dropped;
         TraceMode mode;
+        std::optional<AspemWatchpoint> filter;
     };
     TraceInfo trace_info() const {
-        return {trace_active_, trace_buffer_.size(), trace_count_, trace_dropped_, trace_mode_};
+        return {trace_active_,  trace_buffer_.size(), trace_count_,
+                trace_dropped_, trace_mode_,          trace_filter_};
     }
-    void trace_start(size_t capacity, TraceMode mode = TraceMode::Instruction) {
+    void trace_start(size_t capacity, TraceMode mode = TraceMode::Instruction,
+                     std::optional<AspemWatchpoint> filter = std::nullopt) {
         if (!capacity || capacity > max_trace_capacity)
             throw std::invalid_argument("Trace capacity must be between 1 and 1024");
+        if (filter &&
+            (!includes_data(mode) || !filter->length || !filter->access || filter->access > 3 ||
+             uint64_t{filter->address} + filter->length > UINT64_C(0x100000000)))
+            throw std::invalid_argument("Invalid data trace filter");
         trace_buffer_.assign(capacity, {});
         trace_mode_ = mode;
+        trace_filter_ = filter;
         trace_clear();
         trace_active_ = true;
     }
@@ -435,11 +471,18 @@ class SessionControls {
                 honor_breakpoints && (!breakpoints_.empty() || !watchpoints_.empty());
             const bool ok =
                 trace_active_
-                    ? aspem_machine_run_event_trace(
+                    ? aspem_machine_run_full_trace(
                           machine(), budget, breakpoints_.data(), debug ? breakpoints_.size() : 0,
                           &pc_hit, watchpoints_.data(), debug ? watchpoints_.size() : 0,
-                          &last_watch_, trace_mode_ == TraceMode::Exception ? nullptr : trace_sink,
-                          trace_mode_ == TraceMode::Instruction ? nullptr : exception_sink, this)
+                          &last_watch_,
+                          trace_mode_ == TraceMode::Exception || trace_mode_ == TraceMode::Data
+                              ? nullptr
+                              : trace_sink,
+                          includes_data(trace_mode_) ? data_sink : nullptr,
+                          trace_mode_ == TraceMode::Instruction || trace_mode_ == TraceMode::Data
+                              ? nullptr
+                              : exception_sink,
+                          this)
                 : debug ? aspem_machine_run_debug(machine(), budget, breakpoints_.data(),
                                                   breakpoints_.size(), &pc_hit, watchpoints_.data(),
                                                   watchpoints_.size(), &last_watch_)
@@ -574,6 +617,7 @@ class SessionControls {
     }
     std::vector<TraceRow> trace_buffer_;
     TraceMode trace_mode_ = TraceMode::Instruction;
+    std::optional<AspemWatchpoint> trace_filter_;
     size_t trace_next_{}, trace_count_{};
     uint64_t trace_dropped_{};
     bool trace_active_{};
@@ -590,6 +634,25 @@ class SessionControls {
     }
     static void exception_sink(void* opaque, const AspemExceptionTraceEntry* entry) {
         static_cast<SessionControls*>(opaque)->append_trace({true, {}, *entry});
+    }
+    static void data_sink(void* opaque, const AspemDataTraceEntry* entry) {
+        auto* self = static_cast<SessionControls*>(opaque);
+        const auto& a = entry->access;
+        if (self->trace_filter_) {
+            const auto& filter = *self->trace_filter_;
+            if (!(filter.access & (a.write ? 2u : 1u)) || (filter.physical && !a.has_physical))
+                return;
+            uint32_t address = filter.physical  ? a.physical_address
+                               : a.has_physical ? a.virtual_address & ~(a.width - 1u)
+                                                : a.virtual_address;
+            if (uint64_t{address} + a.width <= filter.address ||
+                uint64_t{filter.address} + filter.length <= address)
+                return;
+        }
+        TraceRow row{};
+        row.is_data = true;
+        row.data = *entry;
+        self->append_trace(row);
     }
     struct Checkpoint {
         unsigned id;

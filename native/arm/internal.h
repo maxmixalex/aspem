@@ -62,6 +62,8 @@ struct AspemArm {
     void (*observe_data)(void* opaque, uint32_t va, uint32_t pa, unsigned width, uint32_t value,
                          bool write);
     void* observe_opaque;
+    void (*observe_access)(void* opaque, const AspemArmDataAccess* access);
+    void* access_opaque;
     void (*observe_fetch)(void* opaque, uint32_t pc, uint32_t physical, unsigned width,
                           uint32_t opcode, uint32_t cpsr);
     void* fetch_opaque;

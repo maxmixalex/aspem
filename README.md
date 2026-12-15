@@ -57,7 +57,7 @@ modeled reset configuration and executes bounded guest CALL/JUMP operations.
 It is not a hardware secure-boot implementation. Exact ARM926 cache/MMU corner cases,
 Jazelle, execution of the original mask ROM, arbitrary stock applications,
 ECC8 NAND, arbitrary USB object formats, sound/serial host transport,
-full data-access trace functionality
+DMA and full wire-level bus trace functionality
 remain unqualified or unimplemented. Original Rev 17818 HOME, power-cycle
 persistence, physical ECC4 NAND, both cold and normal-OS USB enumeration,
 suspend/resume, sustained HID object transfer and exact 16 KiB Program
@@ -75,7 +75,9 @@ for discovery, input, display capture, memory observation, PC breakpoints,
 virtual USB cable control, and the precise execution-budget contract.
 Masked register conditions and CPU data watchpoints are available. Stock HID
 catalog and Program read/export/import use independent native forks.
-Bounded instruction, architectural exception and mixed capture is available in Agent and Qt.
+Bounded instruction, architectural exception, CPU data-access and full timeline
+capture are available in Agent and Qt. Data capture supports address-range
+and read/write filters, and reports actual translation/transfer failures.
 The shared system inspector exposes ARM register banks, CP15, cached TLB
 entries, permission-aware virtual translation and passive peripheral diagnostics. The native
 CPU/MMU, scheduler, RAM/DFLPT and all 27 peripheral instance codecs are
