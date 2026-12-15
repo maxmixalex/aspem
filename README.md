@@ -12,7 +12,9 @@ runtime. The old reference model remains available on the archived pre-native br
 The current candidate supports named calculators, independent windows,
 LCD palettes, machine states and a shared ARM/Thumb debugger. Program
 source can be searched, edited and imported under a new name through
-the original OS. HP-language stepping and live variable editing are open.
+the original OS. Use `--programs` for the Rev 17818 guest debugger, live HOME and local real
+variables, statement stepping and run-to-statement. From an empty HOME
+entry, store signed integers in A–Z through the original keyboard.
 Check [package acceptance](docs/ACCEPTANCE.md) before relying on a build.
 
 ## Build

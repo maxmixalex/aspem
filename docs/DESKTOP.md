@@ -36,7 +36,7 @@ can hold the same key independently.
 | --- | --- |
 | Ctrl+R / Ctrl+P | Run / pause |
 | Ctrl+T | Step one slot, ignoring stops for this step |
-| Execution → Target speed | 25–400% of the nominal slot budget, limited by host performance |
+| Emulation → Target speed | 25–400% of the nominal slot budget, limited by host performance |
 | View → LCD colors | Classic, grayscale, night or a custom pair of colors |
 | Ctrl+Shift+C | Copy the current tinted 256 × 128 display |
 | File → Save LCD image | Original grayscale pixels in a new PNG file |
@@ -62,7 +62,7 @@ by entering `PC` with Auto and Virtual selected.
 ## Manage Programs
 
 At HOME, release the keys and disconnect the virtual cable. Open
-**File → Browse calculator objects**, filter by name, type or index,
+**Storage → Browse calculator objects**, filter by name, type or index,
 then double-click a Program. Ctrl+F finds text. **Export Program source**
 writes the exact bytes of the selected original. **New Program** opens
 a blank editor. Enter a fresh name of one to eight ASCII letters and digits
@@ -72,12 +72,59 @@ starting with an uppercase letter. Letters must be uppercase.
 The replacement session is adopted only after directory and source readback.
 The original stays available on error and the editor keeps the draft.
 Unchanged text keeps its exact bytes. Edited text uses LF line endings and
-UTF-16LE without BOM, up to 16 KiB. The host editor cannot step through
-HP Program statements or inspect live language variables.
+UTF-16LE without BOM, up to 16 KiB. Use **Export object** for a raw binary copy of a catalog payload.
 
 Use **Shift**, release it, then **ON/C** for normal guest shutdown before
 exporting NAND or cold restarting. Save an entire machine state to retain
 work in RAM. Closing a window discards unsaved virtual changes.
+
+## Work with the stock interpreter
+
+Open **Debug → HP Programs** and **System variables** or add `--programs`
+to the launch command. On Rev 17818 start at an empty HOME input line,
+disconnect USB and turn off the Shift and Alpha indicators. Enter an
+exported zero-argument function name and choose **Run** or **Debug**.
+The desktop types the command through the key matrix. Cancel stops further
+keys and leaves any text already entered on the guest. CPU breakpoints
+and watchpoints also interrupt input.
+
+For example, import the following source as TEST7 in a disposable session.
+
+```
+EXPORT TEST7()
+BEGIN
+LOCAL X,Y;
+X:=12;
+Y:=X+4;
+X:=Y+1;
+RETURN X;
+END;
+```
+
+Choose **Debug**, then run to statement 5. The LCD should show RETURN X,
+with local X equal to 17 and Y equal to 16. **F2 Step** executes the return.
+**F3 Variables** uses the guest variable browser and **F4 Stop** exits
+this firmware's debugger. The active frame reports a statement ordinal,
+starting at one. Straight-line functions with one statement per line can
+also show the source selection. Resolve modal guest prompts on the keypad.
+Run-to-statement performs up to 128 steps and stops on function change or exit.
+
+The variable dock distinguishes the function scope from HOME. Double-click
+a HOME variable, enter a signed integer with up to twelve digits and use
+**Store** on an empty HOME line. Double-click a physical address to inspect
+it while paused. A zero constant may be shared among several locals.
+Preparing values and viewing the table never writes guest RAM directly.
+
+## Display references
+
+The built-in faceplate follows the [39gII photographs and LCD detail](https://www.keesvandersanden.nl/calculators/hp39gii.php)
+and the [HP User's Guide](https://literature.hpcalc.org/official/hp39gii-ug-en.pdf).
+The direction keys share a circular pad with independent hit regions.
+The status glass occupies the eight controller rows above the matrix.
+The byte-mode pattern is documented by the [ExistOS LCD driver](https://github.com/ExistOS-Team/ExistOS-For-HP39GII/blob/d5ba5f47cab8de795582863372860bfa0cc2a42b/OSLoader/drivers/display/stmp_lcdif.c).
+The packed-mode mapping uses the stock panel writes. Ghost segments
+show molded positions, while dark segments track guest state. Copy LCD
+and raw PNG capture retain the original matrix extents.
 
 ## Reopen a saved experiment
 

@@ -1,6 +1,6 @@
 # Aspem integration roadmap
 
-Current workbench baseline is Aspem `aa596ce`. The desktop comparison uses Emu98
+The desktop comparison uses Emu98
 main `233cb05` (0.2.1 candidate). The hardware target remains HP 39gII/STMP3770. Firmware
 versions are test samples, not different CPU models. Keep the native core
 authoritative; no duplicate emulator or physical-device dependency.
@@ -17,10 +17,10 @@ until the desktop is complete.
 
 | Milestone | Current state | Completion target |
 | --- | --- | --- |
-| Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded instruction, exception and CPU data transfer capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | All 27 devices expose fields. Paused traces link to disassembly and physical memory. Extend navigation to source-level execution once the HP interpreter is qualified. |
+| Shared debugger | Native PC breakpoints, masked register conditions, CPU data watchpoints, bounded instruction, exception and CPU data transfer capture, bounded step/run, physical backing reads, ARM/Thumb preview; Agent and Qt share execution policy | All 27 devices expose fields. Paused traces link to disassembly and physical memory. Rev 17818 guest stepping, run-to-statement and live real variables are shared with the SDK. |
 | Portable snapshots | Native forks, immutable in-memory checkpoints and launch-bound full-machine disk states shared by CLI, Agent and Qt; synthetic and Rev 17818 cross-process continuation, exact media deduplication | Further load/save performance, and optional session metadata. Preserve transactional restore. |
 | Desktop and Agent | Qt persistent per-preset calculator/developer layouts, recent calculator configurations, native keypad feedback, debug docks, keyboard sequences, named calculator library, independent windows, LCD palettes, checkpoints, bounded JSONL | Maintain a single built-in HP 39gII panel and responsive workbench. Structured automation, no frontend-specific emulator. |
-| Guest storage | Stock HID catalog, source search/edit, exact Program read/export and verified new Program import via independent forks | Normal OFF, NAND export and independent cold Program readback are covered. Expand verified object formats and management operations. |
+| Guest storage | Stock HID catalog, raw object export, source search/edit, exact Program read/export and verified new Program import via independent forks | Normal OFF, NAND export and independent cold Program readback are covered. Expand verified object formats and management operations. |
 | Release | Linux archive, SDK wheel, English and Simplified Chinese menus, offscreen original-firmware desktop checks | Windows deployment verification, broader language coverage and interactive desktop acceptance; no proprietary images bundled. |
 
 The debugger and original-firmware qualification are immediate priorities;

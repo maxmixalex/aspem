@@ -820,3 +820,35 @@ def test_advance_stops_between_chunks(
         with pytest.raises(AgentError):
             calc.advance(-1)
         assert calc.call("machine.status")["slots"] == 2
+
+
+def test_annunciators_and_home_validation(program: Path, executable: Path) -> None:
+    with Calculator(program, executable=executable, kind="sram") as c:
+        before = c.call("machine.status")
+        status = c.call("display.annunciators")
+        assert status["mask"] == status["bars"] == 0
+        assert not any(status.values())
+        assert c.call("program.inspect") == {
+            "available": False,
+            "globals": [],
+            "frames": [],
+            "source_utf16le": "",
+        }
+        assert c.call("program.until", {"statement": 2})["reason"] == "outside_debugger"
+        for method, params in (
+            ("program.run", {"name": "1X"}),
+            ("program.until", {"statement": 0}),
+            ("program.until", {"statement": 7, "max_steps": 129}),
+            ("storage.read_object", {"key": "0A0z"}),
+            ("storage.export_object", {"key": "0a", "path": "bad"}),
+            ("program.debug", {"name": "ABC()"}),
+            ("program.debug", {"name": "A\nenter"}),
+            ("program.control", {"action": "f6"}),
+            ("variable.store", {"name": "A", "value": True}),
+            ("variable.store", {"name": "A", "value": 10**12}),
+            ("variable.recall", {"name": "AZ"}),
+            ("program.debug", {"name": "ABC"}),
+        ):
+            with pytest.raises(AgentError):
+                c.call(method, params)
+            assert c.call("machine.status") == before

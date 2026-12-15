@@ -380,8 +380,10 @@ UTF-16LE source bytes as hex (`encoding`, `data`, `bytes`), up to 64 KiB.
 writing those exact bytes without a BOM or automatic newline conversion. The
 original directory is re-read on the private fork before requesting the object.
 An existing destination, including a dangling symlink, is refused. No object
-name is interpreted as a host path. Only Program source is exported in this
-checkpoint; other object types are listed, not decoded or exported.
+name is interpreted as a host path. For any catalog identity use `storage.read_object` or
+`storage.export_object` with the same arguments to retrieve the binary
+payload without the HID envelope. Inline payloads have `encoding: hex`
+and a 64 KiB limit. Treat raw objects as opaque and retain the catalog key.
 
 Each operation uses a bounded ten-second **virtual** execution budget and strict
 HID framing (512 objects, 1 MiB per object, 2 MiB combined reply data). Malformed,
@@ -400,7 +402,7 @@ Shift → ON/C (OFF) is necessary before cold restart or NAND export. In the
 Rev 17818 tests, immediate cold restart lost the large Program's source despite
 its directory entry being present, whereas normal OFF/ON preserved 16 KiB
 exactly. Runtime readback is not proof of durable storage. The desktop exposes
-the same new-Program transaction. Delete, other object import/export and
+the same new-Program transaction. Delete, import of other object types and
 direct physical USB are not implemented here.
 
 
@@ -445,3 +447,32 @@ Use `calc.advance(700_000_000)` for an SDK-side loop of bounded
 the final stop details, preserving the first breakpoint or watchpoint.
 The timeout applies to each individual request. An error leaves earlier
 chunks executed. The JSONL cap remains 50 million slots per request.
+
+## Panel and stock interpreter
+
+`display.annunciators` returns the live bit mask and individual flags.
+Bits 0–7 are left, right, upper, lower, busy, tx, rx and battery outline.
+`bars` contains bits 8–11 shifted down to a four-bit field. These are
+electrodes on the LCD. No percentage is inferred. A panel-only change
+can satisfy `machine.run_until` with `display_changed` while the matrix
+digest remains constant.
+
+With a Rev 17818 NAND session and a blank HOME line, try the TEST7 example
+in [the desktop guide](DESKTOP.md). Release all keys, clear modifiers
+and disconnect the virtual USB cable first.
+
+```python
+calc.call("program.debug", {"name": "TEST7"})
+hit = calc.call("program.until", {"statement": 5, "max_steps": 8})
+assert hit["reason"] == "statement"
+print(hit["view"]["frames"][-1])
+calc.call("program.control", {"action": "step"})
+calc.call("variable.store", {"name": "A", "value": -42})
+assert calc.call("program.inspect")["globals"][0]["value"] == "-42"
+```
+
+- `program.run` and `program.debug` invoke a zero-argument function. Names begin with A–Z and contain up to eight uppercase letters or digits. The firmware command is case sensitive.
+- `program.control` accepts the Rev 17818 softkeys `over`, `step`, `variables`, `stop` and `contents`. Use these only at the guest debugger menu. `variable.store` and `variable.recall` target HOME A–Z. Store accepts a signed integer of up to twelve digits.
+- These methods type physical keys under the session lock. Each transition uses bounded requests. A completed key sequence reports `reason=budget` and counts, not a guarantee that the guest accepted it. Check the frame and interpreter view. A CPU stop aborts the sequence.
+- `program.inspect` is passive. It returns `available`, a list of 27 real `globals` with decimal text and addresses, recognized interpreter `frames` with function, one-based statement ordinal and real locals, and `source_utf16le` as hex when a matching cached source is present. ROM revisions with other interpreter layouts are unqualified. An empty frame list can also mean the current expression has no recognized call.
+- `program.until` steps toward a statement in the current function. The default limit is 32 steps, maximum 128. Check for `statement`, `outside_debugger`, `function_changed`, `limit` or a CPU debug stop. Use bounded steps for guest dialogs, loops and prompts.

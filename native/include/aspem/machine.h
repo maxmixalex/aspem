@@ -282,6 +282,21 @@ AspemUSBResult aspem_machine_usb_packet_out(AspemMachine* machine, unsigned addr
 
 /* Raw 12-bit physical battery ADC input; sampled only by guest conversions. */
 bool aspem_machine_set_battery_adc(AspemMachine* machine, unsigned code);
+/* The molded status segments live outside the 256 x 128 matrix.
+ * The four battery bits describe individual bars, not an ADC percentage. */
+#define ASPEM_ANN_LEFT (1u << 0)
+#define ASPEM_ANN_RIGHT (1u << 1)
+#define ASPEM_ANN_UPPER (1u << 2)
+#define ASPEM_ANN_LOWER (1u << 3)
+#define ASPEM_ANN_BUSY (1u << 4)
+#define ASPEM_ANN_TX (1u << 5)
+#define ASPEM_ANN_RX (1u << 6)
+#define ASPEM_ANN_BATTERY (1u << 7)
+#define ASPEM_ANN_BAR1 (1u << 8)
+#define ASPEM_ANN_BAR2 (1u << 9)
+#define ASPEM_ANN_BAR3 (1u << 10)
+#define ASPEM_ANN_BAR4 (1u << 11)
+uint32_t aspem_machine_annunciators(const AspemMachine* machine);
 bool aspem_machine_frame(const AspemMachine* machine, uint8_t* pixels, size_t length);
 size_t aspem_machine_nand_size(const AspemMachine* machine);
 bool aspem_machine_copy_nand(const AspemMachine* machine, uint8_t* image, size_t length);

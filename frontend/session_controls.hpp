@@ -329,6 +329,80 @@ class SessionControls {
                 key(code, false);
         }
     }
+    // Rev 17818 HOME entry. Send real matrix transitions, never alter guest RAM.
+    // The caller must start at an empty HOME line or the debugger softkey menu.
+    static constexpr uint64_t home_hold = 8500000, home_settle = 17500000;
+    using HomeKeys = std::vector<std::string_view>;
+    HomeKeys home_keys(std::string_view action, std::string_view name = {},
+                       std::string_view value = {}) const {
+        require_running();
+        if (usb_connected_ || aspem_machine_powered_off(machine()) ||
+            std::any_of(keys_.begin(), keys_.end(), [](bool down) { return down; }) ||
+            (aspem_machine_annunciators(machine()) &
+             (ASPEM_ANN_LEFT | ASPEM_ANN_RIGHT | ASPEM_ANN_UPPER | ASPEM_ANN_LOWER)))
+            throw std::invalid_argument("Release keys, clear modifiers and disconnect USB first");
+        constexpr std::array<std::string_view, 26> letters{
+            "vars",   "math",  "fraction", "variable", "sin", "cos", "tan", "ln", "log",
+            "square", "power", "(",        ")",        "/",   ",",   "7",   "8",  "9",
+            "*",      "4",     "5",        "6",        "-",   "1",   "2",   "3"};
+        constexpr std::array<std::string_view, 10> digits{"0", "1", "2", "3", "4",
+                                                          "5", "6", "7", "8", "9"};
+        constexpr std::array<std::string_view, 5> actions{"over", "step", "variables", "stop",
+                                                          "contents"};
+        if (name.empty() && value.empty()) {
+            for (size_t i = 0; i < actions.size(); ++i)
+                if (action == actions[i])
+                    return {key_codes[i].first};
+        }
+        const auto upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+        if (name.empty() || name.size() > 8 || !upper(name.front()) ||
+            name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") !=
+                std::string_view::npos)
+            throw std::invalid_argument(
+                "Use a name starting with A-Z, followed by up to seven letters or digits");
+        HomeKeys plan;
+        if (action == "store" || action == "recall") {
+            if (name.size() != 1 || (action == "recall" && !value.empty()))
+                throw std::invalid_argument("A HOME variable must be A-Z");
+            if (action == "store") {
+                if (value.starts_with('-')) {
+                    plan.push_back("neg");
+                    value.remove_prefix(1);
+                }
+                if (value.empty() || value.size() > 12 ||
+                    value.find_first_not_of("0123456789") != std::string_view::npos)
+                    throw std::invalid_argument("Use a signed integer of up to 12 digits");
+                for (char c : value)
+                    plan.push_back(digits[c - '0']);
+                plan.emplace_back("f1");
+            }
+            plan.insert(plan.end(), {"alpha", letters[name.front() - 'A'], "enter"});
+            return plan;
+        }
+        if (!value.empty() || (action != "run" && action != "debug"))
+            throw std::invalid_argument("Unknown HOME action");
+        // debug is case sensitive. Shift, Alpha toggles the locked alphabet.
+        if (action == "debug")
+            plan = {"alpha", "alpha", "shift", "alpha", "variable", "sin",
+                    "math",  "5",     "tan",   "alpha", "("};
+        bool locked = false;
+        for (const char c : name) {
+            if (upper(c) != locked) {
+                if (!locked)
+                    plan.emplace_back("alpha");
+                plan.emplace_back("alpha");
+                locked = !locked;
+            }
+            plan.push_back(locked ? letters[c - 'A'] : digits[c - '0']);
+        }
+        if (locked)
+            plan.emplace_back("alpha");
+        plan.insert(plan.end(), {"(", ")"});
+        if (action == "debug")
+            plan.emplace_back(")");
+        plan.emplace_back("enter");
+        return plan;
+    }
     void require_stock_storage() const {
         require_running();
         if (!machine() || usb_connected_ || aspem_machine_powered_off(machine()) ||
@@ -341,12 +415,16 @@ class SessionControls {
         return StockStorage(machine()).list();
     }
     std::vector<uint8_t> stock_program(std::string_view key) const {
+        if (!key.starts_with("06"))
+            throw std::invalid_argument("Expected a Program identity");
+        return stock_object(key);
+    }
+    std::vector<uint8_t> stock_object(std::string_view key) const {
         if (key.size() < 4 || key.size() > 512 || key.size() % 4 ||
-            key.find_first_not_of("0123456789abcdef") != std::string_view::npos ||
-            !key.starts_with("06"))
-            throw std::invalid_argument("Invalid stock Program identity");
+            key.find_first_not_of("0123456789abcdef") != std::string_view::npos)
+            throw std::invalid_argument("Invalid stock object identity");
         require_stock_storage();
-        return StockStorage(machine()).program(key);
+        return StockStorage(machine()).object(key);
     }
     std::string import_stock_program(std::string_view name, std::span<const uint8_t> bytes) {
         const auto item = new_stock_program(name, bytes);
@@ -525,6 +603,7 @@ class SessionControls {
             throw std::invalid_argument("Invalid conditional execution budget or polling interval");
         using Frame = std::array<uint8_t, ASPEM_LCD_WIDTH * ASPEM_LCD_HEIGHT>;
         Frame baseline{}, current{};
+        const auto initial_segments = aspem_machine_annunciators(machine());
         if (condition == RunCondition::DisplayChanged &&
             !aspem_machine_frame(machine(), baseline.data(), baseline.size()))
             throw std::runtime_error("Cannot capture initial display");
@@ -534,7 +613,7 @@ class SessionControls {
                 return aspem_machine_powered_off(machine());
             if (!aspem_machine_frame(machine(), current.data(), current.size()))
                 throw std::runtime_error("Cannot observe display");
-            return current != baseline;
+            return current != baseline || initial_segments != aspem_machine_annunciators(machine());
         };
         while (true) {
             if (matched()) {

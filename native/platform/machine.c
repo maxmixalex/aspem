@@ -1487,6 +1487,29 @@ bool aspem_machine_set_battery_adc(AspemMachine* m, unsigned code) {
     stmp3770_lradc_set_battery_adc(STMP3770_LRADC(lradc), code);
     return complete(m, true);
 }
+uint32_t aspem_machine_annunciators(const AspemMachine* m) {
+    if (!m || !m->lcdif || m->powered_off)
+        return 0;
+    const STMP3770LCDIFState* s = (const STMP3770LCDIFState*)m->lcdif;
+    if (s->panel_sleep || !s->display_on)
+        return 0;
+    // Packed HP transfers address one 3-pixel group on a specific row.
+    // The byte interface uses the repeated 86-byte pattern documented by
+    // ExistOS OSLoader/drivers/display/stmp_lcdif.c, portDispSetIndicate.
+    static const struct {
+        uint8_t row, group, column;
+    } electrodes[] = {{6, 6, 37},  {4, 17, 64}, {2, 30, 10}, {0, 43, 44}, {1, 55, 82}, {3, 63, 28},
+                      {5, 69, 50}, {7, 84, 84}, {7, 76, 76}, {7, 77, 77}, {7, 75, 75}, {7, 78, 78}};
+    uint32_t mask = 0;
+    for (unsigned i = 0; i < sizeof(electrodes) / sizeof(electrodes[0]); ++i) {
+        unsigned x = s->panel_interface == 2 ? electrodes[i].group * 3 : electrodes[i].column;
+        const unsigned y = s->panel_interface == 2 ? electrodes[i].row : 0;
+        if (s->panel_vram[y * STMP3770_LCDIF_PANEL_WIDTH + x] < 128)
+            mask |= 1u << i;
+    }
+    return mask;
+}
+
 bool aspem_machine_frame(const AspemMachine* m, uint8_t* pixels, size_t length) {
     if (!m || !pixels || length != ASPEM_LCD_WIDTH * ASPEM_LCD_HEIGHT)
         return false;

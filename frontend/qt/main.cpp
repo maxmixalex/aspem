@@ -2,6 +2,11 @@
 #include "../session_controls.hpp"
 #include "../instruction_view.hpp"
 #include "program_editor.hpp"
+#include "../hp_inspector.hpp"
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QSpinBox>
+#include <QTextBlock>
 #include <QClipboard>
 #include <QCommandLineParser>
 #include <QColorDialog>
@@ -23,7 +28,8 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFormLayout>
-#include <QGridLayout>
+#include "faceplate.hpp"
+#include <QStyle>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QInputDialog>
@@ -38,8 +44,12 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QProgressBar>
+#include <QRegularExpression>
+#include <QRegularExpressionValidator>
 #include <QPushButton>
 #include <QSettings>
+#include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QStatusBar>
 #include <QTabWidget>
@@ -132,129 +142,9 @@ uint32_t parse_address(const QString& text) {
     return static_cast<uint32_t>(value);
 }
 
-class Lcd final : public QWidget {
-  public:
-    explicit Lcd(QWidget* parent) : QWidget(parent) {
-        setMinimumSize(256, 128);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        frame_.fill(255);
-    }
-    QColor ink{0x1c322e}, paper{0xd6e1c1};
-    bool loaded{};
-    void capture(const AspemMachine* machine) {
-        loaded = machine != nullptr;
-        frame_.fill(255);
-        if (machine)
-            aspem_machine_frame(machine, frame_.data(), frame_.size());
-        update();
-    }
-    QImage display_image() const {
-        QImage tinted = QImage(frame_.data(), ASPEM_LCD_WIDTH, ASPEM_LCD_HEIGHT, ASPEM_LCD_WIDTH,
-                               QImage::Format_Indexed8)
-                            .copy();
-        QList<QRgb> table;
-        for (int i = 0; i < 256; i++) {
-            auto channel = [i](int a, int b) { return (a * (255 - i) + b * i + 127) / 255; };
-            table.append(qRgb(channel(ink.red(), paper.red()), channel(ink.green(), paper.green()),
-                              channel(ink.blue(), paper.blue())));
-        }
-        tinted.setColorTable(table);
-        return tinted;
-    }
-    QImage image() const {
-        return QImage(frame_.data(), ASPEM_LCD_WIDTH, ASPEM_LCD_HEIGHT, ASPEM_LCD_WIDTH,
-                      QImage::Format_Grayscale8)
-            .copy();
-    }
-
-  protected:
-    void resizeEvent(QResizeEvent* event) override {
-        // In a narrow developer column give the space below the largest
-        // integer LCD zoom to the keypad instead of letterboxing twice.
-        const int scale = std::max(1, event->size().width() / ASPEM_LCD_WIDTH);
-        setMaximumHeight(scale * ASPEM_LCD_HEIGHT + 12);
-    }
-    void paintEvent(QPaintEvent*) override {
-        QPainter painter(this);
-        painter.fillRect(rect(), QColor("#24303b"));
-        const int scale =
-            std::max(1, std::min(width() / ASPEM_LCD_WIDTH, height() / ASPEM_LCD_HEIGHT));
-        const QSize size(ASPEM_LCD_WIDTH * scale, ASPEM_LCD_HEIGHT * scale);
-        const QRect target(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2),
-                           size);
-        painter.drawImage(target, display_image());
-        if (!loaded) {
-            painter.setPen(ink);
-            auto font = painter.font();
-            font.setPointSize(16);
-            font.setBold(true);
-            painter.setFont(font);
-            painter.drawText(target.adjusted(0, 0, 0, -28), Qt::AlignCenter, "HP 39gII");
-            font.setBold(false);
-            font.setPointSize(10);
-            painter.setFont(font);
-            painter.drawText(target.adjusted(0, 30, 0, 0), Qt::AlignCenter,
-                             ui("Open calculator…  •  Ctrl+O"));
-        }
-    }
-
-  private:
-    std::array<uint8_t, ASPEM_LCD_WIDTH * ASPEM_LCD_HEIGHT> frame_{};
-};
-
-/* A guest key can be held by either
- * the mouse or host keyboard without changing Qt's mouse-grab state. */
-class CalculatorKey final : public QPushButton {
-  public:
-    explicit CalculatorKey(const QString& label) : QPushButton(label) {}
-    void set_guest_pressed(bool pressed) {
-        if (guest_pressed_ != pressed) {
-            guest_pressed_ = pressed;
-            update();
-        }
-    }
-    bool guest_pressed() const {
-        return guest_pressed_;
-    }
-
-  protected:
-    void paintEvent(QPaintEvent*) override {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const auto key = text();
-        const bool numeric = key.size() == 1 && (key.at(0).isDigit() || key == ".");
-        QColor fill = numeric ? QColor("#dee5ed") : QColor("#435464");
-        if (key == "ENTER")
-            fill = QColor("#247883");
-        if (key == "SHIFT")
-            fill = QColor("#fac359");
-        if (key == "ALPHA")
-            fill = QColor("#72c4c4");
-        const bool down = guest_pressed_ || isDown();
-        if (underMouse() && isEnabled())
-            fill = fill.lighter(115);
-        if (down)
-            fill = QColor("#f8e4a4");
-        const QRectF face = QRectF(rect()).adjusted(1, down ? 3 : 1, -1, -3);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor("#121c24"));
-        painter.drawRoundedRect(face.translated(0, 2), 6, 6);
-        painter.setBrush(fill);
-        painter.drawRoundedRect(face, 6, 6);
-        painter.setPen(fill.lightness() > 145 ? QColor("#142436") : QColor("#f6fafc"));
-        auto faceFont = font();
-        faceFont.setBold(numeric || key == "ENTER");
-        faceFont.setPixelSize(qBound(11, height() / 2 - 3, 18));
-        while (faceFont.pixelSize() > 9 &&
-               QFontMetrics(faceFont).horizontalAdvance(key) > width() - 6)
-            faceFont.setPixelSize(faceFont.pixelSize() - 1);
-        painter.setFont(faceFont);
-        painter.drawText(face, Qt::AlignCenter, key);
-    }
-
-  private:
-    bool guest_pressed_{};
-};
+using aspem::desktop::CalculatorKey;
+using aspem::desktop::Faceplate;
+using aspem::desktop::Lcd;
 
 class LaunchDialog final : public QDialog {
   public:
@@ -354,33 +244,26 @@ class Window final : public QMainWindow {
   public:
     explicit Window(bool persist_layout = false) : persist_layout_(persist_layout) {
         setWindowTitle("Aspem — HP 39gII");
-        auto* central = new QWidget(this);
-        central->setObjectName("calculatorPanel");
-        central->setStyleSheet("#calculatorPanel {background:#24303b;} #model {color:#daf3ee; "
-                               "font-weight:bold; letter-spacing:2px;}");
-        auto* layout = new QVBoxLayout(central);
-        layout->setContentsMargins(14, 8, 14, 10);
-        auto* model = new QLabel("ASPEM    /    HP 39gII", central);
-        model->setObjectName("model");
-        layout->addWidget(model);
-        lcd_ = new Lcd(central);
-        layout->addWidget(lcd_, 1);
-        keypad_panel_ = new QWidget(central);
-        auto* keys = new QVBoxLayout(keypad_panel_);
-        keys->setContentsMargins(0, 0, 0, 0);
-        keys->setSpacing(5);
-        auto* soft = new QGridLayout;
-        soft->setSpacing(5);
-        for (size_t i = 0; i < softkeys.size(); ++i)
-            button(soft, softkeys[i], 0, static_cast<int>(i));
-        keys->addLayout(soft);
-        auto* grid = new QGridLayout;
-        grid->setSpacing(4);
-        for (size_t i = 0; i < keypad.size(); ++i)
-            button(grid, keypad[i], static_cast<int>(i / 5), static_cast<int>(i % 5));
-        keys->addLayout(grid);
-        layout->addWidget(keypad_panel_);
-        setCentralWidget(central);
+        face_ = new Faceplate(this);
+        lcd_ = face_->lcd;
+        int index = 0;
+        for (const auto& k : softkeys)
+            button(k, index++);
+        for (const auto& k : keypad)
+            button(k, index++);
+        setCentralWidget(face_);
+        face_->arrange();
+        screen_dock_ = new QDockWidget(ui("LCD monitor"), this);
+        screen_dock_->setObjectName("LcdMonitor");
+        monitor_ = new Lcd(screen_dock_);
+        monitor_->setMinimumSize(300, 180);
+        screen_dock_->setWidget(monitor_);
+        addDockWidget(Qt::RightDockWidgetArea, screen_dock_);
+        screen_dock_->hide();
+        connect(screen_dock_, &QDockWidget::visibilityChanged, this, [this](bool show) {
+            if (show)
+                monitor_->capture(machine_.get());
+        });
         build_debugger();
         auto* file = menuBar()->addMenu(ui("&File"));
         auto* create = file->addAction(ui("New window"));
@@ -502,8 +385,15 @@ class Window final : public QMainWindow {
         });
         file->addSeparator();
         connect(file->addAction(ui("Quit")), &QAction::triggered, this, &QWidget::close);
-        auto* execution = menuBar()->addMenu(ui("&Execution"));
-        auto* toolbar = addToolBar("Execution");
+        auto* execution = menuBar()->addMenu(ui("&Emulation"));
+        auto* toolbar = addToolBar(ui("&Emulation"));
+        toolbar->setIconSize(QSize(19, 19));
+        toolbar->setMovable(false);
+        open->setIcon(style()->standardIcon(QStyle::SP_DirOpenIcon));
+        toolbar->addAction(open);
+        library->setIcon(style()->standardIcon(QStyle::SP_FileDialogListView));
+        toolbar->addAction(library);
+        toolbar->addSeparator();
         toolbar->setObjectName("ExecutionToolbar");
         auto add = [&](const QString& name, auto action) {
             auto* item = execution->addAction(name);
@@ -537,7 +427,11 @@ class Window final : public QMainWindow {
                 code_->clear();
             });
         });
-        auto* checkpoints = menuBar()->addMenu(ui("&Checkpoints"));
+        run_->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
+        pause_->setIcon(style()->standardIcon(QStyle::SP_MediaPause));
+        step_->setIcon(style()->standardIcon(QStyle::SP_MediaSkipForward));
+        restart_->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+        auto* checkpoints = execution->addMenu(ui("&Checkpoints"));
         checkpoint_create_ = checkpoints->addAction(ui("Create checkpoint"));
         checkpoint_restore_ = checkpoints->addMenu(ui("Restore checkpoint"));
         checkpoint_drop_ = checkpoints->addMenu(ui("Discard checkpoint"));
@@ -550,6 +444,11 @@ class Window final : public QMainWindow {
             refresh_checkpoints();
         });
         connect(checkpoints, &QMenu::aboutToShow, this, [this] { refresh_checkpoints(); });
+        auto* debug = menuBar()->addMenu(ui("&Debug"));
+        debug->addAction(debug_dock_->toggleViewAction());
+        debug->addAction(code_dock_->toggleViewAction());
+        debug->addAction(trace_dock_->toggleViewAction());
+        auto* view = menuBar()->addMenu(ui("&View"));
         auto* hardware = menuBar()->addMenu(ui("&Hardware"));
         release_keys_ = hardware->addAction(ui("Release all guest keys"));
         connect(release_keys_, &QAction::triggered, this, [this] { release_keys(); });
@@ -574,7 +473,17 @@ class Window final : public QMainWindow {
             if (ok)
                 guarded([&] { controls_->set_battery(static_cast<unsigned>(value)); });
         });
-        auto* view = menuBar()->addMenu(ui("&View"));
+        auto* storage_menu = menuBar()->addMenu(ui("&Storage"));
+        for (auto* item : {storage_, new_program_, import_program_, export_action}) {
+            file->removeAction(item);
+            storage_menu->addAction(item);
+        }
+        build_programs();
+        debug->addAction(program_dock_->toggleViewAction());
+        debug->addAction(variables_dock_->toggleViewAction());
+        view->addAction(variables_dock_->toggleViewAction());
+        view->addAction(program_dock_->toggleViewAction());
+        view->addAction(screen_dock_->toggleViewAction());
         view->addAction(debug_dock_->toggleViewAction());
         view->addAction(code_dock_->toggleViewAction());
         view->addAction(trace_dock_->toggleViewAction());
@@ -584,14 +493,15 @@ class Window final : public QMainWindow {
         keypadAction->setChecked(true);
         connect(keypadAction, &QAction::toggled, this, [this](bool show) {
             release_keys();
-            keypad_panel_->setVisible(show);
+            face_->compact = !show;
+            face_->arrange();
         });
         auto* colors = view->addMenu(ui("LCD colors"));
         auto preset = [this, colors](const QString& name, QColor ink, QColor paper) {
             connect(colors->addAction(name), &QAction::triggered, this,
                     [this, ink, paper] { set_colors(ink, paper); });
         };
-        preset(ui("Classic"), QColor("#1c322e"), QColor("#d6e1c1"));
+        preset(ui("Classic"), QColor("#172020"), QColor("#c2cba9"));
         preset(ui("Grayscale"), Qt::black, Qt::white);
         preset(ui("Night"), QColor("#8aebdb"), QColor("#101e29"));
         connect(colors->addAction(ui("Custom...")), &QAction::triggered, this, [this] {
@@ -623,13 +533,25 @@ class Window final : public QMainWindow {
             apply_layout(developer_mode_, true);
         });
         auto* speed = execution->addMenu(ui("Target speed"));
+        auto* rateBox = new QComboBox(toolbar);
+        rateBox->setAccessibleName(ui("Target speed"));
+        rateBox->setFocusPolicy(Qt::NoFocus);
+        toolbar->addSeparator();
+        toolbar->addWidget(rateBox);
         for (int rate : {25, 50, 100, 200, 400}) {
             auto* action = speed->addAction(QString::number(rate) + "%");
             speed_targets_.addAction(action);
             action->setCheckable(true);
             action->setChecked(rate == 100);
-            connect(action, &QAction::triggered, this, [this, rate] { speed_percent_ = rate; });
+            rateBox->addItem(action->text(), rate);
+            connect(action, &QAction::triggered, this, [this, rateBox, rate] {
+                speed_percent_ = rate;
+                rateBox->setCurrentIndex(rateBox->findData(rate));
+            });
         }
+        rateBox->setCurrentIndex(2);
+        connect(rateBox, &QComboBox::activated, this,
+                [this](int index) { speed_targets_.actions().at(index)->trigger(); });
         auto* windows = menuBar()->addMenu(ui("&Window"));
         connect(windows, &QMenu::aboutToShow, this, [windows] {
             windows->clear();
@@ -646,6 +568,17 @@ class Window final : public QMainWindow {
                     w->activateWindow();
                 });
             }
+        });
+        auto* help = menuBar()->addMenu(ui("&Help"));
+        connect(help->addAction(ui("About Aspem")), &QAction::triggered, this, [this] {
+            QMessageBox::about(this, ui("About Aspem"),
+                               QStringLiteral("<h3>Aspem %1</h3><p>%2</p><p><a "
+                                              "href='https://github.com/maxmixalex/aspem'>GitHub</"
+                                              "a> · GPL-2.0-or-later · Qt %3</p>")
+                                   .arg(QCoreApplication::applicationVersion(),
+                                        ui("Independent HP 39gII emulator. Not affiliated with HP. "
+                                           "HP trademarks belong to their respective owners."),
+                                        QString::fromLatin1(qVersion())));
         });
         run_->setShortcut(QKeySequence("Ctrl+R"));
         pause_->setShortcut(QKeySequence("Ctrl+P"));
@@ -673,7 +606,7 @@ class Window final : public QMainWindow {
             if (next && next->window() == this && is_editor(next))
                 release_host_keys();
         });
-        resize(548, 746);
+        resize(474, std::min(948, screen()->availableGeometry().height() - 50));
         if (persist_layout_) {
             QSettings settings;
             restore_window_settings(settings);
@@ -700,11 +633,21 @@ class Window final : public QMainWindow {
             options.kind = static_cast<aspem::ImageKind>(i);
             options.image = host_path(args.value(kinds[i]));
         }
-        if (args.isSet("developer")) {
+        if (args.isSet("programs")) {
+            apply_layout(false, true);
+            resize(1210, 904);
+            splitDockWidget(program_dock_, variables_dock_, Qt::Horizontal);
+            variables_dock_->show();
+            program_dock_->show();
+            program_dock_->raise();
+            resizeDocks({program_dock_, variables_dock_}, {406, 327}, Qt::Horizontal);
+        } else if (args.isSet("developer")) {
             apply_layout(true);
             if (args.isSet("capture-window"))
-                resize(1360, 780);
+                resize(1320, 904);
         }
+        if (args.isSet("capture-window") && !args.isSet("developer") && !args.isSet("programs"))
+            resize(474, 948);
         if (options.image.empty()) {
             if (args.isSet("restore-state") || args.isSet("ocrom") || args.isSet("nand-image") ||
                 args.isSet("entry"))
@@ -728,12 +671,21 @@ class Window final : public QMainWindow {
     // Exercise the real Qt window and the same native session code, without
     // shipping a proprietary ROM or requiring a connected calculator.
     bool smoke_test() {
+        if (!program_dock_->isHidden() || program_dock_->widget()->isEnabled())
+            return false;
         if (!calculator_layout_->isChecked() || !debug_dock_->isHidden() ||
             !code_dock_->isHidden() || !trace_dock_->isHidden())
             return false;
+        if (face_->keys.size() != 51 || face_->keys[9]->wedge() != 0 ||
+            face_->keys[10]->wedge() != 1 || face_->keys[14]->wedge() != 3 ||
+            face_->keys[15]->wedge() != 2)
+            return false;
+        for (auto* key : face_->keys)
+            if (!key || key->isHidden())
+                return false;
         developer_layout_->trigger();
         if (!developer_layout_->isChecked() ||
-            dockWidgetArea(debug_dock_) != Qt::LeftDockWidgetArea ||
+            dockWidgetArea(debug_dock_) != Qt::RightDockWidgetArea ||
             dockWidgetArea(code_dock_) != Qt::RightDockWidgetArea ||
             !tabifiedDockWidgets(code_dock_).contains(trace_dock_) || debug_dock_->isHidden())
             return false;
@@ -778,7 +730,7 @@ class Window final : public QMainWindow {
             settings.setValue("layout/developer", QByteArray("invalid dock layout"));
             restored.restore_window_settings(settings);
             if (!restored.developer_layout_->isChecked() ||
-                restored.dockWidgetArea(restored.debug_dock_) != Qt::LeftDockWidgetArea)
+                restored.dockWidgetArea(restored.debug_dock_) != Qt::RightDockWidgetArea)
                 return false;
             apply_layout(true, true);
             calculator_layout_->trigger();
@@ -923,7 +875,7 @@ class Window final : public QMainWindow {
         developer_layout_->trigger();
         auto child = fork_window();
         if (!child->developer_layout_->isChecked() ||
-            child->dockWidgetArea(child->debug_dock_) != Qt::LeftDockWidgetArea ||
+            child->dockWidgetArea(child->debug_dock_) != Qt::RightDockWidgetArea ||
             aspem_machine_slots(machine_.get()) != before)
             return false;
         child->calculator_layout_->trigger();
@@ -1068,7 +1020,7 @@ class Window final : public QMainWindow {
         }
     }
     bool event(QEvent* event) override {
-        if (event->type() == QEvent::WindowDeactivate)
+        if (event->type() == QEvent::WindowDeactivate && !typing_)
             release_keys();
         return QMainWindow::event(event);
     }
@@ -1111,12 +1063,10 @@ class Window final : public QMainWindow {
                 return aspem::key_code(k.id);
         return std::nullopt;
     }
-    void button(QGridLayout* grid, const Key& k, int row, int column) {
-        auto* item = new CalculatorKey(QString::fromUtf8(k.name));
+    void button(const Key& k, int index) {
+        auto* item = new CalculatorKey(face_, QString::fromUtf8(k.name), index);
         item->setFocusPolicy(Qt::NoFocus);
-        item->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        item->setMinimumSize(40, 32);
-        grid->addWidget(item, row, column);
+        face_->keys[size_t(index)] = item;
         const auto code = aspem::key_code(k.id);
         key_buttons_[code] = item;
         item->setAccessibleName(QString::fromUtf8(k.name));
@@ -1183,9 +1133,343 @@ class Window final : public QMainWindow {
                                      QMessageBox::Yes | QMessageBox::Cancel,
                                      QMessageBox::Cancel) == QMessageBox::Yes;
     }
+    void build_programs() {
+        program_dock_ = new QDockWidget(ui("HP Programs"), this);
+        program_dock_->setObjectName("HPPrograms");
+        auto* page = new QWidget(program_dock_);
+        auto* column = new QVBoxLayout(page);
+        auto row = [column] {
+            auto* h = new QHBoxLayout;
+            column->addLayout(h);
+            return h;
+        };
+        auto button = [page](QHBoxLayout* bar, const QString& label, auto f) {
+            auto* b = new QPushButton(label, page);
+            bar->addWidget(b);
+            connect(b, &QPushButton::clicked, page, f);
+        };
+        auto* files = row();
+        button(files, ui("Calculator objects"), [this] { storage_->trigger(); });
+        button(files, ui("New Program..."), [this] { new_program_->trigger(); });
+        auto* hints = new QLabel(
+            ui("Start on an empty HOME line. Run and Debug call a zero-argument function."), page);
+        hints->setWordWrap(true);
+        column->addWidget(hints);
+        auto* invoke = row();
+        program_name_ = new QLineEdit(page);
+        program_name_->setPlaceholderText(ui("Function name"));
+        program_name_->setValidator(new QRegularExpressionValidator(
+            QRegularExpression("[A-Za-z][A-Za-z0-9]{0,7}"), program_name_));
+        invoke->addWidget(program_name_);
+        button(invoke, ui("Run"), [this] { send_home("run", program_name_->text()); });
+        button(invoke, ui("Debug"), [this] { send_home("debug", program_name_->text()); });
+        auto* find = new QLineEdit(page);
+        find->setPlaceholderText(ui("Find in source"));
+        column->addWidget(find);
+        source_view_ = new QPlainTextEdit(page);
+        source_view_->setReadOnly(true);
+        source_view_->setLineWrapMode(QPlainTextEdit::NoWrap);
+        source_view_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        source_view_->setPlaceholderText(
+            ui("Open a Program in Calculator objects to pin its source here."));
+        column->addWidget(source_view_, 1);
+        connect(find, &QLineEdit::returnPressed, page, [this, find] {
+            if (!find->text().isEmpty() && !source_view_->find(find->text())) {
+                source_view_->moveCursor(QTextCursor::Start);
+                source_view_->find(find->text());
+            }
+        });
+        call_stack_ = new QLabel(page);
+        call_stack_->setWordWrap(true);
+        call_stack_->setTextFormat(Qt::PlainText);
+        column->addWidget(call_stack_);
+        auto* target = row();
+        auto* statement = new QSpinBox(page);
+        statement->setRange(1, 32767);
+        statement->setPrefix(ui("Statement "));
+        target->addWidget(statement);
+        button(target, ui("Run to statement"),
+               [this, statement] { send_home("step", {}, {}, unsigned(statement->value())); });
+        column->addWidget(new QLabel(ui("Guest debugger • Rev 17818"), page));
+        auto* steps = row();
+        button(steps, ui("F1 Over"), [this] { send_home("over"); });
+        button(steps, ui("F2 Step"), [this] { send_home("step"); });
+        button(steps, ui("F4 Stop"), [this] { send_home("stop"); });
+        auto* context = row();
+        button(context, ui("F3 Variables"), [this] { send_home("variables"); });
+        button(context, ui("F5 Contents"), [this] { send_home("contents"); });
+        column->addWidget(new QLabel(ui("HOME variables"), page));
+        auto* variables = row();
+        auto* symbol = new QComboBox(page);
+        for (char ch = 'A'; ch <= 'Z'; ++ch)
+            symbol->addItem(QString(QChar::fromLatin1(ch)));
+        variables->addWidget(symbol);
+        auto* value = new QLineEdit(page);
+        value->setPlaceholderText(ui("Integer"));
+        value->setValidator(
+            new QRegularExpressionValidator(QRegularExpression("-?[0-9]{1,12}"), value));
+        variables->addWidget(value);
+        button(variables, ui("Store"),
+               [this, symbol, value] { send_home("store", symbol->currentText(), value->text()); });
+        button(variables, ui("Recall"),
+               [this, symbol] { send_home("recall", symbol->currentText()); });
+        variables_dock_ = new QDockWidget(ui("System variables"), this);
+        variables_dock_->setObjectName("SystemVariables");
+        variables_ = new QTableWidget(0, 4, variables_dock_);
+        variables_->setHorizontalHeaderLabels(
+            {ui("Name"), ui("Scope"), ui("Value"), ui("Address")});
+        variables_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        variables_->setSelectionBehavior(QAbstractItemView::SelectRows);
+        variables_->setSelectionMode(QAbstractItemView::SingleSelection);
+        variables_->verticalHeader()->hide();
+        variables_->verticalHeader()->setDefaultSectionSize(23);
+        variables_->setAlternatingRowColors(true);
+        variables_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        variables_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+        variables_->setMinimumWidth(272);
+        variables_dock_->setWidget(variables_);
+        addDockWidget(Qt::RightDockWidgetArea, variables_dock_);
+        variables_dock_->hide();
+        connect(variables_, &QTableWidget::cellDoubleClicked, this,
+                [this, symbol, value](int row, int col) {
+                    if (col == 3) {
+                        const auto target = variables_->item(row, 3)->text();
+                        if (!target.startsWith("0x"))
+                            return;
+                        pause();
+                        address_->setText(target);
+                        debug_dock_->show();
+                        debug_dock_->raise();
+                        refresh();
+                        return;
+                    }
+                    if (variables_->item(row, 1)->text() != "HOME")
+                        return;
+                    const auto i = symbol->findText(variables_->item(row, 0)->text());
+                    if (i < 0)
+                        return;
+                    symbol->setCurrentIndex(i);
+                    program_dock_->show();
+                    program_dock_->raise();
+                    value->setText(variables_->item(row, 2)->text());
+                    if (!value->hasAcceptableInput())
+                        value->clear();
+                    value->setFocus();
+                    value->selectAll();
+                });
+        for (auto* dock : {program_dock_, variables_dock_})
+            connect(dock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+                if (visible && controls_)
+                    refresh_hp();
+            });
+        program_dock_->setWidget(page);
+        addDockWidget(Qt::RightDockWidgetArea, program_dock_);
+        program_dock_->hide();
+    }
+    void refresh_hp() {
+        const auto view = boot_ && boot_->options().kind == aspem::ImageKind::Nand
+                              ? aspem::hp::inspect(machine_.get())
+                              : aspem::hp::View{};
+        QStringList frames;
+        int row = 0;
+        auto add = [&](const aspem::hp::Value& entry, const QString& scope) {
+            if (row >= variables_->rowCount())
+                variables_->insertRow(row);
+            const QStringList cells{
+                QString::fromStdString(entry.name), scope, QString::fromStdString(entry.text),
+                entry.address ? QStringLiteral("0x%1").arg(entry.address, 8, 16, QChar('0'))
+                              : QStringLiteral("—")};
+            for (int col = 0; col < 4; ++col) {
+                auto* cell = variables_->item(row, col);
+                if (!cell) {
+                    cell = new QTableWidgetItem;
+                    variables_->setItem(row, col, cell);
+                }
+                if (cell->text() != cells[col])
+                    cell->setText(cells[col]);
+            }
+            ++row;
+        };
+        for (const auto& frame : view.frames) {
+            const auto scope = QString::fromStdString(frame.function);
+            frames << ui("%1 • statement %2").arg(scope).arg(frame.statement);
+            for (const auto& local : frame.locals)
+                add(local, scope);
+        }
+        for (const auto& global : view.globals)
+            add(global, QStringLiteral("HOME"));
+        variables_->setRowCount(row);
+        call_stack_->setText(frames.isEmpty() ? ui("Debugger idle")
+                                              : frames.join(QStringLiteral("  →  ")));
+        QList<QTextEdit::ExtraSelection> marks;
+        if (!view.frames.empty()) {
+            const auto& current = view.frames.back();
+            const auto name = QString::fromStdString(current.function);
+            if (!view.source.empty() &&
+                (program_name_->text() != name || source_view_->toPlainText().isEmpty())) {
+                try {
+                    pin_program(name, view.source);
+                } catch (const std::invalid_argument&) {
+                    // A stale or incomplete cached string cannot replace pinned source.
+                }
+            }
+            // Only correlate straight-line, single-statement source. For blocks,
+            // the firmware ordinal, not a guessed text line, remains visible.
+            if (program_name_->text() == name && !source_view_->toPlainText().isEmpty()) {
+                auto* doc = source_view_->document();
+                QList<QTextBlock> statements;
+                bool body = false;
+                for (auto block = doc->begin(); block.isValid(); block = block.next()) {
+                    const auto text = block.text().trimmed();
+                    if (text.isEmpty() || text.startsWith("//"))
+                        continue;
+                    if (!body) {
+                        body = text == "BEGIN";
+                        continue;
+                    }
+                    if (text == "END;")
+                        break;
+                    if (text.count(';') != 1 || !text.endsWith(';') || text.contains('"') ||
+                        text.startsWith("IF ") || text.startsWith("FOR ") ||
+                        text.startsWith("WHILE ")) {
+                        statements.clear();
+                        break;
+                    }
+                    statements.append(block);
+                }
+                if (current.statement && current.statement <= unsigned(statements.size())) {
+                    QTextEdit::ExtraSelection marker;
+                    marker.format.setBackground(palette().highlight());
+                    marker.format.setForeground(palette().highlightedText());
+                    marker.format.setProperty(QTextFormat::FullWidthSelection, true);
+                    marker.cursor = QTextCursor(statements.at(current.statement - 1));
+                    marks.append(marker);
+                    if (last_statement_ != current.statement) {
+                        source_view_->setTextCursor(marker.cursor);
+                        source_view_->ensureCursorVisible();
+                    }
+                }
+            }
+            last_statement_ = current.statement;
+        } else {
+            last_statement_ = 0;
+        }
+        source_view_->setExtraSelections(marks);
+    }
+    void pin_program(const QString& name, const std::vector<uint8_t>& source) {
+        source_view_->setPlainText(aspem::desktop::decode_source(source));
+        program_name_->setText(name);
+    }
+    void send_home(std::string_view action, const QString& name = {}, const QString& value = {},
+                   unsigned until = 0) {
+        if (!controls_ || !boot_ || boot_->options().kind != aspem::ImageKind::Nand)
+            return;
+        const bool resume = timer_.isActive();
+        pause();
+        guarded([&] {
+            const auto keys =
+                controls_->home_keys(action, name.toUpper().toStdString(), value.toStdString());
+            std::string origin;
+            if (until) {
+                const auto start = aspem::hp::inspect(machine_.get());
+                if (start.frames.empty())
+                    throw std::invalid_argument("Start the stock debugger first");
+                if (start.frames.back().statement == until)
+                    return;
+                origin = start.frames.back().function;
+            }
+            unsigned steps = 0;
+            // Split each key into time slices. The dialog keeps other guest
+            // commands out while the user can cancel even during a long tap.
+            QDialog progress(this);
+            progress.setWindowTitle(ui("Calculator input"));
+            auto* box = new QVBoxLayout(&progress);
+            auto* key = new QLabel(&progress);
+            auto* bar = new QProgressBar(&progress);
+            auto* cancel = new QDialogButtonBox(QDialogButtonBox::Cancel, &progress);
+            box->addWidget(key);
+            box->addWidget(bar);
+            box->addWidget(cancel);
+            bar->setRange(0, int(keys.size()) * 2);
+            connect(cancel, &QDialogButtonBox::rejected, &progress, &QDialog::reject);
+            QTimer pump;
+            size_t phase = 0;
+            uint64_t remaining = 0;
+            std::optional<unsigned> down;
+            std::exception_ptr error;
+            connect(&pump, &QTimer::timeout, &progress, [&] {
+                try {
+                    if (!remaining) {
+                        const auto label = keys[phase / 2];
+                        const auto code = aspem::key_code(label);
+                        if (phase % 2 == 0) {
+                            key->setText(
+                                QStringLiteral("%1 / %2   %3")
+                                    .arg(phase / 2 + 1)
+                                    .arg(keys.size())
+                                    .arg(QString::fromUtf8(label.data(), qsizetype(label.size()))));
+                            controls_->key(code, true);
+                            down = code;
+                            remaining = aspem::SessionControls::home_hold;
+                        } else {
+                            controls_->key(code, false);
+                            down.reset();
+                            remaining = aspem::SessionControls::home_settle;
+                            if (phase + 1 == 2 * keys.size())
+                                remaining += 25000000;
+                        }
+                        refresh();
+                    }
+                    const auto chunk = std::min<uint64_t>(remaining, 500000);
+                    if (controls_->run(chunk, true).hit) {
+                        progress.reject();
+                        return;
+                    }
+                    remaining -= chunk;
+                    if (!remaining) {
+                        ++phase;
+                        bar->setValue(int(phase));
+                        if (phase == 2 * keys.size()) {
+                            if (until && ++steps < 128) {
+                                const auto current = aspem::hp::inspect(machine_.get());
+                                if (!current.frames.empty() &&
+                                    current.frames.back().function == origin &&
+                                    current.frames.back().statement != until) {
+                                    phase = 0;
+                                    progress.setWindowTitle(
+                                        ui("%1 • statement %2")
+                                            .arg(QString::fromStdString(origin))
+                                            .arg(current.frames.back().statement));
+                                    return;
+                                }
+                            }
+                            progress.accept();
+                        }
+                    }
+                } catch (...) {
+                    error = std::current_exception();
+                    progress.reject();
+                }
+            });
+            // A modal dialog deactivates the parent. The input plan owns
+            // synthetic keys until release, cancellation or a CPU stop.
+            QScopedValueRollback<bool> typing(typing_, true);
+            pump.start(0);
+            const auto accepted = progress.exec() == QDialog::Accepted;
+            pump.stop();
+            if (down && controls_->fault().empty())
+                controls_->key(*down, false);
+            if (error)
+                std::rethrow_exception(error);
+            if (resume && accepted && !until)
+                timer_.start();
+        });
+        setFocus();
+    }
     void import_program(const std::string& name, const std::vector<uint8_t>& source) {
         controls_->import_stock_program(name, source);
         pending_import_ = true;
+        pin_program(QString::fromStdString(name), source);
     }
     bool edit_program(QWidget* parent, std::vector<uint8_t> bytes) {
         aspem::desktop::ProgramEditor editor(
@@ -1232,6 +1516,25 @@ class Window final : public QMainWindow {
         }
         layout->addWidget(list, 1);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        auto* raw = buttons->addButton(ui("Export object..."), QDialogButtonBox::ActionRole);
+        raw->setEnabled(false);
+        connect(list, &QListWidget::currentRowChanged, &dialog,
+                [raw](int i) { raw->setEnabled(i >= 0); });
+        connect(raw, &QPushButton::clicked, &dialog, [&] {
+            const auto i = list->currentRow();
+            if (i < 0 || size_t(i) >= objects.size())
+                return;
+            const auto path =
+                QFileDialog::getSaveFileName(&dialog, ui("Export object..."), {}, "Binary (*.bin)");
+            if (path.isEmpty())
+                return;
+            try {
+                aspem::write_new_file(host_path(path),
+                                      controls_->stock_object(objects[size_t(i)].key()));
+            } catch (const std::exception& e) {
+                QMessageBox::warning(&dialog, ui("Operation failed"), QString::fromUtf8(e.what()));
+            }
+        });
         auto* export_program =
             buttons->addButton(ui("Export Program source..."), QDialogButtonBox::ActionRole);
         auto* edit = buttons->addButton(ui("Open source..."), QDialogButtonBox::ActionRole);
@@ -1241,7 +1544,10 @@ class Window final : public QMainWindow {
             if (row < 0 || size_t(row) >= objects.size() || objects[size_t(row)].kind != 6)
                 return;
             try {
-                if (edit_program(&dialog, controls_->stock_program(objects[size_t(row)].key())))
+                const auto& obj = objects[size_t(row)];
+                auto bytes = controls_->stock_program(obj.key());
+                pin_program(aspem::desktop::decode_source(obj.name), bytes);
+                if (edit_program(&dialog, std::move(bytes)))
                     dialog.accept();
             } catch (const std::exception& e) {
                 QMessageBox::warning(&dialog, "Read failed", QString::fromUtf8(e.what()));
@@ -1525,6 +1831,8 @@ class Window final : public QMainWindow {
         machine_ = std::move(fresh);
         boot_ = std::move(boot);
         pending_import_ = false;
+        program_name_->clear();
+        source_view_->clear();
         memory_->clear();
         code_->clear();
         controls_ = std::make_unique<aspem::SessionControls>(machine_,
@@ -1547,6 +1855,9 @@ class Window final : public QMainWindow {
             return;
         lcd_->ink = ink;
         lcd_->paper = paper;
+        monitor_->ink = ink;
+        monitor_->paper = paper;
+        monitor_->update();
         lcd_->update();
     }
     void restore_window_settings(QSettings& settings) {
@@ -1589,7 +1900,7 @@ class Window final : public QMainWindow {
             layout_states_[developer_mode_ ? 1 : 0] = saveState(layout_version);
         if (isVisible() && developer != developer_mode_ && !isMaximized() && !isFullScreen()) {
             const auto area = screen()->availableGeometry();
-            resize(std::min(developer ? 1360 : 548, area.width() - 32),
+            resize(std::min(developer ? 1320 : 474, area.width() - 32),
                    std::min(std::max(746, height()), area.height() - 56));
         }
         developer_mode_ = developer;
@@ -1601,21 +1912,29 @@ class Window final : public QMainWindow {
             refresh();
             return;
         }
+        program_dock_->hide();
+        variables_dock_->hide();
+        screen_dock_->hide();
         if (developer) {
             setDockNestingEnabled(true);
             for (auto* dock : {debug_dock_, code_dock_, trace_dock_}) {
                 dock->setFloating(false);
                 removeDockWidget(dock);
             }
-            addDockWidget(Qt::LeftDockWidgetArea, debug_dock_);
-            addDockWidget(Qt::RightDockWidgetArea, code_dock_);
+            addDockWidget(Qt::RightDockWidgetArea, debug_dock_);
+            splitDockWidget(debug_dock_, code_dock_, Qt::Horizontal);
             addDockWidget(Qt::RightDockWidgetArea, trace_dock_);
             tabifyDockWidget(code_dock_, trace_dock_);
+            tabifyDockWidget(debug_dock_, variables_dock_);
+            variables_dock_->show();
+            debug_dock_->raise();
+            tabifyDockWidget(code_dock_, program_dock_);
+            program_dock_->show();
             debug_dock_->show();
             code_dock_->show();
             trace_dock_->show();
             code_dock_->raise();
-            resizeDocks({debug_dock_, code_dock_}, {260, 300}, Qt::Horizontal);
+            resizeDocks({debug_dock_, code_dock_}, {405, 445}, Qt::Horizontal);
         } else {
             for (auto* dock : {debug_dock_, code_dock_, trace_dock_})
                 dock->hide();
@@ -2231,6 +2550,8 @@ class Window final : public QMainWindow {
         if (!lcd_ || !run_ || !usb_)
             return;
         lcd_->capture(machine_.get());
+        if (monitor_->isVisible())
+            monitor_->capture(machine_.get());
         if (copy_)
             copy_->setEnabled(bool(machine_));
         const bool loaded = bool(controls_);
@@ -2252,6 +2573,12 @@ class Window final : public QMainWindow {
         const bool storage_ready = ready && boot_->options().kind == aspem::ImageKind::Nand &&
                                    !controls_->usb_connected() &&
                                    !aspem_machine_powered_off(machine_.get());
+        if ((program_dock_->isVisible() || variables_dock_->isVisible()) &&
+            (!timer_.isActive() || !hp_refresh_.isValid() || hp_refresh_.elapsed() >= 175)) {
+            refresh_hp();
+            hp_refresh_.start();
+        }
+        program_dock_->widget()->setEnabled(storage_ready);
         storage_->setEnabled(storage_ready);
         new_program_->setEnabled(storage_ready);
         import_program_->setEnabled(storage_ready);
@@ -2328,7 +2655,18 @@ class Window final : public QMainWindow {
     std::array<bool, 81> host_keys_{}, mouse_keys_{};
     std::array<CalculatorKey*, 81> key_buttons_{};
     Lcd* lcd_{};
-    QWidget* keypad_panel_{};
+    Faceplate* face_{};
+    QDockWidget* screen_dock_{};
+    QDockWidget* program_dock_{};
+    QDockWidget* variables_dock_{};
+    QTableWidget* variables_{};
+    QLabel* call_stack_{};
+    QElapsedTimer hp_refresh_;
+    bool typing_{};
+    unsigned last_statement_{};
+    QLineEdit* program_name_{};
+    QPlainTextEdit* source_view_{};
+    Lcd* monitor_{};
     QAction* copy_{};
     QDockWidget *debug_dock_{}, *code_dock_{}, *trace_dock_{};
     QLabel* trace_label_{};
@@ -2365,13 +2703,16 @@ class Window final : public QMainWindow {
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setApplicationName("Aspem");
+    app.setApplicationVersion("0.1.0-dev");
     app.setOrganizationName("Aspem");
     QCommandLineParser args;
     args.addHelpOption();
+    args.addVersionOption();
     args.addOption({"language", "Interface language (system, en, zh_CN)", "locale", "system"});
     args.addOptions({{"smoke-test", "Run synthetic desktop checks"},
                      {"paused", "Start paused"},
                      {"developer", "Show developer layout"},
+                     {"programs", "Show HP Programs beside the calculator"},
                      {"sram", ui("SRAM program"), "path"},
                      {"sb", ui("SB firmware"), "path"},
                      {"rom", "ROM reset image", "path"},

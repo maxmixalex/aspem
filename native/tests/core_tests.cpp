@@ -1775,12 +1775,45 @@ int main() {
     check(activity.display_on, "sleep out reveals enabled display");
     check(aspem_machine_frame(machine.get(), frame.data(), frame.size()) && frame[0] == 0,
           "visible panel contents");
+    const auto data = [&](uint8_t value) {
+        check(aspem_machine_write(machine.get(), 0x80030000, 4, 0x00070001) &&
+                  aspem_machine_write(machine.get(), 0x800300b0, 1, value),
+              "panel data");
+    };
+    command(0x3a);
+    data(2);
+    command(0x2c);
+    for (unsigned i = 0; i < 86 * 8; i++)
+        data(0);
+    check(aspem_machine_annunciators(machine.get()) == 0, "white top rows have no segments");
+    const auto drive = [&](uint8_t y, uint8_t x, uint8_t value) {
+        command(0x2a);
+        data(0);
+        data(x);
+        data(0);
+        data(x);
+        command(0x2b);
+        data(0);
+        data(y);
+        data(0);
+        data(y);
+        command(0x2c);
+        data(value);
+    };
+    drive(6, 6, 255);
+    drive(0, 43, 255);
+    drive(7, 84, 255);
+    drive(7, 77, 255);
+    const uint32_t active = ASPEM_ANN_LEFT | ASPEM_ANN_LOWER | ASPEM_ANN_BATTERY | ASPEM_ANN_BAR2;
+    check(aspem_machine_annunciators(machine.get()) == active, "packed segment taps");
     command(0x10);
+    check(aspem_machine_annunciators(machine.get()) == 0, "sleep blanks segments");
     check(aspem_machine_frame(machine.get(), frame.data(), frame.size()) && frame[0] == 255,
           "sleep blanks panel");
     command(0x11);
     check(aspem_machine_frame(machine.get(), frame.data(), frame.size()) && frame[0] == 0,
           "sleep retains DDRAM");
+    check(aspem_machine_annunciators(machine.get()) == active, "wake restores segments");
     command(0x28);
     command(0x11);
     aspem_machine_activity(machine.get(), &activity);

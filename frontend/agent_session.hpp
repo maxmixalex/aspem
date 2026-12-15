@@ -3,6 +3,7 @@
 
 #include "session_controls.hpp"
 #include "instruction_view.hpp"
+#include "hp_inspector.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,15 @@
 #include <vector>
 
 namespace aspem {
+inline std::string annunciator_json(uint32_t mask) {
+    std::ostringstream out;
+    out << "{\"mask\":" << mask;
+    constexpr std::array names{"left", "right", "upper", "lower", "busy", "tx", "rx", "battery"};
+    for (unsigned i = 0; i < names.size(); ++i)
+        out << ",\"" << names[i] << "\":" << ((mask & (1u << i)) ? "true" : "false");
+    out << ",\"bars\":" << ((mask >> 8) & 15) << "}";
+    return out.str();
+}
 // Native local transport: one bounded text command, one JSON response. The
 // optional Python SDK supplies the public, ID-correlated JSONL protocol.
 class AgentSession : private SessionControls {
@@ -452,6 +462,49 @@ class AgentSession : private SessionControls {
                 restore_portable(boot_, path(args[1]));
             return status();
         }
+        if (op == "inspect-hp") {
+            arity(0);
+            const auto view =
+                boot_.options().kind == ImageKind::Nand ? hp::inspect(machine()) : hp::View{};
+            auto values = [](const auto& items) {
+                std::string rows = "[";
+                for (const auto& v : items) {
+                    if (rows.size() > 1)
+                        rows += ',';
+                    rows += "{\"name\":" + quote(v.name) + ",\"value\":" + quote(v.text) +
+                            ",\"address\":" + std::to_string(v.address) + "}";
+                }
+                return rows + "]";
+            };
+            std::string result =
+                "{\"available\":" + std::string(view.globals.empty() ? "false" : "true") +
+                ",\"globals\":" + values(view.globals) + ",\"frames\":[";
+            for (size_t i = 0; i < view.frames.size(); ++i) {
+                const auto& frame = view.frames[i];
+                if (i)
+                    result += ',';
+                result += "{\"function\":" + quote(frame.function) +
+                          ",\"statement\":" + std::to_string(frame.statement) +
+                          ",\"locals\":" + values(frame.locals) + "}";
+            }
+            return result +
+                   "],\"source_utf16le\":" + quote(hex(view.source.data(), view.source.size())) +
+                   "}";
+        }
+        if (op == "home-plan") {
+            if (args.size() < 2 || args.size() > 4 || boot_.options().kind != ImageKind::Nand)
+                throw std::invalid_argument("HOME input requires a stock NAND calculator");
+            const auto plan =
+                home_keys(args[1], args.size() > 2 ? args[2] : "", args.size() > 3 ? args[3] : "");
+            std::string keys;
+            for (const auto key : plan) {
+                if (!keys.empty())
+                    keys += ',';
+                keys += quote(key);
+            }
+            return "{\"hold\":" + std::to_string(home_hold) +
+                   ",\"settle\":" + std::to_string(home_settle) + ",\"keys\":[" + keys + "]}";
+        }
         if (op == "keys") {
             arity(0);
             std::string result = "[";
@@ -491,6 +544,10 @@ class AgentSession : private SessionControls {
                          : result.hit     ? "breakpoint"
                                           : "budget") +
                    watch_hit_json(result.watch) + ",\"state\":" + status() + '}';
+        }
+        if (op == "annunciators") {
+            arity(0);
+            return annunciator_json(aspem_machine_annunciators(machine()));
         }
         if (op == "frame") {
             arity(0);
@@ -677,8 +734,11 @@ class AgentSession : private SessionControls {
             return "{\"key\":" + quote(key) + ",\"bytes\":" + std::to_string(bytes.size()) +
                    ",\"guest_shutdown_required\":true,\"state\":" + status() + '}';
         }
-        if (op == "storage-list" || op == "program-read" || op == "program-export") {
-            arity(op == "storage-list" ? 0 : op == "program-read" ? 1 : 2);
+        if (op == "storage-list" || op == "program-read" || op == "program-export" ||
+            op == "object-read" || op == "object-export") {
+            const bool raw = op.starts_with("object-");
+            const bool save = op.ends_with("-export");
+            arity(op == "storage-list" ? 0 : save ? 2 : 1);
             if (boot_.options().kind != ImageKind::Nand)
                 throw std::invalid_argument("Stock storage requires NAND boot and normal OS HOME");
             if (op == "storage-list") {
@@ -699,17 +759,17 @@ class AgentSession : private SessionControls {
                 return result + "]}";
             }
             // Resolve/validate the caller-selected output path before the fork.
-            const auto output = op == "program-export" ? path(args[2]) : std::filesystem::path{};
-            const auto bytes = stock_program(args[1]);
-            if (op == "program-export") {
+            const auto output = save ? path(args[2]) : std::filesystem::path{};
+            const auto bytes = raw ? stock_object(args[1]) : stock_program(args[1]);
+            if (save) {
                 write_new_file(output, bytes);
                 return "{\"bytes\":" + std::to_string(bytes.size()) + '}';
             }
             if (bytes.size() > 65536)
-                throw std::runtime_error("Program exceeds inline response limit; use export");
+                throw std::runtime_error("Object exceeds inline response limit; use export");
             return "{\"bytes\":" + std::to_string(bytes.size()) +
-                   ",\"encoding\":\"utf-16le-hex\",\"data\":" +
-                   quote(hex(bytes.data(), bytes.size())) + '}';
+                   ",\"encoding\":" + quote(raw ? "hex" : "utf-16le-hex") +
+                   ",\"data\":" + quote(hex(bytes.data(), bytes.size())) + '}';
         }
         if (op == "nand-export") {
             arity(1);

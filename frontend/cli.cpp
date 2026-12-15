@@ -261,6 +261,7 @@ struct Result {
     AspemOcromStatus ocrom{};
     std::array<size_t, 2> serial_bytes{};
     std::array<uint64_t, 2> serial_dropped{};
+    uint32_t annunciators{};
     unsigned frame_levels{}, keys_completed{}, input_events_completed{};
     std::string error;
     aspem::UsbProbeResult usb;
@@ -318,6 +319,7 @@ void report(const Options& options, const Result& result) {
     std::cout << "],\"stop\":{\"status\":" << s.stop.status << ",\"pc\":" << s.stop.pc
               << ",\"instruction\":" << s.stop.instruction << ",\"address\":" << s.stop.address
               << ",\"detail\":" << s.stop.detail << "}},\"frame_levels\":" << result.frame_levels
+              << ",\"annunciators\":" << aspem::annunciator_json(result.annunciators)
               << ",\"activity\":{\"gated_slots\":" << result.activity.gated_slots
               << ",\"clock_running\":" << result.activity.clock_running
               << ",\"irq\":" << result.activity.irq << ",\"fiq\":" << result.activity.fiq
@@ -479,6 +481,7 @@ Result execute(const Options& options) {
                 result.completed = result.slots_completed == options.steps && result.error.empty();
             }
         }
+        result.annunciators = aspem_machine_annunciators(machine.get());
         Frame frame{};
         if (aspem_machine_frame(machine.get(), frame.data(), frame.size())) {
             std::array<bool, 256> seen{};

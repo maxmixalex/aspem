@@ -9,8 +9,8 @@
 #include <span>
 
 namespace aspem {
-// Normal-mode HP HID objects. Keep names and payloads in their original UTF-16LE
-// encoding; object identity is never interpreted as a host path.
+// Normal-mode HP HID objects. Keep binary payloads and original UTF-16LE
+// names; object identity is never interpreted as a host path.
 struct StockObject {
     uint8_t kind{}, index{};
     std::vector<uint8_t> name, payload;
@@ -206,11 +206,16 @@ class StockStorage {
         return objects;
     }
     std::vector<uint8_t> program(std::string_view key) {
+        if (!key.starts_with("06"))
+            throw std::invalid_argument("Expected a Program identity");
+        return object(key);
+    }
+    std::vector<uint8_t> object(std::string_view key) {
         const auto objects = list();
         const auto it = std::find_if(objects.begin(), objects.end(),
                                      [&](const auto& item) { return item.key() == key; });
-        if (it == objects.end() || it->kind != 6)
-            throw std::invalid_argument("Program identity is absent from stock directory");
+        if (it == objects.end())
+            throw std::invalid_argument("Object identity is absent from stock directory");
         const auto len = it->name.size();
         std::vector<uint8_t> message{0xf8,         1,         0, 0, 0, uint8_t(4 + len), it->kind,
                                      uint8_t(len), it->index, 0};
@@ -219,10 +224,10 @@ class StockStorage {
         message.insert(message.end(), it->name.begin(), it->name.end());
         const auto replies = request(message, 0xf7, false);
         if (replies.size() != 1)
-            throw std::runtime_error("Expected exactly one stock Program");
+            throw std::runtime_error("Expected exactly one stock object");
         auto item = parse_stock_object(replies[0]);
-        if (item.key() != key || item.payload.size() % 2)
-            throw std::runtime_error("Mismatched or incomplete stock Program");
+        if (item.key() != key || (item.kind == 6 && item.payload.size() % 2))
+            throw std::runtime_error("Mismatched or incomplete stock object");
         return std::move(item.payload);
     }
 

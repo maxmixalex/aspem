@@ -50,8 +50,16 @@ PYTHONPATH=python python3 share/aspem/tools/stock_acceptance.py \
 A successful check prints `"cold_readback": true` and `"inputs_unchanged": true`.
 The new process reopens the exported NAND without restoring a snapshot.
 For the actual scope tested see [stock validation](STOCK-VALIDATION.md).
-Physical USB, HP statement breakpoints, live HP variable editing, writes to
-other object types, and the Windows portable package remain unqualified.
+Run the following on an empty Rev 17818 HOME state with no Program named TEST7.
+It checks modifiers, verifies the source through the guest, steps to four
+different statements, compares two locals and reads A through both memory
+and HID. It does not save changes back to the input NAND.
+
+```sh
+PYTHONPATH=python python3 share/aspem/tools/stock_debugger.py \
+    --exe bin/aspem-cli --nand /path/to/Rev17818.bin --ocrom /path/to/ocrom.bin \
+    --restore-state /path/to/home.aspstate
+```
 
 ## Exercise the original Function app
 

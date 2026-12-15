@@ -17,8 +17,11 @@
 #include <string>
 #include <utility>
 #include <vector>
-#ifndef _WIN32
 #include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#include <sys/stat.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -206,7 +209,14 @@ inline void write_new_file(const std::filesystem::path& path, std::span<const ui
                             std::filesystem::path::string_type::npos)
         throw std::invalid_argument("Invalid output path");
 #ifdef _WIN32
-    auto* output = _wfopen(path.c_str(), L"wbx");
+    const int descriptor =
+        _wopen(path.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT,
+               _S_IREAD | _S_IWRITE);
+    if (descriptor < 0)
+        throw std::runtime_error("Cannot create new output file (destination must not exist)");
+    auto* output = _fdopen(descriptor, "wb");
+    if (!output)
+        _close(descriptor);
 #else
     const int descriptor = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (descriptor < 0)

@@ -8,12 +8,13 @@ import hashlib
 import json
 import os
 import queue
+import re
 import struct
 import subprocess
 import threading
 import zlib
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 MAX_RUN_SLOTS = 50_000_000
 MAX_REQUEST_BYTES = 32_768
@@ -57,6 +58,14 @@ METHODS: dict[str, dict[str, Any]] = {
     "keyboard.sequence": {"taps": "array:1..32 tap objects; total slots <= 50000000"},
     "display.capture": {"format?": "png|pgm|raw"},
     "display.digest": {},
+    "display.annunciators": {},
+    "program.inspect": {},
+    "program.until": {"statement": "1..32767", "max_steps?": "1..128"},
+    "program.run": {"name": "A-Z followed by 0..7 uppercase letters/digits"},
+    "program.debug": {"name": "A-Z followed by 0..7 uppercase letters/digits"},
+    "program.control": {"action": "over|step|variables|stop|contents"},
+    "variable.store": {"name": "A-Z", "value": "signed integer, up to 12 digits"},
+    "variable.recall": {"name": "A-Z"},
     "memory.read": {"address": "uint32", "count": "uint:1..4096"},
     "debug.cpu": {},
     "debug.translate": {
@@ -96,6 +105,8 @@ METHODS: dict[str, dict[str, Any]] = {
     "power.battery": {"adc": "uint:0..4095"},
     "storage.export_nand": {"path": "string"},
     "storage.list": {},
+    "storage.read_object": {"key": "identity from storage.list"},
+    "storage.export_object": {"key": "identity from storage.list", "path": "string"},
     "storage.read_program": {"key": "Program identity from storage.list"},
     "storage.export_program": {"key": "Program identity from storage.list", "path": "string"},
     "storage.import_program": {
@@ -105,6 +116,8 @@ METHODS: dict[str, dict[str, Any]] = {
 }
 
 NO_ARGS = {
+    "program.inspect": "inspect-hp",
+    "display.annunciators": "annunciators",
     "machine.info": "info",
     "machine.status": "status",
     "debug.cpu": "inspect-cpu",
@@ -331,6 +344,75 @@ class Calculator:
             return self._native(f"run-until {condition} {budget} {poll}")
         if method in {"keyboard.down", "keyboard.up"}:
             return self._native(f"{method.split('.')[-1]} {_key(params['key'])}")
+        if method == "program.until":
+            statement = _uint(params["statement"], 32767, 1)
+            limit = _uint(params.get("max_steps", 32), 128, 1)
+            with self._lock:
+                original = None
+                for steps in range(limit + 1):
+                    view = self.call("program.inspect")
+                    frames = view["frames"]
+                    if not frames:
+                        reason = "outside_debugger"
+                    elif original is not None and original != frames[-1]["function"]:
+                        reason = "function_changed"
+                    elif frames[-1]["statement"] == statement:
+                        reason = "statement"
+                    elif steps == limit:
+                        reason = "limit"
+                    else:
+                        original = frames[-1]["function"]
+                        tap = self.call("program.control", {"action": "step"})
+                        if tap["reason"] != "budget":
+                            return {
+                                "reason": tap["reason"],
+                                "steps": steps,
+                                "view": self.call("program.inspect"),
+                            }
+                        continue
+                    return {"reason": reason, "steps": steps, "view": view}
+        if method.startswith(("program.", "variable.")):
+            action = method.split(".")[1]
+            if action == "control":
+                action = params["action"]
+                if action not in ("over", "step", "variables", "stop", "contents"):
+                    raise AgentError("invalid_params", "Unknown debugger softkey")
+                command = f"home-plan {action}"
+            else:
+                name = params["name"]
+                pattern = r"[A-Z]" if method.startswith("variable.") else r"[A-Z][A-Z0-9]{0,7}"
+                if not isinstance(name, str) or not re.fullmatch(pattern, name):
+                    raise AgentError("invalid_params", "Invalid HOME name")
+                command = f"home-plan {action} {name}"
+                if action == "store":
+                    value = params["value"]
+                    if type(value) is not int or abs(value) >= 10**12:
+                        raise AgentError(
+                            "invalid_params", "Expected a signed integer up to 12 digits"
+                        )
+                    command += f" {value}"
+            # Hold the stream lock throughout entry, with a separate bounded
+            # response per tap. Stop before the next key on any CPU debug hit.
+            with self._lock:
+                plan = self._native(command)
+                completed = 0
+                slots = 0
+                for key in plan["keys"]:
+                    result = self.tap(key, plan["hold"], plan["settle"])
+                    slots += result["completed_slots"]
+                    if result["reason"] != "budget":
+                        break
+                    completed += 1
+                if completed == len(plan["keys"]):
+                    result = self.run(25_000_000)
+                    slots += result["completed_slots"]
+                return {
+                    "reason": result["reason"],
+                    "completed_keys": completed,
+                    "requested_keys": len(plan["keys"]),
+                    "completed_slots": slots,
+                    "state": result["state"],
+                }
         if method == "keyboard.tap":
             key, hold, settle = _tap(params)
             return self._native(f"tap {key} {hold} {settle}")
@@ -399,9 +481,9 @@ class Calculator:
                 raise AgentError("invalid_params", "Unknown instruction mode or address space")
             if space == "physical" and "address" not in params:
                 raise AgentError("invalid_params", "Physical instruction view requires an address")
-            address = str(_uint(params["address"], 0xFFFFFFFF)) if "address" in params else "pc"
+            target = str(_uint(params["address"], 0xFFFFFFFF)) if "address" in params else "pc"
             count = _uint(params.get("count", 16), 128, 1)
-            return self._native(f"disassemble {address} {count} {mode} {space}")
+            return self._native(f"disassemble {target} {count} {mode} {space}")
         if method == "memory.read":
             address = _uint(params["address"], 0xFFFFFFFF)
             count = _uint(params["count"], 4096, 1)
@@ -475,23 +557,29 @@ class Calculator:
             except UnicodeError as exc:
                 raise AgentError("invalid_params", "Invalid UTF-8 input path") from exc
             return self._native(f"program-import {name} {encoded}")
-        if method in {"storage.read_program", "storage.export_program"}:
+        if method in {
+            "storage.read_program",
+            "storage.export_program",
+            "storage.read_object",
+            "storage.export_object",
+        }:
+            kind = "object" if method.endswith("_object") else "program"
             key = _text(params["key"])
             if (
                 not 4 <= len(key) <= 512
                 or len(key) % 4
-                or not key.startswith("06")
+                or (kind == "program" and not key.startswith("06"))
                 or any(ch not in "0123456789abcdef" for ch in key)
             ):
-                raise AgentError("invalid_params", "Invalid stock Program identity")
-            if method == "storage.read_program":
-                return self._native(f"program-read {key}")
+                raise AgentError("invalid_params", "Invalid stock object identity")
+            if method.startswith("storage.read_"):
+                return self._native(f"{kind}-read {key}")
             path = _text(params["path"])
             try:
                 encoded = str(Path(path).absolute()).encode("utf-8").hex()
             except UnicodeError as exc:
                 raise AgentError("invalid_params", "Invalid UTF-8 output path") from exc
-            return self._native(f"program-export {key} {encoded}")
+            return self._native(f"{kind}-export {key} {encoded}")
         if method in {"storage.export_nand", "snapshot.save", "snapshot.restore"}:
             path = _text(params["path"])
             try:
@@ -507,7 +595,7 @@ class Calculator:
         raise AssertionError("Method table and dispatcher disagree")
 
     def run(self, slots: int) -> dict[str, Any]:
-        return self.call("machine.run", {"slots": slots})
+        return cast(dict[str, Any], self.call("machine.run", {"slots": slots}))
 
     def advance(self, slots: int) -> dict[str, Any]:
         """Run a long SDK budget in bounded requests, stopping on the first debug hit.
@@ -535,8 +623,11 @@ class Calculator:
     def tap(
         self, key: str, hold_slots: int = DEFAULT_HOLD, settle_slots: int = DEFAULT_SETTLE
     ) -> dict[str, Any]:
-        return self.call(
-            "keyboard.tap", {"key": key, "hold_slots": hold_slots, "settle_slots": settle_slots}
+        return cast(
+            dict[str, Any],
+            self.call(
+                "keyboard.tap", {"key": key, "hold_slots": hold_slots, "settle_slots": settle_slots}
+            ),
         )
 
     def screenshot(self, path: str | Path) -> None:

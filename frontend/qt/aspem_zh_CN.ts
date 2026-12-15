@@ -132,5 +132,37 @@
 <message><source>Capturing</source><translation>正在追踪</translation></message>
 <message><source>Stopped</source><translation>已停止</translation></message>
 <message><source>%1 — %2/%3 retained, %4 overwritten</source><translation>%1，保留 %2/%3 条，已覆盖 %4 条</translation></message>
+<message><source>LCD monitor</source><translation>独立屏幕</translation></message>
+<message><source>&amp;Emulation</source><translation>模拟(&amp;E)</translation></message>
+<message><source>&amp;Debug</source><translation>调试(&amp;D)</translation></message>
+<message><source>&amp;Storage</source><translation>存储(&amp;S)</translation></message>
+<message><source>&amp;Help</source><translation>帮助(&amp;H)</translation></message>
+<message><source>About Aspem</source><translation>关于 Aspem</translation></message>
+<message><source>Independent HP 39gII emulator. Not affiliated with HP. HP trademarks belong to their respective owners.</source><translation>独立开发的 HP 39gII 模拟器，与 HP 无隶属关系。相关商标归原持有人所有。</translation></message>
+<message><source>HP Programs</source><translation>HP 程序</translation></message>
+<message><source>Start on an empty HOME line. Run and Debug call a zero-argument function.</source><translation>请从 HOME 的空白输入行开始。运行与调试均调用无参数函数。</translation></message>
+<message><source>Function name</source><translation>函数名</translation></message>
+<message><source>Debug</source><translation>调试</translation></message>
+<message><source>Open a Program in Calculator objects to pin its source here.</source><translation>在计算器对象中打开程序，即可在此查看源码。</translation></message>
+<message><source>Guest debugger • Rev 17818</source><translation>原厂调试器 · Rev 17818</translation></message>
+<message><source>F1 Over</source><translation>F1 跳过</translation></message>
+<message><source>F2 Step</source><translation>F2 单步</translation></message>
+<message><source>F4 Stop</source><translation>F4 停止</translation></message>
+<message><source>F3 Variables</source><translation>F3 变量</translation></message>
+<message><source>F5 Contents</source><translation>F5 内容</translation></message>
+<message><source>HOME variables</source><translation>HOME 变量</translation></message>
+<message><source>Integer</source><translation>整数</translation></message>
+<message><source>Store</source><translation>存储</translation></message>
+<message><source>Recall</source><translation>读取</translation></message>
+<message><source>Calculator input</source><translation>计算器输入</translation></message>
+<message><source>Scope</source><translation>作用域</translation></message>
+<message><source>Value</source><translation>值</translation></message>
+<message><source>Address</source><translation>地址</translation></message>
+<message><source>Statement </source><translation>语句 </translation></message>
+<message><source>Run to statement</source><translation>运行至语句</translation></message>
+<message><source>System variables</source><translation>系统变量</translation></message>
+<message><source>%1 • statement %2</source><translation>%1 · 第 %2 条语句</translation></message>
+<message><source>Debugger idle</source><translation>调试器空闲</translation></message>
+<message><source>Export object...</source><translation>导出对象…</translation></message>
 </context>
 </TS>
