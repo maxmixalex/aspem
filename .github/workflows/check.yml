@@ -15,7 +15,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y clang-18 clang-format-18 clang-tidy-18 cmake ninja-build libssl-dev qt6-base-dev qt6-l10n-tools
+      - name: Install native dependencies from Ubuntu
+        shell: bash
+        run: |
+          # Only the runner's Ubuntu archive supplies dependencies here.
+          # Leave unrelated vendor feeds out of this job's APT configuration.
+          sources="$RUNNER_TEMP/aspem-apt"
+          mkdir -p "$sources"
+          for file in /etc/apt/sources.list.d/ubuntu*.sources /etc/apt/sources.list.d/ubuntu*.list; do
+            if [[ -f "$file" ]]; then cp "$file" "$sources/"; fi
+          done
+          options=(-o "Dir::Etc::sourceparts=$sources" -o Acquire::Retries=3)
+          sudo apt-get "${options[@]}" update
+          sudo apt-get "${options[@]}" install -y clang-18 clang-format-18 clang-tidy-18 cmake ninja-build libssl-dev qt6-base-dev qt6-l10n-tools
       - run: python -m pip install --group dev
       - run: python build.py test --jobs 4 --cc clang-18 --cxx clang++-18
       - run: python build.py format-check
