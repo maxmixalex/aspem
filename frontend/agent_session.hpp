@@ -314,6 +314,18 @@ class AgentSession : private SessionControls {
             if (!first)
                 result += ',';
             first = false;
+            if (entry.data.width) {
+                const auto& row = entry.data;
+                result += "{\"kind\":\"data\",\"access\":" + quote(row.write ? "write" : "read") +
+                          ",\"slot\":" + std::to_string(row.slot) +
+                          ",\"time_ns\":" + std::to_string(row.time_ns) +
+                          ",\"pc\":" + std::to_string(row.pc) +
+                          ",\"virtual\":" + std::to_string(row.virtual_address) +
+                          ",\"physical\":" + std::to_string(row.physical_address) +
+                          ",\"width\":" + std::to_string(row.width) +
+                          ",\"value\":" + std::to_string(row.value) + '}';
+                continue;
+            }
             if (entry.is_exception) {
                 const auto& row = entry.exception;
                 result += "{\"kind\":\"exception\",\"exception\":" +

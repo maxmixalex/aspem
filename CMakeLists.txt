@@ -67,3 +67,46 @@ endif()
 install(DIRECTORY python/aspem_agent DESTINATION python
     PATTERN "__pycache__" EXCLUDE)
 install(FILES LICENSE LICENSES.md licenses/Orchard-MIT.txt DESTINATION share/aspem/licenses)
+
+# Linguist is a build-time tool only. Embed the catalog so moved binaries
+# never depend on a working directory or a user's translation search path.
+if(ASPEM_QT)
+    find_program(ASPEM_LRELEASE NAMES lrelease-qt6 lrelease6 lrelease
+        HINTS "${QT6_INSTALL_PREFIX}/lib/qt6/bin" "${QT6_INSTALL_PREFIX}/bin"
+              /usr/lib/qt6/bin)
+    if(ASPEM_LRELEASE)
+        set(catalog "${CMAKE_CURRENT_BINARY_DIR}/aspem_zh_CN.qm")
+        add_custom_command(OUTPUT "${catalog}"
+            COMMAND "${ASPEM_LRELEASE}" "${CMAKE_CURRENT_SOURCE_DIR}/frontend/qt/aspem_zh_CN.ts" -qm "${catalog}"
+            DEPENDS frontend/qt/aspem_zh_CN.ts VERBATIM)
+        set_source_files_properties("${catalog}" PROPERTIES GENERATED TRUE QT_RESOURCE_ALIAS "aspem_zh_CN.qm")
+        qt_add_resources(aspem-qt "translations" PREFIX "/i18n" FILES "${catalog}")
+        add_test(NAME qt-zh COMMAND aspem-qt --smoke-test --language zh_CN)
+        set_tests_properties(qt-zh PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    else()
+        message(STATUS "Qt Linguist not found, building English desktop only")
+    endif()
+endif()
+
+install(FILES README.md README.zh-CN.md docs/AGENT-API.md docs/DESKTOP.md docs/STATE-FORMAT.md
+    DESTINATION share/aspem)
+if(WIN32)
+    if(MSVC)
+        target_compile_options(aspem-cli PRIVATE /utf-8)
+        if(ASPEM_QT)
+            target_compile_options(aspem-qt PRIVATE /utf-8)
+        endif()
+    endif()
+    if(ASPEM_QT AND Qt6_VERSION VERSION_GREATER_EQUAL 6.5)
+        qt_generate_deploy_app_script(TARGET aspem-qt OUTPUT_SCRIPT deploy_script)
+        install(SCRIPT ${deploy_script})
+    endif()
+    set(CPACK_GENERATOR ZIP)
+else()
+    set(CPACK_GENERATOR TGZ)
+endif()
+set(CPACK_PACKAGE_NAME Aspem)
+set(CPACK_PACKAGE_VENDOR "Aspem contributors")
+set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}-dev")
+set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
+include(CPack)

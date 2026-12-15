@@ -2,6 +2,7 @@
 #include "machine_internal.h"
 #include "../arm/internal.h"
 #include "device_types.h"
+#include "device_debug.h"
 #include "soc_map.h"
 #include "aspem/machine.h"
 #include "hw/arm/stmp3770_uartapp.h"
@@ -600,12 +601,21 @@ typedef struct {
     size_t count;
     AspemWatchHit* result;
     uint32_t pc;
+    AspemDataTraceFn data;
+    void* opaque;
+    uint64_t slot, time_ns;
 } WatchObservation;
 
 static void observe_data_transfer(void* opaque, uint32_t va, uint32_t pa, unsigned width,
                                   uint32_t value, bool write) {
     WatchObservation* observer = opaque;
-    if (observer->result->hit)
+    uint32_t mask = width == 4 ? UINT32_MAX : (1u << (8 * width)) - 1u;
+    if (observer->data) {
+        AspemDataTraceEntry entry = {
+            observer->slot, observer->time_ns, observer->pc, va, pa, value & mask, width, write};
+        observer->data(observer->opaque, &entry);
+    }
+    if (!observer->result || observer->result->hit)
         return;
     for (size_t i = 0; i < observer->count; ++i) {
         const AspemWatchpoint* watch = &observer->watches[i];
@@ -613,7 +623,6 @@ static void observe_data_transfer(void* opaque, uint32_t va, uint32_t pa, unsign
         if (!(watch->access & (write ? 2u : 1u)) || (uint64_t)address + width <= watch->address ||
             (uint64_t)watch->address + watch->length <= address)
             continue;
-        uint32_t mask = width == 4 ? UINT32_MAX : (1u << (8 * width)) - 1u;
         *observer->result = (AspemWatchHit){
             .hit = true,
             .write = write,
@@ -643,6 +652,15 @@ bool aspem_machine_run_event_trace(AspemMachine* m, uint64_t steps,
                                    const AspemWatchpoint* watches, size_t watch_count,
                                    AspemWatchHit* watch_hit, AspemTraceFn trace,
                                    AspemExceptionTraceFn exception, void* opaque) {
+    return aspem_machine_run_observed(m, steps, breakpoints, count, hit, watches, watch_count,
+                                      watch_hit, trace, exception, NULL, opaque);
+}
+
+bool aspem_machine_run_observed(AspemMachine* m, uint64_t steps, const AspemBreakpoint* breakpoints,
+                                size_t count, bool* hit, const AspemWatchpoint* watches,
+                                size_t watch_count, AspemWatchHit* watch_hit, AspemTraceFn trace,
+                                AspemExceptionTraceFn exception, AspemDataTraceFn data,
+                                void* opaque) {
     if (hit)
         *hit = false;
     if (watch_hit)
@@ -656,7 +674,11 @@ bool aspem_machine_run_event_trace(AspemMachine* m, uint64_t steps,
             (uint64_t)watch->address + watch->length > UINT64_C(0x100000000))
             return false;
     }
-    WatchObservation observer = {watches, watch_count, watch_hit, 0};
+    WatchObservation observer = {.watches = watches,
+                                 .count = watch_count,
+                                 .result = watch_hit,
+                                 .data = data,
+                                 .opaque = opaque};
     for (size_t i = 0; i < count; ++i) {
         const AspemBreakpoint* bp = &breakpoints[i];
         if (bp->register_index > 16 || (bp->value & ~bp->mask))
@@ -710,8 +732,10 @@ bool aspem_machine_run_event_trace(AspemMachine* m, uint64_t steps,
         if (!m->clock_permitted && aspem_arm_waiting(m->cpu)) {
             ++m->gated_slots;
         } else {
-            if (watch_count) {
+            if (watch_count || data) {
                 observer.pc = m->cpu->cpu.r[15];
+                observer.slot = m->ticks;
+                observer.time_ns = m->now;
                 m->cpu->observe_data = observe_data_transfer;
                 m->cpu->observe_opaque = &observer;
             }
@@ -757,7 +781,7 @@ bool aspem_machine_run_event_trace(AspemMachine* m, uint64_t steps,
                 }
                 exception(opaque, &event);
             }
-            if (watch_count) {
+            if (watch_count || data) {
                 m->cpu->observe_data = NULL;
                 m->cpu->observe_opaque = NULL;
             }
@@ -994,6 +1018,191 @@ size_t aspem_machine_inspect_fields(const AspemMachine* m, uint32_t base, AspemD
         FIELD("PANEL_Y", s->panel_y);
         FIELD("DISPLAY_ON", s->display_on);
         FIELD("PANEL_SLEEP", s->panel_sleep);
+        break;
+    }
+    case STMP3770_POWER_ADDR:
+        return inspect_power(d, fields, capacity);
+    case STMP3770_DIGCTL_ADDR:
+        return inspect_digctl(d, fields, capacity);
+    case STMP3770_LRADC_ADDR:
+        return inspect_lradc(d, fields, capacity);
+    case STMP3770_DCP_ADDR:
+        return inspect_dcp(d, fields, capacity);
+    case STMP3770_DRI_ADDR:
+        return inspect_dri(d, fields, capacity);
+    case STMP3770_SPDIF_ADDR:
+        return inspect_spdif(d, fields, capacity);
+    case STMP3770_TIMERS_ADDR: {
+        const STMP3770TimerState* s = (const STMP3770TimerState*)d;
+        FIELD("ROTCTRL", s->rotctrl);
+        FIELD("ROTCOUNT", s->rotcount);
+        FIELD("XTAL_GATED", s->xtal_gated);
+        FIELD("XBUS_DIV", s->xbus_div);
+        FIELD("TIMCTRL0", s->timer[0].timctrl);
+        FIELD("FIXED_COUNT0", s->timer[0].fixed_count);
+        FIELD("RUNNING0", s->timer[0].running);
+        FIELD("TIMCTRL1", s->timer[1].timctrl);
+        FIELD("FIXED_COUNT1", s->timer[1].fixed_count);
+        FIELD("RUNNING1", s->timer[1].running);
+        FIELD("TIMCTRL2", s->timer[2].timctrl);
+        FIELD("FIXED_COUNT2", s->timer[2].fixed_count);
+        FIELD("RUNNING2", s->timer[2].running);
+        FIELD("TIMCTRL3", s->timer[3].timctrl);
+        FIELD("FIXED_COUNT3", s->timer[3].fixed_count);
+        FIELD("RUNNING3", s->timer[3].running);
+        break;
+    }
+    case STMP3770_PINCTRL_ADDR: {
+        const STMP3770PINCTRLState* s = (const STMP3770PINCTRLState*)d;
+        FIELD("CTRL", s->ctrl);
+        FIELD("DIN0", s->din[0]);
+        FIELD("DIN1", s->din[1]);
+        FIELD("DIN2", s->din[2]);
+        FIELD("DIN3", s->din[3]);
+        FIELD("DOUT0", s->dout[0]);
+        FIELD("DOUT1", s->dout[1]);
+        FIELD("DOUT2", s->dout[2]);
+        FIELD("DOUT3", s->dout[3]);
+        FIELD("DOE0", s->doe[0]);
+        FIELD("DOE1", s->doe[1]);
+        FIELD("DOE2", s->doe[2]);
+        FIELD("DOE3", s->doe[3]);
+        FIELD("IRQEN0", s->irqen[0]);
+        FIELD("IRQEN1", s->irqen[1]);
+        FIELD("IRQEN2", s->irqen[2]);
+        FIELD("IRQEN3", s->irqen[3]);
+        FIELD("IRQSTAT0", s->irqstat[0]);
+        FIELD("IRQSTAT1", s->irqstat[1]);
+        FIELD("IRQSTAT2", s->irqstat[2]);
+        FIELD("IRQSTAT3", s->irqstat[3]);
+        FIELD("KEY_STATE0", s->key_state[0]);
+        FIELD("KEY_STATE1", s->key_state[1]);
+        break;
+    }
+    case STMP3770_PWM_ADDR: {
+        const STMP3770PWMState* s = (const STMP3770PWMState*)d;
+        FIELD("CTRL0", s->ctrl0);
+        FIELD("PERIOD0", s->period[0]);
+        FIELD("PERIOD1", s->period[1]);
+        FIELD("PERIOD2", s->period[2]);
+        FIELD("PERIOD3", s->period[3]);
+        FIELD("PERIOD4", s->period[4]);
+        FIELD("ACTIVE0", s->active[0]);
+        FIELD("ACTIVE1", s->active[1]);
+        FIELD("ACTIVE2", s->active[2]);
+        FIELD("ACTIVE3", s->active[3]);
+        FIELD("ACTIVE4", s->active[4]);
+        FIELD("DUTY0", s->duty[0]);
+        FIELD("DUTY1", s->duty[1]);
+        FIELD("DUTY2", s->duty[2]);
+        FIELD("DUTY3", s->duty[3]);
+        FIELD("DUTY4", s->duty[4]);
+        FIELD("XTAL_GATED", s->xtal_gated);
+        FIELD("PWM2_ANALOG_ENABLE", s->pwm2_analog_enable);
+        break;
+    }
+    case STMP3770_RTC_ADDR: {
+        const STMP3770RTCState* s = (const STMP3770RTCState*)d;
+        FIELD("CTRL", s->ctrl);
+        FIELD("STAT", s->stat);
+        FIELD("SECONDS_LATCH", s->seconds);
+        FIELD("MILLISECONDS_LATCH", s->milliseconds);
+        FIELD("ALARM", s->alarm);
+        FIELD("WATCHDOG", s->watchdog);
+        FIELD("ANALOG_ALARM", s->analog_alarm);
+        FIELD("COPY_TO_SHADOW", s->copy_to_shadow);
+        FIELD("COPY_TO_ANALOG", s->copy_to_analog);
+        break;
+    }
+    case STMP3770_OCOTP_ADDR: {
+        const STMP3770OCOTPState* s = (const STMP3770OCOTPState*)d;
+        FIELD("CTRL", s->ctrl);
+        FIELD("LOCK", s->lock);
+        FIELD("CUSTCAP", s->custcap);
+        FIELD("VERSION", s->version);
+        break;
+    }
+    case STMP3770_I2C_ADDR: {
+        const STMP3770I2CState* s = (const STMP3770I2CState*)d;
+        FIELD("CTRL0", s->ctrl0);
+        FIELD("CTRL1", s->ctrl1);
+        FIELD("TIMING0", s->timing0);
+        FIELD("TIMING1", s->timing1);
+        FIELD("TIMING2", s->timing2);
+        FIELD("FIFO_COUNT", s->fifo_count);
+        FIELD("XFER_COUNT", s->xfer_count);
+        FIELD("BUS_BUSY", s->bus_busy);
+        FIELD("CURRENT_ADDR", s->current_addr);
+        FIELD("ACK_ERROR", s->ack_error);
+        FIELD("DATA_ENGINE_BUSY", s->data_engine_busy);
+        break;
+    }
+    case STMP3770_BCH_ADDR: {
+        const STMP3770BCHState* s = (const STMP3770BCHState*)d;
+        FIELD("CTRL", s->ctrl);
+        FIELD("STATUS0", s->status0);
+        FIELD("STATUS1", s->status1);
+        FIELD("DEBUG0", s->debug0);
+        break;
+    }
+    case STMP3770_AUDIODAC_ADDR: {
+        const STMP3770AudioDACState* s = (const STMP3770AudioDACState*)d;
+        FIELD("CTRL0", s->ctrl0);
+        FIELD("SRR", s->srr);
+        FIELD("VOLUME", s->volume);
+        FIELD("FIFO_COUNT", s->fifo_count);
+        break;
+    }
+    case STMP3770_AUDIOADC_ADDR: {
+        const STMP3770AudioADCState* s = (const STMP3770AudioADCState*)d;
+        FIELD("CTRL0", s->ctrl0);
+        FIELD("SRR", s->srr);
+        FIELD("VOLUME", s->volume);
+        FIELD("FIFO_COUNT", s->fifo_count);
+        break;
+    }
+    case STMP3770_SSP1_ADDR:
+    case STMP3770_SSP2_ADDR: {
+        const STMP3770SSPState* s = (const STMP3770SSPState*)d;
+        FIELD("CTRL0", s->ctrl0);
+        FIELD("CTRL1", s->ctrl1);
+        FIELD("CMD0", s->cmd0);
+        FIELD("CMD1", s->cmd1);
+        FIELD("TIMING", s->timing);
+        FIELD("STATUS", s->status);
+        FIELD("FIFO_COUNT", s->fifo_count);
+        FIELD("WORDS_REMAINING", s->words_remaining);
+        FIELD("SSPCLK_RATE", s->sspclk_rate);
+        FIELD("HCLK_HZ", s->hclk_hz);
+        break;
+    }
+    case STMP3770_DBGUART_ADDR: {
+        const STMP3770UARTDebugState* s = (const STMP3770UARTDebugState*)d;
+        FIELD("RSR", s->rsr);
+        FIELD("IBRD", s->ibrd);
+        FIELD("FBRD", s->fbrd);
+        FIELD("LCR", s->lcr);
+        FIELD("CR", s->cr);
+        FIELD("IFLS", s->ifls);
+        FIELD("IMSC", s->imsc);
+        FIELD("RIS", s->ris);
+        FIELD("RX_COUNT", s->rx_count);
+        FIELD("TX_COUNT", s->tx_count);
+        FIELD("TX_SHIFT_BUSY", s->tx_shift_busy);
+        break;
+    }
+    case STMP3770_APPUART_ADDR: {
+        const STMP3770UARTAppState* s = (const STMP3770UARTAppState*)d;
+        FIELD("CTRL0", s->ctrl0);
+        FIELD("CTRL1", s->ctrl1);
+        FIELD("CTRL2", s->ctrl2);
+        FIELD("LINECTRL", s->linectrl);
+        FIELD("INTR_STATUS", s->intr_status);
+        FIELD("TX_COUNT", s->tx_count);
+        FIELD("RX_COUNT", s->rx_count);
+        FIELD("OVERRUN", s->overrun);
+        FIELD("TX_DMA_ACTIVE", s->tx_dma_active);
+        FIELD("RX_DMA_ACTIVE", s->rx_dma_active);
         break;
     }
     default:

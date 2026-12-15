@@ -36,3 +36,21 @@ asyncio_mode = "auto"
 pythonpath = [".", "python", "tests/stmp3770_contract"]
 addopts = "--import-mode=importlib"
 testpaths = ["tests/unit", "tests/stmp3770_contract"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aspem-agent"
+version = "0.1.0.dev0"
+description = "Local Python SDK and JSONL server for the native Aspem HP 39gII emulator"
+requires-python = ">=3.11"
+license = {file = "LICENSE"}
+
+[project.scripts]
+aspem-agent = "aspem_agent.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["python"]
+include = ["aspem_agent"]

@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_debug.h"
 #include "device_state.h"
 #include "aspem_platform.h"
 /*
@@ -758,3 +759,34 @@ const NativeDeviceType native_type_stmp3770_lradc = {
     .state_version = 1,
     .validate_state = validate_lradc_state,
 };
+
+size_t inspect_lradc(const DeviceState* device, AspemDebugField* fields, size_t capacity) {
+    const STMP3770LRADCState* s = (const STMP3770LRADCState*)device;
+    const AspemDebugField view[] = {
+        {"CTRL0", s->ctrl0},
+        {"CTRL1", s->ctrl1},
+        {"CTRL2", s->ctrl2},
+        {"CTRL3", s->ctrl3},
+        {"CTRL4", s->ctrl4},
+        {"STATUS", s->status},
+        {"BATTERY_ADC_CODE", s->battery_adc_code},
+        {"ANALOG_POWERED", s->analog_powered},
+        {"TOUCH_DETECT", s->touch_detect},
+        {"CONVERSION", s->conversion},
+        {"CHANNEL0", s->channel[0]},
+        {"CHANNEL1", s->channel[1]},
+        {"CHANNEL2", s->channel[2]},
+        {"CHANNEL3", s->channel[3]},
+        {"CHANNEL4", s->channel[4]},
+        {"CHANNEL5", s->channel[5]},
+        {"CHANNEL6", s->channel[6]},
+        {"CHANNEL7", s->channel[7]},
+        {"DELAY0", s->delay[0]},
+        {"DELAY1", s->delay[1]},
+        {"DELAY2", s->delay[2]},
+        {"DELAY3", s->delay[3]},
+    };
+    if (fields)
+        memcpy(fields, view, MIN(capacity, ARRAY_SIZE(view)) * sizeof(view[0]));
+    return ARRAY_SIZE(view);
+}

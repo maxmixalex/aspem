@@ -134,7 +134,7 @@ static void test_passive_system_inspector(void) {
         for (size_t j = 0; j < n; ++j)
             check(fields[j].name && fields[j].name[0], "named diagnostic field");
     }
-    check(supported == 8, "eight passive peripheral views");
+    check(supported == 27, "passive views cover every realized device");
     check(aspem_machine_inspect_cpu(m, &view) &&
               aspem_machine_inspect_translation(m, 0x10000123, 2, false, &t) &&
               aspem_machine_snapshot_save(m, after, length) && !memcmp(before, after, length),

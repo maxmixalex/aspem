@@ -86,7 +86,7 @@ METHODS: dict[str, dict[str, Any]] = {
     "debug.watchpoint.remove": {"address": "uint32", "space?": "virtual|physical"},
     "debug.watchpoint.list": {},
     "debug.watchpoint.clear": {},
-    "debug.trace.start": {"capacity?": "uint:1..1024", "mode?": "instruction|exception|mixed"},
+    "debug.trace.start": {"capacity?": "uint:1..1024", "mode?": "instruction|exception|mixed|data"},
     "debug.trace.stop": {},
     "debug.trace.clear": {},
     "debug.trace.info": {},
@@ -447,7 +447,7 @@ class Calculator:
             return self._native(f"wp-add {address} {space} {length} {access}")
         if method == "debug.trace.start":
             mode = params.get("mode", "instruction")
-            if mode not in ("instruction", "exception", "mixed"):
+            if mode not in ("instruction", "exception", "mixed", "data"):
                 raise AgentError("invalid_params", "Unknown trace mode")
             return self._native(
                 f"trace-start {_uint(params.get('capacity', 1024), 1024, 1)} {mode}"
@@ -508,6 +508,29 @@ class Calculator:
 
     def run(self, slots: int) -> dict[str, Any]:
         return self.call("machine.run", {"slots": slots})
+
+    def advance(self, slots: int) -> dict[str, Any]:
+        """Run a long SDK budget in bounded requests, stopping on the first debug hit.
+
+        The timeout applies separately to each request. Completed chunks are
+        retained if a later request fails. The JSONL per-request limit is unchanged.
+        """
+        remaining = _uint(slots, (1 << 63) - 1)
+        with self._lock:
+            while True:
+                count = min(remaining, MAX_RUN_SLOTS)
+                result = self.run(count)
+                remaining -= result["completed_slots"]
+                if (
+                    result["reason"] != "budget"
+                    or not remaining
+                    or result["completed_slots"] != count
+                ):
+                    return {
+                        **result,
+                        "requested_slots": slots,
+                        "completed_slots": slots - remaining,
+                    }
 
     def tap(
         self, key: str, hold_slots: int = DEFAULT_HOLD, settle_slots: int = DEFAULT_SETTLE

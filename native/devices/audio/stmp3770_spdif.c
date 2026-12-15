@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_debug.h"
 #include "device_state.h"
 #include "aspem_platform.h"
 /*
@@ -414,3 +415,20 @@ const NativeDeviceType native_type_stmp3770_spdif = {
     .state_version = 2,
     .validate_state = validate_spdif_state,
 };
+
+size_t inspect_spdif(const DeviceState* device, AspemDebugField* fields, size_t capacity) {
+    const STMP3770SPDIFState* s = (const STMP3770SPDIFState*)device;
+    const AspemDebugField view[] = {
+        {"CTRL", s->ctrl},
+        {"FRAMECTRL", s->framectrl},
+        {"SRR", s->srr},
+        {"FIFO_COUNT", s->fifo_count},
+        {"CONVERTING", s->converting},
+        {"DMA_PREQ", s->dma_preq},
+        {"END_XFER", s->end_xfer},
+        {"EMPTY_FRAMES", s->empty_frames},
+    };
+    if (fields)
+        memcpy(fields, view, MIN(capacity, ARRAY_SIZE(view)) * sizeof(view[0]));
+    return ARRAY_SIZE(view);
+}

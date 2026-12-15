@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_debug.h"
 #include "device_state.h"
 #include "aspem_platform.h"
 #include <openssl/evp.h>
@@ -1567,3 +1568,16 @@ const NativeDeviceType native_type_stmp3770_dcp = {
     .state_version = 1,
     .validate_state = validate_dcp_state,
 };
+
+size_t inspect_dcp(const DeviceState* device, AspemDebugField* fields, size_t capacity) {
+    const STMP3770DCPState* s = (const STMP3770DCPState*)device;
+    const AspemDebugField view[] = {
+        {"CTRL", s->ctrl},           {"STAT", s->stat},           {"CHANNELCTRL", s->channelctrl},
+        {"CONTEXT", s->context},     {"CH_SEMA0", s->ch_sema[0]}, {"CH_SEMA1", s->ch_sema[1]},
+        {"CH_SEMA2", s->ch_sema[2]}, {"CH_SEMA3", s->ch_sema[3]}, {"CH_STAT0", s->ch_stat[0]},
+        {"CH_STAT1", s->ch_stat[1]}, {"CH_STAT2", s->ch_stat[2]}, {"CH_STAT3", s->ch_stat[3]},
+    };
+    if (fields)
+        memcpy(fields, view, MIN(capacity, ARRAY_SIZE(view)) * sizeof(view[0]));
+    return ARRAY_SIZE(view);
+}

@@ -39,3 +39,6 @@ venv/
 *.swo
 *~
 .DS_Store
+*.aspstate
+*.raw
+/dist/

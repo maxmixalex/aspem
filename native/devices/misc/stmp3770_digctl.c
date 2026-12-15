@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_debug.h"
 #include "device_state.h"
 #include "aspem_platform.h"
 /*
@@ -861,4 +862,17 @@ const NativeDeviceType native_type_stmp3770_digctl = {
 
 void native_digctl_chip_id(STMP3770DIGCTLState* s, uint32_t chip_id) {
     s->chip_id = chip_id;
+}
+
+size_t inspect_digctl(const DeviceState* device, AspemDebugField* fields, size_t capacity) {
+    const STMP3770DIGCTLState* s = (const STMP3770DIGCTLState*)device;
+    const AspemDebugField view[] = {
+        {"CHIP_ID", s->chip_id}, {"CTRL", s->ctrl},
+        {"STATUS", s->status},   {"RAMCTRL", s->ramctrl},
+        {"ROMCTRL", s->romctrl}, {"MICROSECONDS_GATED", s->microseconds_gated},
+        {"HCLK_HZ", s->hclk_hz},
+    };
+    if (fields)
+        memcpy(fields, view, MIN(capacity, ARRAY_SIZE(view)) * sizeof(view[0]));
+    return ARRAY_SIZE(view);
 }

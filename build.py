@@ -80,7 +80,7 @@ def lint() -> None:
 
 def tidy() -> None:
     database = json.loads((BUILD / "compile_commands.json").read_text())
-    paths = sorted({Path(entry["file"]).resolve() for entry in database})
+    paths = sorted({Path(entry["file"]).resolve() for entry in database} & set(native_files()))
     checker = tool("clang-tidy-18", "clang-tidy")
     for path in paths:
         run([checker, "-p", BUILD, path])
@@ -140,6 +140,7 @@ def main() -> None:
         tidy()
     if action == "package":
         run(["cmake", "--install", BUILD, "--prefix", ROOT / "build" / "package"])
+        run(["cpack", "--config", BUILD / "CPackConfig.cmake", "-B", ROOT / "dist"])
 
 
 if __name__ == "__main__":

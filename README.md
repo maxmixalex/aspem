@@ -5,6 +5,8 @@ STMP3770 hardware models of EmuGII and Aspex and the Orchard ARM interpreter.
 This native development candidate does not require QEMU, its headers, or its
 runtime. The old reference model remains available on the archived pre-native branch.
 
+[Desktop guide](docs/DESKTOP.md) · [Python SDK and JSONL](docs/AGENT-API.md) · [Stock firmware evidence](docs/STOCK-VALIDATION.md) · [中文快速入门](README.zh-CN.md)
+
 ## Build
 
 Install a C17/C++20 compiler (Clang 18 is the local reference), CMake, Ninja,
@@ -56,16 +58,14 @@ The functional SB loader validates original SB1.1 image integrity under the
 modeled reset configuration and executes bounded guest CALL/JUMP operations.
 It is not a hardware secure-boot implementation. Exact ARM926 cache/MMU corner cases,
 Jazelle, execution of the original mask ROM, arbitrary stock applications,
-ECC8 NAND, arbitrary USB object formats, sound/serial host transport,
-full data-access trace functionality
+ECC8 NAND, arbitrary USB object formats, sound/serial host transport and DMA tracing
 remain unqualified or unimplemented. Original Rev 17818 HOME, power-cycle
 persistence, physical ECC4 NAND, both cold and normal-OS USB enumeration,
 suspend/resume, sustained HID object transfer and exact 16 KiB Program
 readback after reconnect and power cycle have been verified against
 a private matching NAND/OCROM pair; see
 docs/STOCK-VALIDATION.md for the exact scope. Model instruction time is functional,
-not cycle-accurate. The Qt UI is an initial calculator interface, not the
-full Emu98 workbench. See docs/DEVELOPMENT.md and LICENSES.md.
+not cycle-accurate. See the [desktop guide](docs/DESKTOP.md) for the calculator and developer layouts. See docs/DEVELOPMENT.md and LICENSES.md.
 
 ## Agent CLI
 
@@ -75,7 +75,7 @@ for discovery, input, display capture, memory observation, PC breakpoints,
 virtual USB cable control, and the precise execution-budget contract.
 Masked register conditions and CPU data watchpoints are available. Stock HID
 catalog and Program read/export/import use independent native forks.
-Bounded instruction, architectural exception and mixed capture is available in Agent and Qt.
+Agent and Qt share bounded instruction, architectural exception, mixed and CPU data access tracing.
 The shared system inspector exposes ARM register banks, CP15, cached TLB
 entries, permission-aware virtual translation and passive peripheral diagnostics. The native
 CPU/MMU, scheduler, RAM/DFLPT and all 27 peripheral instance codecs are
@@ -99,7 +99,7 @@ editing debugger fields does not feed host keys into the calculator.
 
 In-memory running-state checkpoints are available in the Agent SDK and Qt
 workbench, with repeatable restore and raw LCD SHA-256 observations. See
-[Agent API](docs/AGENT-API.md). Independent live session management remains follow-up work.
+[Agent API](docs/AGENT-API.md). Use Ctrl+N for an independent window or Ctrl+L to save and reopen named launch settings.
 
 ### Portable machine state (CLI)
 

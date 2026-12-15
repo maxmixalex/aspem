@@ -1,4 +1,5 @@
 /* Modified for Aspem on 2026-12-13: ported to the independent native runtime. */
+#include "device_debug.h"
 #include "device_state.h"
 #include "aspem_platform.h"
 /*
@@ -276,3 +277,16 @@ const NativeDeviceType native_type_stmp3770_dri = {
     .state_field_count = ARRAY_SIZE(dri_state_fields),
     .state_version = 1,
 };
+
+size_t inspect_dri(const DeviceState* device, AspemDebugField* fields, size_t capacity) {
+    const STMP3770DRIState* s = (const STMP3770DRIState*)device;
+    const AspemDebugField view[] = {
+        {"CTRL", s->ctrl},
+        {"TIMING", s->timing},
+        {"DEBUG0", s->debug0},
+        {"DEBUG1", s->debug1},
+    };
+    if (fields)
+        memcpy(fields, view, MIN(capacity, ARRAY_SIZE(view)) * sizeof(view[0]));
+    return ARRAY_SIZE(view);
+}

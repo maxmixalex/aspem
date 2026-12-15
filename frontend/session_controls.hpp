@@ -118,11 +118,13 @@ class SessionControls {
     }
     static constexpr size_t max_trace_capacity = 1024;
     static constexpr size_t max_trace_read = 512;
-    enum class TraceMode : uint8_t { Instruction, Exception, Mixed };
+    enum class TraceMode : uint8_t { Instruction, Exception, Mixed, Data };
     static const char* trace_mode_name(TraceMode mode) {
         switch (mode) {
         case TraceMode::Exception:
             return "exception";
+        case TraceMode::Data:
+            return "data";
         case TraceMode::Mixed:
             return "mixed";
         default:
@@ -134,6 +136,8 @@ class SessionControls {
             return TraceMode::Instruction;
         if (mode == "exception")
             return TraceMode::Exception;
+        if (mode == "data")
+            return TraceMode::Data;
         if (mode == "mixed")
             return TraceMode::Mixed;
         throw std::invalid_argument("Unknown trace mode");
@@ -160,6 +164,7 @@ class SessionControls {
         bool is_exception{};
         AspemTraceEntry instruction{};
         AspemExceptionTraceEntry exception{};
+        AspemDataTraceEntry data{};
     };
     struct TraceInfo {
         bool active;
@@ -435,11 +440,17 @@ class SessionControls {
                 honor_breakpoints && (!breakpoints_.empty() || !watchpoints_.empty());
             const bool ok =
                 trace_active_
-                    ? aspem_machine_run_event_trace(
+                    ? aspem_machine_run_observed(
                           machine(), budget, breakpoints_.data(), debug ? breakpoints_.size() : 0,
                           &pc_hit, watchpoints_.data(), debug ? watchpoints_.size() : 0,
-                          &last_watch_, trace_mode_ == TraceMode::Exception ? nullptr : trace_sink,
-                          trace_mode_ == TraceMode::Instruction ? nullptr : exception_sink, this)
+                          &last_watch_,
+                          trace_mode_ == TraceMode::Instruction || trace_mode_ == TraceMode::Mixed
+                              ? trace_sink
+                              : nullptr,
+                          trace_mode_ == TraceMode::Exception || trace_mode_ == TraceMode::Mixed
+                              ? exception_sink
+                              : nullptr,
+                          trace_mode_ == TraceMode::Data ? data_sink : nullptr, this)
                 : debug ? aspem_machine_run_debug(machine(), budget, breakpoints_.data(),
                                                   breakpoints_.size(), &pc_hit, watchpoints_.data(),
                                                   watchpoints_.size(), &last_watch_)
@@ -584,6 +595,9 @@ class SessionControls {
             ++trace_count_;
         else if (trace_dropped_ != UINT64_MAX)
             ++trace_dropped_;
+    }
+    static void data_sink(void* opaque, const AspemDataTraceEntry* entry) {
+        static_cast<SessionControls*>(opaque)->append_trace({false, {}, {}, *entry});
     }
     static void trace_sink(void* opaque, const AspemTraceEntry* entry) {
         static_cast<SessionControls*>(opaque)->append_trace({false, *entry, {}});

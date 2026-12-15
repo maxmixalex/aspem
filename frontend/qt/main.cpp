@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "../session_controls.hpp"
 #include "../instruction_view.hpp"
+#include "program_editor.hpp"
+#include <QClipboard>
+#include <QCommandLineParser>
+#include <QColorDialog>
+#include <QTranslator>
+#include <QResizeEvent>
+#include <QScreen>
 
 #include <QAction>
 #include <QActionGroup>
@@ -35,8 +42,6 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStatusBar>
-#include <QStyleOptionButton>
-#include <QStylePainter>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -48,6 +53,7 @@
 #include <optional>
 
 namespace {
+using aspem::desktop::ui;
 struct Key {
     const char* name;
     const char* id;
@@ -133,11 +139,27 @@ class Lcd final : public QWidget {
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         frame_.fill(255);
     }
+    QColor ink{0x1c322e}, paper{0xd6e1c1};
+    bool loaded{};
     void capture(const AspemMachine* machine) {
+        loaded = machine != nullptr;
         frame_.fill(255);
         if (machine)
             aspem_machine_frame(machine, frame_.data(), frame_.size());
         update();
+    }
+    QImage display_image() const {
+        QImage tinted = QImage(frame_.data(), ASPEM_LCD_WIDTH, ASPEM_LCD_HEIGHT, ASPEM_LCD_WIDTH,
+                               QImage::Format_Indexed8)
+                            .copy();
+        QList<QRgb> table;
+        for (int i = 0; i < 256; i++) {
+            auto channel = [i](int a, int b) { return (a * (255 - i) + b * i + 127) / 255; };
+            table.append(qRgb(channel(ink.red(), paper.red()), channel(ink.green(), paper.green()),
+                              channel(ink.blue(), paper.blue())));
+        }
+        tinted.setColorTable(table);
+        return tinted;
     }
     QImage image() const {
         return QImage(frame_.data(), ASPEM_LCD_WIDTH, ASPEM_LCD_HEIGHT, ASPEM_LCD_WIDTH,
@@ -146,22 +168,41 @@ class Lcd final : public QWidget {
     }
 
   protected:
+    void resizeEvent(QResizeEvent* event) override {
+        // In a narrow developer column give the space below the largest
+        // integer LCD zoom to the keypad instead of letterboxing twice.
+        const int scale = std::max(1, event->size().width() / ASPEM_LCD_WIDTH);
+        setMaximumHeight(scale * ASPEM_LCD_HEIGHT + 12);
+    }
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
-        painter.fillRect(rect(), palette().window());
+        painter.fillRect(rect(), QColor("#24303b"));
         const int scale =
             std::max(1, std::min(width() / ASPEM_LCD_WIDTH, height() / ASPEM_LCD_HEIGHT));
         const QSize size(ASPEM_LCD_WIDTH * scale, ASPEM_LCD_HEIGHT * scale);
         const QRect target(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2),
                            size);
-        painter.drawImage(target, image());
+        painter.drawImage(target, display_image());
+        if (!loaded) {
+            painter.setPen(ink);
+            auto font = painter.font();
+            font.setPointSize(16);
+            font.setBold(true);
+            painter.setFont(font);
+            painter.drawText(target.adjusted(0, 0, 0, -28), Qt::AlignCenter, "HP 39gII");
+            font.setBold(false);
+            font.setPointSize(10);
+            painter.setFont(font);
+            painter.drawText(target.adjusted(0, 30, 0, 0), Qt::AlignCenter,
+                             ui("Open calculator…  •  Ctrl+O"));
+        }
     }
 
   private:
     std::array<uint8_t, ASPEM_LCD_WIDTH * ASPEM_LCD_HEIGHT> frame_{};
 };
 
-/* Use the platform's own button style. A guest key can be held by either
+/* A guest key can be held by either
  * the mouse or host keyboard without changing Qt's mouse-grab state. */
 class CalculatorKey final : public QPushButton {
   public:
@@ -178,14 +219,37 @@ class CalculatorKey final : public QPushButton {
 
   protected:
     void paintEvent(QPaintEvent*) override {
-        QStyleOptionButton option;
-        initStyleOption(&option);
-        if (guest_pressed_) {
-            option.state |= QStyle::State_Sunken;
-            option.state &= ~QStyle::State_Raised;
-        }
-        QStylePainter painter(this);
-        painter.drawControl(QStyle::CE_PushButton, option);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto key = text();
+        const bool numeric = key.size() == 1 && (key.at(0).isDigit() || key == ".");
+        QColor fill = numeric ? QColor("#dee5ed") : QColor("#435464");
+        if (key == "ENTER")
+            fill = QColor("#247883");
+        if (key == "SHIFT")
+            fill = QColor("#fac359");
+        if (key == "ALPHA")
+            fill = QColor("#72c4c4");
+        const bool down = guest_pressed_ || isDown();
+        if (underMouse() && isEnabled())
+            fill = fill.lighter(115);
+        if (down)
+            fill = QColor("#f8e4a4");
+        const QRectF face = QRectF(rect()).adjusted(1, down ? 3 : 1, -1, -3);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor("#121c24"));
+        painter.drawRoundedRect(face.translated(0, 2), 6, 6);
+        painter.setBrush(fill);
+        painter.drawRoundedRect(face, 6, 6);
+        painter.setPen(fill.lightness() > 145 ? QColor("#142436") : QColor("#f6fafc"));
+        auto faceFont = font();
+        faceFont.setBold(numeric || key == "ENTER");
+        faceFont.setPixelSize(qBound(11, height() / 2 - 3, 18));
+        while (faceFont.pixelSize() > 9 &&
+               QFontMetrics(faceFont).horizontalAdvance(key) > width() - 6)
+            faceFont.setPixelSize(faceFont.pixelSize() - 1);
+        painter.setFont(faceFont);
+        painter.drawText(face, Qt::AlignCenter, key);
     }
 
   private:
@@ -195,31 +259,40 @@ class CalculatorKey final : public QPushButton {
 class LaunchDialog final : public QDialog {
   public:
     explicit LaunchDialog(QWidget* parent) : QDialog(parent) {
-        setWindowTitle("Open virtual calculator");
+        setWindowTitle(ui("Open virtual calculator"));
         auto* form = new QFormLayout(this);
         kind_ = new QComboBox(this);
-        kind_->addItem("NAND image", static_cast<int>(aspem::ImageKind::Nand));
-        kind_->addItem("SB firmware", static_cast<int>(aspem::ImageKind::Sb));
-        kind_->addItem("SRAM program", static_cast<int>(aspem::ImageKind::Sram));
-        kind_->addItem("Direct ROM boot", static_cast<int>(aspem::ImageKind::Rom));
-        form->addRow("Boot source", kind_);
-        image_ = path_row(form, "Image");
-        ocrom_ = path_row(form, "Matching OCROM (64 KiB)");
-        nand_ = path_row(form, "Independent NAND (optional)");
+        kind_->addItem(ui("NAND image"), static_cast<int>(aspem::ImageKind::Nand));
+        kind_->addItem(ui("SB firmware"), static_cast<int>(aspem::ImageKind::Sb));
+        kind_->addItem(ui("SRAM program"), static_cast<int>(aspem::ImageKind::Sram));
+        kind_->addItem(ui("Direct ROM boot"), static_cast<int>(aspem::ImageKind::Rom));
+        form->addRow(ui("Boot source"), kind_);
+        image_ = path_row(form, ui("Image"));
+        ocrom_ = path_row(form, ui("Matching OCROM (64 KiB)"));
+        nand_ = path_row(form, ui("Independent NAND (optional)"));
         profile_ = new QComboBox(this);
         profile_->addItems({"legacy", "k9f1g08u0d-cs0", "h27u1g8f2b-cs0"});
-        form->addRow("NAND hardware", profile_);
+        form->addRow(ui("NAND hardware"), profile_);
         format_ = new QComboBox(this);
         format_->addItems({"normalized", "stmp3770-ecc4"});
-        form->addRow("NAND format", format_);
+        form->addRow(ui("NAND format"), format_);
         chip_ = new QLineEdit("0x37b00002", this);
         form->addRow("CHIPID", chip_);
         entry_ = new QLineEdit("0", this);
-        form->addRow("SRAM entry", entry_);
-        auto* note = new QLabel("For a physical 132 MiB NAND dump, select stmp3770-ecc4 and its "
-                                "matching chip profile. Provide the matching mask ROM separately. "
-                                "All input files remain read-only.",
-                                this);
+        form->addRow(ui("SRAM entry"), entry_);
+        auto* preset = new QPushButton(ui("Use Rev 17818 Hynix settings"), this);
+        preset->setAutoDefault(false);
+        form->addRow(preset);
+        connect(preset, &QPushButton::clicked, this, [this] {
+            kind_->setCurrentIndex(kind_->findData(static_cast<int>(aspem::ImageKind::Nand)));
+            profile_->setCurrentText("h27u1g8f2b-cs0");
+            format_->setCurrentText("stmp3770-ecc4");
+            chip_->setText("0x37b00002");
+        });
+        auto* note =
+            new QLabel(ui("For raw 132 MiB NAND, select the matching profile and stmp3770-ecc4. "
+                          "Add your 64 KiB OCROM separately. Inputs are read-only."),
+                       this);
         note->setWordWrap(true);
         form->addRow(note);
         auto* buttons =
@@ -256,12 +329,12 @@ class LaunchDialog final : public QDialog {
         auto* layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 0, 0, 0);
         auto* edit = new QLineEdit(row);
-        auto* browse = new QPushButton("Browse...", row);
+        auto* browse = new QPushButton(ui("Browse..."), row);
         layout->addWidget(edit);
         layout->addWidget(browse);
         connect(browse, &QPushButton::clicked, this, [this, edit] {
             const auto file =
-                QFileDialog::getOpenFileName(this, "Select input image", edit->text());
+                QFileDialog::getOpenFileName(this, ui("Select input image"), edit->text());
             if (!file.isEmpty())
                 edit->setText(file);
         });
@@ -282,26 +355,47 @@ class Window final : public QMainWindow {
     explicit Window(bool persist_layout = false) : persist_layout_(persist_layout) {
         setWindowTitle("Aspem — HP 39gII");
         auto* central = new QWidget(this);
+        central->setObjectName("calculatorPanel");
+        central->setStyleSheet("#calculatorPanel {background:#24303b;} #model {color:#daf3ee; "
+                               "font-weight:bold; letter-spacing:2px;}");
         auto* layout = new QVBoxLayout(central);
+        layout->setContentsMargins(14, 8, 14, 10);
+        auto* model = new QLabel("ASPEM    /    HP 39gII", central);
+        model->setObjectName("model");
+        layout->addWidget(model);
         lcd_ = new Lcd(central);
         layout->addWidget(lcd_, 1);
+        keypad_panel_ = new QWidget(central);
+        auto* keys = new QVBoxLayout(keypad_panel_);
+        keys->setContentsMargins(0, 0, 0, 0);
+        keys->setSpacing(5);
         auto* soft = new QGridLayout;
+        soft->setSpacing(5);
         for (size_t i = 0; i < softkeys.size(); ++i)
             button(soft, softkeys[i], 0, static_cast<int>(i));
-        layout->addLayout(soft);
+        keys->addLayout(soft);
         auto* grid = new QGridLayout;
+        grid->setSpacing(4);
         for (size_t i = 0; i < keypad.size(); ++i)
             button(grid, keypad[i], static_cast<int>(i / 5), static_cast<int>(i % 5));
-        layout->addLayout(grid);
+        keys->addLayout(grid);
+        layout->addWidget(keypad_panel_);
         setCentralWidget(central);
         build_debugger();
-        auto* file = menuBar()->addMenu("&File");
-        auto* open = file->addAction("Open calculator...");
+        auto* file = menuBar()->addMenu(ui("&File"));
+        auto* create = file->addAction(ui("New window"));
+        create->setShortcut(QKeySequence::New);
+        connect(create, &QAction::triggered, this,
+                [this] { guarded([&] { open_window(nullptr); }); });
+        auto* open = file->addAction(ui("Open calculator..."));
         open->setShortcut(QKeySequence::Open);
         connect(open, &QAction::triggered, this, [this] { choose_image(); });
-        recent_menu_ = file->addMenu("Recent calculators");
+        auto* library = file->addAction(ui("Calculator library..."));
+        library->setShortcut(QKeySequence("Ctrl+L"));
+        connect(library, &QAction::triggered, this, [this] { show_library(); });
+        recent_menu_ = file->addMenu(ui("Recent calculators"));
         refresh_recent_menu();
-        auto* export_action = file->addAction("Export virtual NAND...");
+        auto* export_action = file->addAction(ui("Export virtual NAND..."));
         connect(export_action, &QAction::triggered, this, [this] {
             if (!machine_)
                 return;
@@ -311,7 +405,7 @@ class Window final : public QMainWindow {
             if (!path.isEmpty())
                 guarded([&] { aspem::export_nand(machine_.get(), host_path(path)); });
         });
-        connect(file->addAction("Save LCD image..."), &QAction::triggered, this, [this] {
+        connect(file->addAction(ui("Save LCD image...")), &QAction::triggered, this, [this] {
             if (!machine_)
                 return;
             pause();
@@ -328,7 +422,7 @@ class Window final : public QMainWindow {
                                            static_cast<size_t>(encoded.size())});
                 });
         });
-        save_state_ = file->addAction("Save machine state...");
+        save_state_ = file->addAction(ui("Save machine state..."));
         connect(save_state_, &QAction::triggered, this, [this] {
             if (!controls_ || !boot_)
                 return;
@@ -336,9 +430,12 @@ class Window final : public QMainWindow {
             const auto path = QFileDialog::getSaveFileName(
                 this, "Save private machine state (new file)", {}, "Aspem state (*.aspstate)");
             if (!path.isEmpty())
-                guarded([&] { controls_->save_portable(*boot_, host_path(path)); });
+                guarded([&] {
+                    controls_->save_portable(*boot_, host_path(path));
+                    pending_import_ = false;
+                });
         });
-        restore_state_ = file->addAction("Restore machine state...");
+        restore_state_ = file->addAction(ui("Restore machine state..."));
         connect(restore_state_, &QAction::triggered, this, [this] {
             if (!controls_ || !boot_)
                 return;
@@ -349,14 +446,19 @@ class Window final : public QMainWindow {
                 guarded([&] { restore_portable(host_path(path)); });
         });
         file->addSeparator();
-        storage_ = file->addAction("Browse calculator objects...");
+        storage_ = file->addAction(ui("Browse calculator objects..."));
         connect(storage_, &QAction::triggered, this, [this] {
             if (!controls_ || !boot_ || boot_->options().kind != aspem::ImageKind::Nand)
                 return;
             pause();
             guarded([&] { browse_stock(); });
         });
-        import_program_ = file->addAction("Import Program source...");
+        new_program_ = file->addAction(ui("New Program..."));
+        connect(new_program_, &QAction::triggered, this, [this] {
+            pause();
+            guarded([&] { edit_program(this, {}); });
+        });
+        import_program_ = file->addAction(ui("Import Program source..."));
         connect(import_program_, &QAction::triggered, this, [this] {
             if (!controls_ || !boot_ || boot_->options().kind != aspem::ImageKind::Nand)
                 return;
@@ -375,14 +477,13 @@ class Window final : public QMainWindow {
                 return;
             guarded([&] {
                 const auto bytes = aspem::read_image(host_path(path), aspem::max_program_import);
-                controls_->import_stock_program(name.toStdString(), bytes);
-                QMessageBox::information(
-                    this, "Program imported",
-                    "Original-OS readback verified. Use the calculator's normal Shift → ON/C (OFF) "
-                    "before cold restart or NAND export to save guest data.");
+                import_program(name.toStdString(), bytes);
+                QMessageBox::information(this, ui("Program imported"),
+                                         ui("Verified by readback. Use Shift → ON/C to save guest "
+                                            "data before cold restart or NAND export."));
             });
         });
-        fork_ = file->addAction("Fork running state...");
+        fork_ = file->addAction(ui("Fork running state..."));
         connect(fork_, &QAction::triggered, this, [this] {
             if (!controls_)
                 return;
@@ -400,8 +501,8 @@ class Window final : public QMainWindow {
             refresh();
         });
         file->addSeparator();
-        connect(file->addAction("Quit"), &QAction::triggered, this, &QWidget::close);
-        auto* execution = menuBar()->addMenu("&Execution");
+        connect(file->addAction(ui("Quit")), &QAction::triggered, this, &QWidget::close);
+        auto* execution = menuBar()->addMenu(ui("&Execution"));
         auto* toolbar = addToolBar("Execution");
         toolbar->setObjectName("ExecutionToolbar");
         auto add = [&](const QString& name, auto action) {
@@ -410,23 +511,25 @@ class Window final : public QMainWindow {
             connect(item, &QAction::triggered, this, action);
             return item;
         };
-        run_ = add("Run", [this] {
+        run_ = add(ui("Run"), [this] {
             if (controls_ && controls_->fault().empty()) {
                 timer_.start();
                 refresh();
             }
         });
-        pause_ = add("Pause", [this] { pause(); });
-        step_ = add("Step", [this] {
+        pause_ = add(ui("Pause"), [this] { pause(); });
+        step_ = add(ui("Step"), [this] {
             pause();
             if (controls_)
                 guarded([&] { controls_->run(1, false); });
         });
-        restart_ = add("Cold restart", [this] {
+        restart_ = add(ui("Cold restart"), [this] {
             if (!controls_)
                 return;
             pause();
             guarded([&] {
+                if (!confirm_replace())
+                    return;
                 controls_->restart();
                 host_keys_.fill(false);
                 mouse_keys_.fill(false);
@@ -434,10 +537,10 @@ class Window final : public QMainWindow {
                 code_->clear();
             });
         });
-        auto* checkpoints = menuBar()->addMenu("&Checkpoints");
-        checkpoint_create_ = checkpoints->addAction("Create checkpoint");
-        checkpoint_restore_ = checkpoints->addMenu("Restore checkpoint");
-        checkpoint_drop_ = checkpoints->addMenu("Discard checkpoint");
+        auto* checkpoints = menuBar()->addMenu(ui("&Checkpoints"));
+        checkpoint_create_ = checkpoints->addAction(ui("Create checkpoint"));
+        checkpoint_restore_ = checkpoints->addMenu(ui("Restore checkpoint"));
+        checkpoint_drop_ = checkpoints->addMenu(ui("Discard checkpoint"));
         connect(checkpoint_create_, &QAction::triggered, this, [this] {
             if (!controls_)
                 return;
@@ -447,25 +550,67 @@ class Window final : public QMainWindow {
             refresh_checkpoints();
         });
         connect(checkpoints, &QMenu::aboutToShow, this, [this] { refresh_checkpoints(); });
-        auto* hardware = menuBar()->addMenu("&Hardware");
-        release_keys_ = hardware->addAction("Release all guest keys");
+        auto* hardware = menuBar()->addMenu(ui("&Hardware"));
+        release_keys_ = hardware->addAction(ui("Release all guest keys"));
         connect(release_keys_, &QAction::triggered, this, [this] { release_keys(); });
-        usb_ = hardware->addAction("Virtual PC USB cable");
+        usb_ = hardware->addAction(ui("Virtual PC USB cable"));
         usb_->setCheckable(true);
         connect(usb_, &QAction::toggled, this, [this](bool connected) {
             if (controls_)
                 guarded([&] { controls_->set_usb(connected); });
         });
-        auto* view = menuBar()->addMenu("&View");
+        battery_ = hardware->addAction(ui("Battery ADC..."));
+        connect(battery_, &QAction::triggered, this, [this] {
+            if (!controls_)
+                return;
+            pause();
+            AspemBoardInputs inputs{};
+            if (!aspem_machine_board_inputs(machine_.get(), &inputs))
+                return;
+            bool ok = false;
+            const int value =
+                QInputDialog::getInt(this, ui("Battery ADC"), ui("Raw input (0–4095)"),
+                                     int(inputs.battery_adc), 0, 4095, 1, &ok);
+            if (ok)
+                guarded([&] { controls_->set_battery(static_cast<unsigned>(value)); });
+        });
+        auto* view = menuBar()->addMenu(ui("&View"));
         view->addAction(debug_dock_->toggleViewAction());
         view->addAction(code_dock_->toggleViewAction());
         view->addAction(trace_dock_->toggleViewAction());
         view->addSeparator();
-        auto* layouts = view->addMenu("Layout");
+        auto* keypadAction = view->addAction(ui("Show keypad"));
+        keypadAction->setCheckable(true);
+        keypadAction->setChecked(true);
+        connect(keypadAction, &QAction::toggled, this, [this](bool show) {
+            release_keys();
+            keypad_panel_->setVisible(show);
+        });
+        auto* colors = view->addMenu(ui("LCD colors"));
+        auto preset = [this, colors](const QString& name, QColor ink, QColor paper) {
+            connect(colors->addAction(name), &QAction::triggered, this,
+                    [this, ink, paper] { set_colors(ink, paper); });
+        };
+        preset(ui("Classic"), QColor("#1c322e"), QColor("#d6e1c1"));
+        preset(ui("Grayscale"), Qt::black, Qt::white);
+        preset(ui("Night"), QColor("#8aebdb"), QColor("#101e29"));
+        connect(colors->addAction(ui("Custom...")), &QAction::triggered, this, [this] {
+            auto ink = QColorDialog::getColor(lcd_->ink, this, ui("Dark pixels"));
+            if (!ink.isValid())
+                return;
+            auto paper = QColorDialog::getColor(lcd_->paper, this, ui("Light pixels"));
+            if (paper.isValid() && ink != paper)
+                set_colors(ink, paper);
+        });
+        copy_ = view->addAction(ui("Copy LCD"));
+        copy_->setShortcut(QKeySequence("Ctrl+Shift+C"));
+        connect(copy_, &QAction::triggered, this,
+                [this] { QApplication::clipboard()->setImage(lcd_->display_image()); });
+        auto* layouts = view->addMenu(ui("Layout"));
         auto* group = new QActionGroup(this);
         group->setExclusive(true);
-        calculator_layout_ = layouts->addAction("Calculator");
-        developer_layout_ = layouts->addAction("Developer workbench");
+        calculator_layout_ = layouts->addAction(ui("Calculator"));
+        developer_layout_ = layouts->addAction(ui("Developer workbench"));
         for (auto* action : {calculator_layout_, developer_layout_}) {
             action->setCheckable(true);
             group->addAction(action);
@@ -473,20 +618,49 @@ class Window final : public QMainWindow {
         connect(calculator_layout_, &QAction::triggered, this, [this] { apply_layout(false); });
         connect(developer_layout_, &QAction::triggered, this, [this] { apply_layout(true); });
         layouts->addSeparator();
-        connect(layouts->addAction("Reset current layout"), &QAction::triggered, this, [this] {
+        connect(layouts->addAction(ui("Reset current layout")), &QAction::triggered, this, [this] {
             layout_states_[developer_mode_ ? 1 : 0].clear();
             apply_layout(developer_mode_, true);
         });
+        auto* speed = execution->addMenu(ui("Target speed"));
+        auto* targets = new QActionGroup(this);
+        for (int rate : {25, 50, 100, 200, 400}) {
+            auto* action = speed->addAction(QString::number(rate) + "%");
+            targets->addAction(action);
+            action->setCheckable(true);
+            action->setChecked(rate == 100);
+            connect(action, &QAction::triggered, this, [this, rate] { speed_percent_ = rate; });
+        }
+        auto* windows = menuBar()->addMenu(ui("&Window"));
+        connect(windows, &QMenu::aboutToShow, this, [windows] {
+            windows->clear();
+            int i = 0;
+            for (auto* w : instances_) {
+                auto* item =
+                    windows->addAction(QStringLiteral("%1  %2").arg(++i).arg(w->windowTitle()));
+                item->setCheckable(true);
+                item->setChecked(w->isActiveWindow());
+                connect(item, &QAction::triggered, w, [w] {
+                    if (w->isMinimized())
+                        w->showNormal();
+                    w->raise();
+                    w->activateWindow();
+                });
+            }
+        });
+        run_->setShortcut(QKeySequence("Ctrl+R"));
+        pause_->setShortcut(QKeySequence("Ctrl+P"));
+        step_->setShortcut(QKeySequence("Ctrl+T"));
+        save_state_->setShortcut(QKeySequence::SaveAs);
         timer_.setTimerType(Qt::PreciseTimer);
         timer_.setInterval(10);
         connect(&timer_, &QTimer::timeout, this, [this] {
             guarded([&] {
                 QElapsedTimer wall;
                 wall.start();
-                // At most 10 ms of nominal guest time per tick, and break
-                // work into small chunks to avoid blocking the UI event loop.
-                for (unsigned i = 0; i < 5; ++i) {
-                    if (controls_->run(100000, true).hit) {
+                // Target nominal slots per 10 ms tick, subject to a UI time budget.
+                for (int left = speed_percent_ * 5000; left > 0; left -= 100000) {
+                    if (controls_->run(static_cast<uint64_t>(std::min(left, 100000)), true).hit) {
                         timer_.stop();
                         break;
                     }
@@ -500,7 +674,7 @@ class Window final : public QMainWindow {
             if (next && next->window() == this && is_editor(next))
                 release_host_keys();
         });
-        resize(900, 730);
+        resize(548, 746);
         if (persist_layout_) {
             QSettings settings;
             restore_window_settings(settings);
@@ -510,12 +684,48 @@ class Window final : public QMainWindow {
         }
         refresh_checkpoints();
         refresh();
-        ++live_windows_;
+        instances_.append(this);
     }
     ~Window() override {
-        --live_windows_;
+        instances_.removeAll(this);
     }
 
+    void launch(const QCommandLineParser& args) {
+        const QStringList kinds = {"sram", "rom", "sb", "nand"};
+        aspem::LaunchOptions options;
+        for (int i = 0; i < kinds.size(); ++i) {
+            if (!args.isSet(kinds[i]))
+                continue;
+            if (!options.image.empty())
+                throw std::invalid_argument("Choose one boot source");
+            options.kind = static_cast<aspem::ImageKind>(i);
+            options.image = host_path(args.value(kinds[i]));
+        }
+        if (args.isSet("developer")) {
+            apply_layout(true);
+            if (args.isSet("capture-window"))
+                resize(1360, 780);
+        }
+        if (options.image.empty()) {
+            if (args.isSet("restore-state") || args.isSet("ocrom") || args.isSet("nand-image") ||
+                args.isSet("entry"))
+                throw std::invalid_argument("Missing boot source");
+            return;
+        }
+        if (args.isSet("entry") && options.kind != aspem::ImageKind::Sram)
+            throw std::invalid_argument("Entry requires SRAM");
+        options.ocrom = host_path(args.value("ocrom"));
+        options.nand = host_path(args.value("nand-image"));
+        options.profile = args.value("nand-profile").toStdString();
+        options.nand_format = args.value("nand-format").toStdString();
+        options.chip_id = parse_address(args.value("chip-id"));
+        options.entry = parse_address(args.value("entry"));
+
+        load(options, false, host_path(args.value("restore-state")));
+        if (!args.isSet("paused") && !args.isSet("capture-window"))
+            timer_.start();
+        refresh();
+    }
     // Exercise the real Qt window and the same native session code, without
     // shipping a proprietary ROM or requiring a connected calculator.
     bool smoke_test() {
@@ -531,6 +741,17 @@ class Window final : public QMainWindow {
         calculator_layout_->trigger();
         if (!debug_dock_->isHidden() || !code_dock_->isHidden() || !trace_dock_->isHidden())
             return false;
+        {
+            auto raw = lcd_->image();
+            set_colors(Qt::white, Qt::black);
+            if (lcd_->display_image().pixelColor(0, 0) != QColor(Qt::black) || lcd_->image() != raw)
+                return false;
+            auto bytes = aspem::desktop::encode_source(QStringLiteral("π😀\r\nEND;"));
+            aspem::desktop::ProgramEditor editor(this, bytes, [](const auto&, const auto&) {});
+            if (editor.source_bytes() != bytes ||
+                aspem::desktop::decode_source(bytes) != QStringLiteral("π😀\r\nEND;"))
+                return false;
+        }
         QTemporaryDir temporary;
         if (!temporary.isValid())
             return false;
@@ -736,6 +957,9 @@ class Window final : public QMainWindow {
             file.write(reinterpret_cast<const char*>(watch_program.data()), watch_program.size());
         }
         load(options, false);
+        trace_mode_->setCurrentIndex(3);
+        trace_dock_->show();
+        trace_start_->click();
         controls_->change_watchpoint({0x81, 1, 2, true}, true);
         const auto watched = controls_->run(100, true);
         if (!watched.hit || !watched.watch.hit || watched.used != 3 || watched.watch.pc != 8 ||
@@ -745,8 +969,12 @@ class Window final : public QMainWindow {
         debug_dock_->show();
         refresh();
         if (!registers_->toPlainText().contains("Watch hit: Write") ||
-            !statusBar()->currentMessage().contains("Watchpoint"))
+            !statusBar()->currentMessage().contains(ui("Watchpoint")))
             return false;
+        if (!trace_text_->toPlainText().contains("W32  VA=0x00000080") ||
+            controls_->trace_info().count != 1)
+            return false;
+        trace_stop_->click();
         auto watched_child = fork_window();
         if (watched_child->controls_->watchpoints().size() != 1 ||
             watched_child->controls_->last_watch_hit().hit)
@@ -836,6 +1064,10 @@ class Window final : public QMainWindow {
         return QMainWindow::event(event);
     }
     void closeEvent(QCloseEvent* event) override {
+        if (!confirm_replace()) {
+            event->ignore();
+            return;
+        }
         pause();
         release_keys();
         if (persist_layout_) {
@@ -873,7 +1105,8 @@ class Window final : public QMainWindow {
     void button(QGridLayout* grid, const Key& k, int row, int column) {
         auto* item = new CalculatorKey(QString::fromUtf8(k.name));
         item->setFocusPolicy(Qt::NoFocus);
-        item->setMinimumHeight(34);
+        item->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        item->setMinimumSize(40, 32);
         grid->addWidget(item, row, column);
         const auto code = aspem::key_code(k.id);
         key_buttons_[code] = item;
@@ -929,23 +1162,54 @@ class Window final : public QMainWindow {
             timer_.stop();
             statusBar()->showMessage(QString::fromUtf8(error.what()));
             if (!controls_ || controls_->fault().empty())
-                QMessageBox::warning(this, "Operation failed", QString::fromUtf8(error.what()));
+                QMessageBox::warning(this, ui("Operation failed"), QString::fromUtf8(error.what()));
         }
         refresh();
+    }
+    bool confirm_replace() {
+        return !pending_import_ ||
+               QMessageBox::question(this, ui("Program imported"),
+                                     ui("An imported Program is only in this session. Continue "
+                                        "without saving a machine state?"),
+                                     QMessageBox::Yes | QMessageBox::Cancel,
+                                     QMessageBox::Cancel) == QMessageBox::Yes;
+    }
+    void import_program(const std::string& name, const std::vector<uint8_t>& source) {
+        controls_->import_stock_program(name, source);
+        pending_import_ = true;
+    }
+    bool edit_program(QWidget* parent, std::vector<uint8_t> bytes) {
+        aspem::desktop::ProgramEditor editor(
+            parent, std::move(bytes),
+            [this](const std::string& name, const auto& source) { import_program(name, source); });
+        if (editor.exec() != QDialog::Accepted)
+            return false;
+        QMessageBox::information(parent, ui("Program imported"),
+                                 ui("Verified by readback. Use Shift → ON/C to save guest data "
+                                    "before cold restart or NAND export."));
+        return true;
     }
     void browse_stock() {
         const auto objects = controls_->stock_objects();
         QDialog dialog(this);
-        dialog.setWindowTitle("Calculator objects");
+        dialog.setWindowTitle(ui("Calculator objects"));
         auto* layout = new QVBoxLayout(&dialog);
         auto* description = new QLabel(
-            QStringLiteral("%1 objects • Read-only view of an independent virtual USB session")
-                .arg(objects.size()),
+            ui("%1 objects • Select a Program to view or copy its source").arg(objects.size()),
             &dialog);
         description->setTextFormat(Qt::PlainText);
         description->setWordWrap(true);
         layout->addWidget(description);
+        auto* filter = new QLineEdit(&dialog);
+        filter->setPlaceholderText(ui("Filter by name, type or index"));
+        layout->addWidget(filter);
         auto* list = new QListWidget(&dialog);
+        connect(filter, &QLineEdit::textChanged, &dialog, [list](const QString& text) {
+            list->setCurrentRow(-1);
+            for (int row = 0; row < list->count(); ++row)
+                list->item(row)->setHidden(
+                    !list->item(row)->text().contains(text, Qt::CaseInsensitive));
+        });
         for (const auto& item : objects) {
             // Assemble code units explicitly; do not cast unaligned guest bytes.
             QString name;
@@ -960,11 +1224,26 @@ class Window final : public QMainWindow {
         layout->addWidget(list, 1);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
         auto* export_program =
-            buttons->addButton("Export Program source...", QDialogButtonBox::ActionRole);
+            buttons->addButton(ui("Export Program source..."), QDialogButtonBox::ActionRole);
+        auto* edit = buttons->addButton(ui("Open source..."), QDialogButtonBox::ActionRole);
+        edit->setEnabled(false);
+        connect(edit, &QPushButton::clicked, &dialog, [&] {
+            int row = list->currentRow();
+            if (row < 0 || size_t(row) >= objects.size() || objects[size_t(row)].kind != 6)
+                return;
+            try {
+                if (edit_program(&dialog, controls_->stock_program(objects[size_t(row)].key())))
+                    dialog.accept();
+            } catch (const std::exception& e) {
+                QMessageBox::warning(&dialog, "Read failed", QString::fromUtf8(e.what()));
+            }
+        });
+        connect(list, &QListWidget::itemActivated, &dialog, [edit] { edit->click(); });
         export_program->setEnabled(false);
         connect(list, &QListWidget::currentRowChanged, &dialog, [&, export_program](int row) {
             export_program->setEnabled(row >= 0 && size_t(row) < objects.size() &&
                                        objects[size_t(row)].kind == 6);
+            edit->setEnabled(export_program->isEnabled());
         });
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         connect(export_program, &QPushButton::clicked, &dialog, [&] {
@@ -1043,7 +1322,7 @@ class Window final : public QMainWindow {
         }
         if (!recent_.empty())
             recent_menu_->addSeparator();
-        auto* clear = recent_menu_->addAction("Clear recent");
+        auto* clear = recent_menu_->addAction(ui("Clear recent"));
         clear->setEnabled(!recent_.empty());
         connect(clear, &QAction::triggered, this, [this] {
             recent_.clear();
@@ -1081,6 +1360,142 @@ class Window final : public QMainWindow {
             save_recent(settings);
         }
     }
+    void open_window(const aspem::LaunchOptions* options) {
+        if (instances_.size() >= 3)
+            throw std::runtime_error("At most three calculator windows");
+        auto child = std::make_unique<Window>();
+        child->recent_ = recent_;
+        child->refresh_recent_menu();
+        child->set_colors(lcd_->ink, lcd_->paper);
+        if (options)
+            child->load(*options, true);
+        child->setAttribute(Qt::WA_DeleteOnClose);
+        child->show();
+        child.release();
+    }
+    void show_library() {
+        QSettings settings;
+        auto records = settings.value("library/records").toList();
+        QDialog dialog(this);
+        dialog.setWindowTitle(ui("Calculator library"));
+        dialog.resize(620, 400);
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* search = new QLineEdit(&dialog);
+        search->setPlaceholderText(ui("Search calculators and paths"));
+        auto* list = new QListWidget(&dialog);
+        auto* details = new QLabel(&dialog);
+        details->setTextFormat(Qt::PlainText);
+        details->setWordWrap(true);
+        layout->addWidget(search);
+        layout->addWidget(list, 1);
+        layout->addWidget(details);
+        auto* row = new QHBoxLayout;
+        auto* pin = new QPushButton(ui("Add current..."), &dialog);
+        pin->setEnabled(bool(boot_));
+        auto* remove = new QPushButton(ui("Forget"), &dialog);
+        auto* open =
+            new QPushButton(boot_ ? ui("Open in new window") : ui("Open calculator..."), &dialog);
+        row->addWidget(pin);
+        row->addWidget(remove);
+        row->addStretch();
+        row->addWidget(open);
+        layout->addLayout(row);
+        auto updateList = [&] {
+            list->clear();
+            for (qsizetype i = 0; i < records.size(); ++i) {
+                const auto record = records[i].toMap();
+                auto option = recent_options(record);
+                if (!option)
+                    continue;
+                const auto label =
+                    record.value("name").toString() + "    •    " + show_path(option->image);
+                if (!label.contains(search->text(), Qt::CaseInsensitive))
+                    continue;
+                auto* item = new QListWidgetItem(label, list);
+                item->setData(Qt::UserRole, i);
+            }
+            list->setCurrentRow(0);
+            if (!list->count()) {
+                open->setEnabled(false);
+                remove->setEnabled(false);
+                details->setText(
+                    ui("No matches. Add an open calculator to keep its launch settings here."));
+            }
+        };
+        connect(list, &QListWidget::currentItemChanged, &dialog, [&](QListWidgetItem* item) {
+            if (!item)
+                return;
+            const auto record = records.at(item->data(Qt::UserRole).toInt()).toMap();
+            auto option = recent_options(record);
+            if (!option)
+                return;
+            QString text = QString::fromStdString(option->profile + " / " + option->nand_format) +
+                           "    " + hex32(option->chip_id);
+            bool ready = true;
+            for (const auto* path : {&option->image, &option->ocrom, &option->nand}) {
+                if (path->empty())
+                    continue;
+                QFileInfo file(show_path(*path));
+                const bool valid = file.isFile() && file.isReadable();
+                ready &= valid;
+                text += "\n" + (valid ? QString{} : QStringLiteral("Missing • ")) + file.filePath();
+            }
+            details->setText(text);
+            open->setEnabled(ready && instances_.size() < 3);
+            remove->setEnabled(true);
+        });
+        connect(search, &QLineEdit::textChanged, &dialog, updateList);
+        connect(pin, &QPushButton::clicked, &dialog, [&] {
+            if (!boot_)
+                return;
+            QString name = QInputDialog::getText(
+                               &dialog, ui("Add calculator"), ui("Name"), QLineEdit::Normal,
+                               QFileInfo(show_path(boot_->options().image)).completeBaseName())
+                               .trimmed();
+            if (name.isEmpty())
+                return;
+            for (const auto& entry : records) {
+                if (entry.toMap().value("name").toString().compare(name, Qt::CaseInsensitive) ==
+                    0) {
+                    details->setText(ui("That name is already in use."));
+                    return;
+                }
+            }
+            auto record = recent_record(boot_->options());
+            record.insert("name", name);
+            records.prepend(record);
+            settings.setValue("library/records", records);
+            search->clear();
+            updateList();
+        });
+        connect(remove, &QPushButton::clicked, &dialog, [&] {
+            if (!list->currentItem())
+                return;
+            records.removeAt(list->currentItem()->data(Qt::UserRole).toInt());
+            settings.setValue("library/records", records);
+            updateList();
+        });
+        connect(list, &QListWidget::itemActivated, &dialog, [open] { open->click(); });
+        connect(open, &QPushButton::clicked, &dialog, [&] {
+            if (!list->currentItem())
+                return;
+            auto option =
+                recent_options(records.at(list->currentItem()->data(Qt::UserRole).toInt()).toMap());
+            if (!option)
+                return;
+            try {
+                if (!boot_)
+                    load(*option, true);
+                else
+                    open_window(&*option);
+                dialog.accept();
+            } catch (const std::exception& e) {
+                details->setText(QString::fromUtf8(e.what()));
+            }
+        });
+        updateList();
+        dialog.exec();
+    }
     void choose_image() {
         pause();
         release_keys();
@@ -1089,20 +1504,26 @@ class Window final : public QMainWindow {
             return;
         guarded([&] { load(dialog.options(), true); });
     }
-    void load(const aspem::LaunchOptions& options, bool start) {
+    void load(const aspem::LaunchOptions& options, bool start,
+              const std::filesystem::path& state = {}) {
+        if (!confirm_replace())
+            return;
         auto boot = std::make_shared<aspem::BootInputs>(options);
-        auto fresh = boot->open();
+        auto fresh = state.empty() ? boot->open() : aspem::restore_state(*boot, state);
         // Preserve the current running image on a failed open.
         timer_.stop();
         controls_.reset();
         machine_ = std::move(fresh);
         boot_ = std::move(boot);
+        pending_import_ = false;
         memory_->clear();
         code_->clear();
         controls_ = std::make_unique<aspem::SessionControls>(machine_,
                                                              [this] { boot_->restart(machine_); });
         host_keys_.fill(false);
         mouse_keys_.fill(false);
+        if (!state.empty())
+            controls_->initialize_restored_inputs();
         setWindowTitle("Aspem — " + QFileInfo(show_path(options.image)).fileName());
         remember_calculator(options);
         refresh_checkpoints();
@@ -1112,7 +1533,16 @@ class Window final : public QMainWindow {
     }
     static constexpr int layout_version = 1;
     static constexpr qsizetype max_layout_bytes = 64 * 1024;
+    void set_colors(QColor ink, QColor paper) {
+        if (!ink.isValid() || !paper.isValid() || ink == paper)
+            return;
+        lcd_->ink = ink;
+        lcd_->paper = paper;
+        lcd_->update();
+    }
     void restore_window_settings(QSettings& settings) {
+        set_colors(settings.value("lcd/ink").value<QColor>(),
+                   settings.value("lcd/paper").value<QColor>());
         layout_states_ = {};
         bool developer = false;
         if (settings.value("layout/schema").toInt() == layout_version) {
@@ -1134,6 +1564,8 @@ class Window final : public QMainWindow {
     }
     void save_window_settings(QSettings& settings) {
         layout_states_[developer_mode_ ? 1 : 0] = saveState(layout_version);
+        settings.setValue("lcd/ink", lcd_->ink);
+        settings.setValue("lcd/paper", lcd_->paper);
         settings.setValue("layout/schema", layout_version);
         settings.setValue("layout/active", developer_mode_ ? "developer" : "calculator");
         settings.setValue("layout/calculator", layout_states_[0]);
@@ -1146,6 +1578,11 @@ class Window final : public QMainWindow {
             return;
         if (layout_initialized_ && developer != developer_mode_)
             layout_states_[developer_mode_ ? 1 : 0] = saveState(layout_version);
+        if (isVisible() && developer != developer_mode_ && !isMaximized() && !isFullScreen()) {
+            const auto area = screen()->availableGeometry();
+            resize(std::min(developer ? 1360 : 548, area.width() - 32),
+                   std::min(std::max(746, height()), area.height() - 56));
+        }
         developer_mode_ = developer;
         layout_initialized_ = true;
         calculator_layout_->setChecked(!developer);
@@ -1177,10 +1614,12 @@ class Window final : public QMainWindow {
         refresh();
     }
     std::unique_ptr<Window> fork_window() {
-        if (!controls_ || !boot_ || live_windows_ >= 3)
+        if (!controls_ || !boot_ || instances_.size() >= 3)
             throw std::runtime_error("Fork requires a loaded calculator; at most three windows");
         auto child = std::make_unique<Window>();
+        child->set_colors(lcd_->ink, lcd_->paper);
         child->boot_ = boot_;
+        child->pending_import_ = pending_import_;
         child->controls_ = std::make_unique<aspem::SessionControls>(
             child->machine_, [window = child.get()] { window->boot_->restart(window->machine_); });
         controls_->fork_into(*child->controls_);
@@ -1196,7 +1635,10 @@ class Window final : public QMainWindow {
         return child;
     }
     void restore_portable(const std::filesystem::path& path) {
+        if (!confirm_replace())
+            return;
         controls_->restore_portable(*boot_, path);
+        pending_import_ = false;
         host_keys_.fill(false);
         mouse_keys_.fill(false);
         memory_->clear();
@@ -1218,6 +1660,8 @@ class Window final : public QMainWindow {
                     [this, id = entry.id] {
                         pause();
                         guarded([&] {
+                            if (!confirm_replace())
+                                return;
                             controls_->checkpoint_restore(id);
                             host_keys_.fill(false);
                             mouse_keys_.fill(false);
@@ -1238,7 +1682,7 @@ class Window final : public QMainWindow {
         inspector_target_->addItem("ARM banks / CP15 / TLB");
         auto* inspect_row = new QHBoxLayout;
         inspect_row->addWidget(inspector_target_, 1);
-        auto* update = new QPushButton("Refresh", panel);
+        auto* update = new QPushButton(ui("Refresh"), panel);
         inspect_row->addWidget(update);
         layout->addLayout(inspect_row);
         inspector_text_ = new QPlainTextEdit(panel);
@@ -1251,17 +1695,17 @@ class Window final : public QMainWindow {
         translate_access_->addItems({"Read", "Write", "Fetch"});
         translate_privilege_ = new QComboBox(panel);
         translate_privilege_->addItems({"Current mode", "User", "Privileged"});
-        form->addRow("Virtual address", translate_address_);
-        form->addRow("Access", translate_access_);
-        form->addRow("Privilege", translate_privilege_);
+        form->addRow(ui("Virtual address"), translate_address_);
+        form->addRow(ui("Access"), translate_access_);
+        form->addRow(ui("Privilege"), translate_privilege_);
         layout->addLayout(form);
-        auto* translate = new QPushButton("Preview translation", panel);
+        auto* translate = new QPushButton(ui("Preview translation"), panel);
         layout->addWidget(translate);
-        translation_text_ = new QLabel("No translation sampled.", panel);
+        translation_text_ = new QLabel(ui("No translation sampled."), panel);
         translation_text_->setWordWrap(true);
         translation_text_->setTextInteractionFlags(Qt::TextSelectableByMouse);
         layout->addWidget(translation_text_);
-        system_tabs_->addTab(panel, "System inspector");
+        system_tabs_->addTab(panel, ui("System inspector"));
         connect(system_tabs_, &QTabWidget::currentChanged, this, [this](int) { refresh_system(); });
         connect(inspector_target_, &QComboBox::currentIndexChanged, this,
                 [this](int) { refresh_system(); });
@@ -1276,8 +1720,8 @@ class Window final : public QMainWindow {
         if (!system_tabs_ || system_tabs_->currentIndex() != 1 || !inspector_text_)
             return;
         if (!machine_) {
-            inspector_text_->setPlainText("No calculator loaded.");
-            translation_text_->setText("No translation sampled.");
+            inspector_text_->setPlainText(ui("No calculator loaded."));
+            translation_text_->setText(ui("No translation sampled."));
             return;
         }
         if (inspector_target_->count() == 1) {
@@ -1378,7 +1822,7 @@ class Window final : public QMainWindow {
         translation_text_->setText(result);
     }
     void build_debugger() {
-        debug_dock_ = new QDockWidget("CPU and memory", this);
+        debug_dock_ = new QDockWidget(ui("CPU and memory"), this);
         debug_dock_->setObjectName("CpuMemoryDock");
         system_tabs_ = new QTabWidget(debug_dock_);
         auto* panel = new QWidget(system_tabs_);
@@ -1389,7 +1833,7 @@ class Window final : public QMainWindow {
         layout->addWidget(registers_, 3);
         auto* row = new QHBoxLayout;
         address_ = new QLineEdit("0x00000000", panel);
-        auto* read = new QPushButton("Read 64 bytes", panel);
+        auto* read = new QPushButton(ui("Read 64 bytes"), panel);
         row->addWidget(address_);
         row->addWidget(read);
         layout->addLayout(row);
@@ -1417,8 +1861,8 @@ class Window final : public QMainWindow {
             });
         });
         auto* bp = new QHBoxLayout;
-        auto* add = new QPushButton("Add PC breakpoint…", panel);
-        auto* clear = new QPushButton("Clear", panel);
+        auto* add = new QPushButton(ui("Add PC breakpoint…"), panel);
+        auto* clear = new QPushButton(ui("Clear"), panel);
         bp->addWidget(add);
         bp->addWidget(clear);
         layout->addLayout(bp);
@@ -1438,10 +1882,10 @@ class Window final : public QMainWindow {
                         .toUpper());
             auto* mask = new QLineEdit("0xffffffff", &dialog);
             auto* value = new QLineEdit("0x00000000", &dialog);
-            form->addRow("Virtual PC", address);
-            form->addRow("Register", reg);
-            form->addRow("Bit mask", mask);
-            form->addRow("Equals", value);
+            form->addRow(ui("Virtual PC"), address);
+            form->addRow(ui("Register"), reg);
+            form->addRow(ui("Bit mask"), mask);
+            form->addRow(ui("Equals"), value);
             mask->setEnabled(false);
             value->setEnabled(false);
             connect(reg, &QComboBox::currentIndexChanged, &dialog, [mask, value](int index) {
@@ -1476,8 +1920,8 @@ class Window final : public QMainWindow {
             }
         });
         auto* watch_row = new QHBoxLayout;
-        auto* add_watch = new QPushButton("Watch data…", panel);
-        auto* clear_watch = new QPushButton("Clear watches", panel);
+        auto* add_watch = new QPushButton(ui("Watch data…"), panel);
+        auto* clear_watch = new QPushButton(ui("Clear watches"), panel);
         watch_row->addWidget(add_watch);
         watch_row->addWidget(clear_watch);
         layout->addLayout(watch_row);
@@ -1495,10 +1939,10 @@ class Window final : public QMainWindow {
             auto* access = new QComboBox(&dialog);
             access->addItems({"Read", "Write", "Read or write"});
             access->setCurrentIndex(2);
-            form->addRow("Start address", address);
-            form->addRow("Bytes", length);
-            form->addRow("Address space", space);
-            form->addRow("Access", access);
+            form->addRow(ui("Start address"), address);
+            form->addRow(ui("Bytes"), length);
+            form->addRow(ui("Address space"), space);
+            form->addRow(ui("Access"), access);
             auto* buttons =
                 new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
             auto* remove = buttons->addButton("Remove", QDialogButtonBox::ActionRole);
@@ -1524,10 +1968,10 @@ class Window final : public QMainWindow {
                 refresh();
             }
         });
-        system_tabs_->addTab(panel, "CPU / memory");
+        system_tabs_->addTab(panel, ui("CPU / memory"));
         build_system_inspector();
         debug_dock_->setWidget(system_tabs_);
-        code_dock_ = new QDockWidget("Instructions", this);
+        code_dock_ = new QDockWidget(ui("Instructions"), this);
         auto* code_dock = code_dock_;
         code_dock->setObjectName("InstructionDock");
         auto* code_panel = new QWidget(code_dock);
@@ -1538,7 +1982,7 @@ class Window final : public QMainWindow {
         code_mode_->addItems({"Auto", "ARM", "Thumb"});
         code_space_ = new QComboBox(code_panel);
         code_space_->addItems({"Virtual", "Physical"});
-        auto* inspect = new QPushButton("Inspect", code_panel);
+        auto* inspect = new QPushButton(ui("Inspect"), code_panel);
         code_row->addWidget(code_address_);
         code_row->addWidget(code_mode_);
         code_row->addWidget(code_space_);
@@ -1560,17 +2004,18 @@ class Window final : public QMainWindow {
                 refresh_code();
         });
         addDockWidget(Qt::RightDockWidgetArea, debug_dock_);
-        trace_dock_ = new QDockWidget("Execution trace", this);
+        trace_dock_ = new QDockWidget(ui("Execution trace"), this);
         trace_dock_->setObjectName("TraceDock");
         auto* trace_panel = new QWidget(trace_dock_);
         auto* trace_layout = new QVBoxLayout(trace_panel);
         auto* actions = new QHBoxLayout;
         trace_mode_ = new QComboBox(trace_panel);
-        trace_mode_->addItems({"Instructions", "Exceptions", "Mixed"});
+        trace_mode_->addItems(
+            {ui("Instructions"), ui("Exceptions"), ui("Mixed"), ui("Data accesses")});
         actions->addWidget(trace_mode_);
-        trace_start_ = new QPushButton("Start capture", trace_panel);
-        trace_stop_ = new QPushButton("Stop", trace_panel);
-        trace_clear_ = new QPushButton("Clear", trace_panel);
+        trace_start_ = new QPushButton(ui("Start capture"), trace_panel);
+        trace_stop_ = new QPushButton(ui("Stop"), trace_panel);
+        trace_clear_ = new QPushButton(ui("Clear"), trace_panel);
         actions->addWidget(trace_start_);
         actions->addWidget(trace_stop_);
         actions->addWidget(trace_clear_);
@@ -1628,6 +2073,18 @@ class Window final : public QMainWindow {
             return;
         QString output;
         for (const auto& entry : controls_->trace_read(128)) {
+            if (entry.data.width) {
+                const auto& row = entry.data;
+                output += QStringLiteral("%1  %2  %3%4  VA=%5  PA=%6  %7\n")
+                              .arg(row.slot)
+                              .arg(hex32(row.pc))
+                              .arg(row.write ? "W" : "R")
+                              .arg(row.width * 8)
+                              .arg(hex32(row.virtual_address))
+                              .arg(hex32(row.physical_address))
+                              .arg(hex32(row.value));
+                continue;
+            }
             if (entry.is_exception) {
                 const auto& row = entry.exception;
                 output += QStringLiteral("%1  %2  [%3] → %4  LR=%5")
@@ -1699,6 +2156,8 @@ class Window final : public QMainWindow {
         if (!lcd_ || !run_ || !usb_)
             return;
         lcd_->capture(machine_.get());
+        if (copy_)
+            copy_->setEnabled(bool(machine_));
         const bool loaded = bool(controls_);
         const bool ready = loaded && controls_->fault().empty();
         for (unsigned code = 0; code < key_buttons_.size(); ++code) {
@@ -1719,16 +2178,19 @@ class Window final : public QMainWindow {
                                    !controls_->usb_connected() &&
                                    !aspem_machine_powered_off(machine_.get());
         storage_->setEnabled(storage_ready);
+        new_program_->setEnabled(storage_ready);
         import_program_->setEnabled(storage_ready);
         usb_->setEnabled(ready);
+        battery_->setEnabled(ready);
         const QSignalBlocker block(usb_);
         usb_->setChecked(loaded && controls_->usb_connected());
         refresh_trace();
         if (!timer_.isActive() && debug_dock_->isVisible())
             refresh_system();
         if (!loaded) {
-            statusBar()->showMessage("Open a virtual calculator to begin. Inputs are read-only.");
-            registers_->setPlainText("No calculator loaded.");
+            statusBar()->showMessage(
+                ui("Open a virtual calculator to begin. Inputs are read-only."));
+            registers_->setPlainText(ui("No calculator loaded."));
             return;
         }
         AspemArmState cpu{};
@@ -1774,20 +2236,25 @@ class Window final : public QMainWindow {
         // Follow the stopped PC without adding work to every running frame.
         refresh_code();
         const QString mode = !ready ? QString::fromStdString(controls_->fault())
-                                    : (timer_.isActive() ? "Running"
-                                       : hit.hit         ? "Watchpoint"
-                                                         : "Paused");
+                                    : (timer_.isActive() ? ui("Running")
+                                       : hit.hit         ? ui("Watchpoint")
+                                                         : ui("Paused"));
         statusBar()->showMessage(mode + " | PC " + hex32(cpu.registers[15]) +
                                  (aspem_machine_powered_off(machine_.get()) ? " | Guest OFF" : "") +
                                  (controls_->usb_connected() ? " | Virtual USB" : ""));
     }
     aspem::Machine machine_{nullptr, &aspem_machine_destroy};
     std::shared_ptr<const aspem::BootInputs> boot_;
-    inline static unsigned live_windows_ = 0;
+    inline static QList<Window*> instances_;
+    bool pending_import_{};
+    int speed_percent_ = 100;
+    QAction* battery_{};
     std::unique_ptr<aspem::SessionControls> controls_;
     std::array<bool, 81> host_keys_{}, mouse_keys_{};
     std::array<CalculatorKey*, 81> key_buttons_{};
     Lcd* lcd_{};
+    QWidget* keypad_panel_{};
+    QAction* copy_{};
     QDockWidget *debug_dock_{}, *code_dock_{}, *trace_dock_{};
     QLabel* trace_label_{};
     QPlainTextEdit* trace_text_{};
@@ -1810,7 +2277,7 @@ class Window final : public QMainWindow {
     QAction* checkpoint_create_{};
     QAction* fork_{};
     QAction *save_state_{}, *restore_state_{}, *release_keys_{};
-    QAction *storage_{}, *import_program_{};
+    QAction *storage_{}, *import_program_{}, *new_program_{};
     QMenu *checkpoint_restore_{}, *checkpoint_drop_{}, *recent_menu_{};
     QVariantList recent_;
     QTimer timer_;
@@ -1821,8 +2288,42 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setApplicationName("Aspem");
     app.setOrganizationName("Aspem");
-    const bool smoke = app.arguments().contains("--smoke-test");
-    auto window = std::make_unique<Window>(!smoke);
+    QCommandLineParser args;
+    args.addHelpOption();
+    args.addOption({"language", "Interface language (system, en, zh_CN)", "locale", "system"});
+    args.addOptions({{"smoke-test", "Run synthetic desktop checks"},
+                     {"paused", "Start paused"},
+                     {"developer", "Show developer layout"},
+                     {"sram", ui("SRAM program"), "path"},
+                     {"sb", ui("SB firmware"), "path"},
+                     {"rom", "ROM reset image", "path"},
+                     {"nand", "NAND boot image", "path"},
+                     {"nand-image", "Independent NAND", "path"},
+                     {"ocrom", "Matching 64 KiB OCROM", "path"},
+                     {"nand-profile", "NAND profile", "profile", "legacy"},
+                     {"nand-format", ui("NAND format"), "format", "normalized"},
+                     {"chip-id", "CHIPID", "id", "0x37b00002"},
+                     {"entry", ui("SRAM entry"), "address", "0"},
+                     {"restore-state", "Matching machine state", "path"},
+                     {"capture-window", "Write a new desktop PNG and exit", "path"}});
+    args.process(app);
+    const bool smoke = args.isSet("smoke-test");
+    QTranslator translator;
+    const auto language = args.value("language");
+    if (language != "system" && language != "en" && language != "zh_CN") {
+        qWarning("Unsupported language");
+        return 1;
+    }
+    if (language == "zh_CN" ||
+        (language == "system" && QLocale::system().language() == QLocale::Chinese)) {
+        if (translator.load(":/i18n/aspem_zh_CN.qm"))
+            app.installTranslator(&translator);
+        else if (language == "zh_CN") {
+            qWarning("Build with Qt Linguist tools to enable Chinese");
+            return 1;
+        }
+    }
+    auto window = std::make_unique<Window>(!smoke && !args.isSet("capture-window"));
     window->show();
     if (smoke) {
         try {
@@ -1831,6 +2332,23 @@ int main(int argc, char** argv) {
             qWarning("Qt smoke test failed: %s", error.what());
             return 1;
         }
+    }
+    try {
+        window->launch(args);
+        if (args.isSet("capture-window")) {
+            app.processEvents();
+            QByteArray png;
+            QBuffer buffer(&png);
+            if (!buffer.open(QIODevice::WriteOnly) || !window->grab().save(&buffer, "PNG"))
+                return 1;
+            aspem::write_new_file(
+                host_path(args.value("capture-window")),
+                {reinterpret_cast<const uint8_t*>(png.constData()), size_t(png.size())});
+            return 0;
+        }
+    } catch (const std::exception& error) {
+        qWarning("%s", error.what());
+        return 1;
     }
     window->setAttribute(Qt::WA_DeleteOnClose);
     window.release();

@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE TS>
+<TS version="2.1" language="zh_CN">
+<context>
+<name>Aspem</name>
+<message><source>&amp;File</source><translation>文件(&amp;F)</translation></message>
+<message><source>New window</source><translation>新建窗口</translation></message>
+<message><source>Open calculator...</source><translation>打开计算器…</translation></message>
+<message><source>Calculator library...</source><translation>计算器库…</translation></message>
+<message><source>Recent calculators</source><translation>最近使用</translation></message>
+<message><source>Export virtual NAND...</source><translation>导出虚拟 NAND…</translation></message>
+<message><source>Save LCD image...</source><translation>保存屏幕图像…</translation></message>
+<message><source>Save machine state...</source><translation>保存整机状态…</translation></message>
+<message><source>Restore machine state...</source><translation>恢复整机状态…</translation></message>
+<message><source>Browse calculator objects...</source><translation>浏览计算器对象…</translation></message>
+<message><source>New Program...</source><translation>新建程序…</translation></message>
+<message><source>Import Program source...</source><translation>导入程序源码…</translation></message>
+<message><source>Fork running state...</source><translation>复制运行中的计算器…</translation></message>
+<message><source>Quit</source><translation>关闭窗口</translation></message>
+<message><source>&amp;Execution</source><translation>运行(&amp;E)</translation></message>
+<message><source>Run</source><translation>运行</translation></message>
+<message><source>Pause</source><translation>暂停</translation></message>
+<message><source>Step</source><translation>单步</translation></message>
+<message><source>Cold restart</source><translation>冷启动</translation></message>
+<message><source>&amp;Checkpoints</source><translation>检查点(&amp;C)</translation></message>
+<message><source>Create checkpoint</source><translation>创建检查点</translation></message>
+<message><source>Restore checkpoint</source><translation>恢复检查点</translation></message>
+<message><source>Discard checkpoint</source><translation>丢弃检查点</translation></message>
+<message><source>&amp;Hardware</source><translation>硬件(&amp;H)</translation></message>
+<message><source>Release all guest keys</source><translation>释放所有按键</translation></message>
+<message><source>Virtual PC USB cable</source><translation>虚拟 USB 连接</translation></message>
+<message><source>Battery ADC...</source><translation>电池 ADC…</translation></message>
+<message><source>&amp;View</source><translation>视图(&amp;V)</translation></message>
+<message><source>Show keypad</source><translation>显示键盘</translation></message>
+<message><source>LCD colors</source><translation>屏幕配色</translation></message>
+<message><source>Classic</source><translation>经典</translation></message>
+<message><source>Grayscale</source><translation>灰度</translation></message>
+<message><source>Night</source><translation>夜间</translation></message>
+<message><source>Custom...</source><translation>自定义…</translation></message>
+<message><source>Copy LCD</source><translation>复制屏幕</translation></message>
+<message><source>Layout</source><translation>布局</translation></message>
+<message><source>Calculator</source><translation>计算器</translation></message>
+<message><source>Developer workbench</source><translation>开发工作台</translation></message>
+<message><source>Reset current layout</source><translation>重置当前布局</translation></message>
+<message><source>Target speed</source><translation>目标速度</translation></message>
+<message><source>&amp;Window</source><translation>窗口(&amp;W)</translation></message>
+<message><source>Clear recent</source><translation>清空最近使用</translation></message>
+<message><source>Add current...</source><translation>添加当前计算器…</translation></message>
+<message><source>Forget</source><translation>移除记录</translation></message>
+<message><source>Open in new window</source><translation>在新窗口中打开</translation></message>
+<message><source>Refresh</source><translation>刷新</translation></message>
+<message><source>Virtual address</source><translation>虚拟地址</translation></message>
+<message><source>Access</source><translation>访问</translation></message>
+<message><source>Privilege</source><translation>权限</translation></message>
+<message><source>Preview translation</source><translation>预览地址转换</translation></message>
+<message><source>No translation sampled.</source><translation>尚未查询地址转换。</translation></message>
+<message><source>System inspector</source><translation>系统检查器</translation></message>
+<message><source>CPU and memory</source><translation>处理器与内存</translation></message>
+<message><source>Read 64 bytes</source><translation>读取 64 字节</translation></message>
+<message><source>Add PC breakpoint…</source><translation>添加 PC 断点…</translation></message>
+<message><source>Clear</source><translation>清除</translation></message>
+<message><source>Virtual PC</source><translation>虚拟 PC</translation></message>
+<message><source>Register</source><translation>寄存器</translation></message>
+<message><source>Bit mask</source><translation>掩码</translation></message>
+<message><source>Equals</source><translation>等于</translation></message>
+<message><source>Watch data…</source><translation>添加观察点…</translation></message>
+<message><source>Clear watches</source><translation>清空观察点</translation></message>
+<message><source>Start address</source><translation>起始地址</translation></message>
+<message><source>Bytes</source><translation>字节数</translation></message>
+<message><source>Address space</source><translation>地址空间</translation></message>
+<message><source>CPU / memory</source><translation>处理器 / 内存</translation></message>
+<message><source>Instructions</source><translation>指令</translation></message>
+<message><source>Inspect</source><translation>查看</translation></message>
+<message><source>Execution trace</source><translation>执行追踪</translation></message>
+<message><source>Start capture</source><translation>开始记录</translation></message>
+<message><source>Stop</source><translation>停止</translation></message>
+<message><source>Exceptions</source><translation>异常</translation></message>
+<message><source>Mixed</source><translation>指令和异常</translation></message>
+<message><source>Data accesses</source><translation>数据访问</translation></message>
+<message><source>Paused</source><translation>已暂停</translation></message>
+<message><source>Running</source><translation>运行中</translation></message>
+<message><source>Watchpoint</source><translation>观察点</translation></message>
+<message><source>No calculator loaded.</source><translation>尚未打开计算器。</translation></message>
+<message><source>Open a virtual calculator to begin. Inputs are read-only.</source><translation>打开计算器以开始。输入文件只读。</translation></message>
+<message><source>Open calculator…  •  Ctrl+O</source><translation>打开计算器…  •  Ctrl+O</translation></message>
+<message><source>Open virtual calculator</source><translation>打开虚拟计算器</translation></message>
+<message><source>NAND image</source><translation>NAND 镜像</translation></message>
+<message><source>SB firmware</source><translation>SB 固件</translation></message>
+<message><source>SRAM program</source><translation>SRAM 程序</translation></message>
+<message><source>Direct ROM boot</source><translation>从 ROM 直接启动</translation></message>
+<message><source>Boot source</source><translation>启动方式</translation></message>
+<message><source>Image</source><translation>镜像</translation></message>
+<message><source>Matching OCROM (64 KiB)</source><translation>配套 OCROM（64 KiB）</translation></message>
+<message><source>Independent NAND (optional)</source><translation>独立 NAND（可选）</translation></message>
+<message><source>NAND hardware</source><translation>NAND 型号</translation></message>
+<message><source>NAND format</source><translation>NAND 格式</translation></message>
+<message><source>SRAM entry</source><translation>SRAM 入口</translation></message>
+<message><source>Browse...</source><translation>浏览…</translation></message>
+<message><source>Select input image</source><translation>选择输入镜像</translation></message>
+<message><source>Program source</source><translation>程序源码</translation></message>
+<message><source>Find in source</source><translation>查找源码</translation></message>
+<message><source>Next</source><translation>下一个</translation></message>
+<message><source>New Program name (1–8 uppercase letters or digits)</source><translation>新程序名（1–8 位大写字母或数字）</translation></message>
+<message><source>Import as new Program</source><translation>作为新程序导入</translation></message>
+<message><source>Discard your edits?</source><translation>放弃本次编辑？</translation></message>
+<message><source>Calculator library</source><translation>计算器库</translation></message>
+<message><source>Search calculators and paths</source><translation>搜索名称或路径</translation></message>
+<message><source>No matches. Add an open calculator to keep its launch settings here.</source><translation>没有匹配项。可将已打开的计算器及其启动配置添加到这里。</translation></message>
+<message><source>Add calculator</source><translation>添加计算器</translation></message>
+<message><source>Name</source><translation>名称</translation></message>
+<message><source>That name is already in use.</source><translation>该名称已被使用。</translation></message>
+<message><source>Calculator objects</source><translation>计算器对象</translation></message>
+<message><source>Filter by name, type or index</source><translation>按名称、类型或索引筛选</translation></message>
+<message><source>Open source...</source><translation>打开源码…</translation></message>
+<message><source>Export Program source...</source><translation>导出程序源码…</translation></message>
+<message><source>Program imported</source><translation>已导入程序</translation></message>
+<message><source>Operation failed</source><translation>操作失败</translation></message>
+<message><source>Battery ADC</source><translation>电池 ADC</translation></message>
+<message><source>Raw input (0–4095)</source><translation>原始读数（0–4095）</translation></message>
+<message><source>Dark pixels</source><translation>深色像素</translation></message>
+<message><source>Light pixels</source><translation>浅色像素</translation></message>
+<message><source>Verified by readback. Use Shift → ON/C to save guest data before cold restart or NAND export.</source><translation>回读验证通过。冷启动或导出 NAND 前，请按 Shift → ON/C 关机保存数据。</translation></message>
+<message><source>Use Rev 17818 Hynix settings</source><translation>使用 Rev 17818 海力士配置</translation></message>
+<message><source>For raw 132 MiB NAND, select the matching profile and stmp3770-ecc4. Add your 64 KiB OCROM separately. Inputs are read-only.</source><translation>132 MiB 原始 NAND 请使用对应芯片型号和 stmp3770-ecc4 格式，并单独选择配套的 64 KiB OCROM。所有输入文件均为只读。</translation></message>
+<message><source>An imported Program is only in this session. Continue without saving a machine state?</source><translation>当前会话有新导入的程序。是否跳过整机状态保存并继续？</translation></message>
+<message><source>%1 objects • Select a Program to view or copy its source</source><translation>共 %1 个对象，选择程序即可查看或复制源码</translation></message>
+</context>
+</TS>

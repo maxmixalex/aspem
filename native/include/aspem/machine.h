@@ -129,6 +129,20 @@ bool aspem_machine_run_event_trace(AspemMachine* machine, uint64_t steps,
                                    const AspemWatchpoint* watches, size_t watch_count,
                                    AspemWatchHit* watch_hit, AspemTraceFn trace,
                                    AspemExceptionTraceFn exception, void* opaque);
+// CPU data transfers are reported as they succeed, in bus order. Fetch,
+// host inspection, MMU table walks and DMA do not generate these events.
+typedef struct {
+    uint64_t slot, time_ns;
+    uint32_t pc, virtual_address, physical_address, value, width;
+    bool write;
+} AspemDataTraceEntry;
+typedef void (*AspemDataTraceFn)(void* opaque, const AspemDataTraceEntry* entry);
+bool aspem_machine_run_observed(AspemMachine* machine, uint64_t steps,
+                                const AspemBreakpoint* breakpoints, size_t count, bool* hit,
+                                const AspemWatchpoint* watches, size_t watch_count,
+                                AspemWatchHit* watch_hit, AspemTraceFn trace,
+                                AspemExceptionTraceFn exception, AspemDataTraceFn data,
+                                void* opaque);
 /* Passive CPU inspection. USR and SYS share one bank (mode 0x10).
  * R8-R14 are the effective registers of each bank, including active values.
  * Only valid TLB entries are returned, in hardware-model search order. */

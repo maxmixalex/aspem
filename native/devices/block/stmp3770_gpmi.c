@@ -1174,7 +1174,7 @@ static void gpmi_execute_command(STMP3770GPMIState* s) {
     unsigned int mode = (s->ctrl0 >> GPMI_CTRL0_COMMAND_MODE_SHIFT) & GPMI_CTRL0_COMMAND_MODE_MASK;
     unsigned int address = (s->ctrl0 >> GPMI_CTRL0_ADDRESS_SHIFT) & GPMI_CTRL0_ADDRESS_MASK;
     unsigned int cs = (s->ctrl0 >> GPMI_CTRL0_CS_SHIFT) & GPMI_CTRL0_CS_MASK;
-    unsigned int channel = s->active_dma_channel >= 0 ? s->active_dma_channel : cs;
+    unsigned int channel = s->active_dma_channel >= 0 ? (unsigned int)s->active_dma_channel : cs;
     uint32_t count = s->ctrl0 & GPMI_CTRL0_XFER_COUNT_MASK;
     unsigned int word_size;
     uint32_t num_bytes;

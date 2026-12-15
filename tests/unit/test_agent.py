@@ -85,7 +85,7 @@ def test_passive_system_inspector(program: Path, executable: Path, tmp_path: Pat
         }
         devices = c.call("debug.peripherals")
         assert len(devices) == 27 and len({d["base"] for d in devices}) == 27
-        assert sum(d["field_count"] > 0 for d in devices) == 8
+        assert all(0 < d["field_count"] <= 64 for d in devices)
         first = tmp_path / "before.aspstate"
         second = tmp_path / "after.aspstate"
         c.call("snapshot.save", {"path": str(first)})
@@ -106,7 +106,12 @@ def test_passive_system_inspector(program: Path, executable: Path, tmp_path: Pat
         assert c.call("machine.status") == before
         c.call("snapshot.save", {"path": str(second)})
         assert first.read_bytes() == second.read_bytes()
+        c.call("power.battery", {"adc": 1937})
+        assert (
+            c.call("debug.peripheral", {"base": 0x80050000})["fields"]["BATTERY_ADC_CODE"] == 1937
+        )
         c.call("usb.connect")
+        assert c.call("debug.peripheral", {"base": 0x80044000})["fields"]["VBUS_PRESENT"] == 1
         assert c.call("debug.peripheral", {"base": 0x80080000})["fields"]["HOST_CONNECTED"] == 1
 
 
@@ -765,3 +770,48 @@ def test_exception_and_mixed_trace(executable: Path, tmp_path: Path) -> None:
         c.call("debug.trace.start", {"capacity": 2, "mode": "exception"})
         c.run(2)
         assert c.call("debug.trace.read")["rows"] == [rows[-1]]
+
+
+def test_data_trace_multitransfer_and_watchpoint(executable: Path, tmp_path: Path) -> None:
+    image = tmp_path / "transfers.bin"
+    # MOV R0,#128; MOV R1,#42; MOV R2,#3; STMIA R0,{R1,R2}; LDMIA R0,{R3,R4}; B .
+    image.write_bytes(
+        struct.pack("<6I", 0xE3A00080, 0xE3A0102A, 0xE3A02003, 0xE8800006, 0xE8900018, 0xEAFFFFFE)
+    )
+    with Calculator(image, executable=executable, kind="sram") as c:
+        c.call("debug.trace.start", {"capacity": 3, "mode": "data"})
+        c.call("debug.watchpoint.add", {"address": 128, "length": 4, "access": "write"})
+        hit = c.run(12)
+        assert hit["reason"] == "watchpoint" and hit["completed_slots"] == 4
+        c.call("memory.read", {"address": 128, "count": 8})
+        rows = c.call("debug.trace.read")["rows"]
+        assert [(r["pc"], r["slot"], r["access"], r["virtual"], r["value"]) for r in rows] == [
+            (12, 3, "write", 128, 42),
+            (12, 3, "write", 132, 3),
+        ]
+        assert c.run(5)["reason"] == "budget"
+        result = c.call("debug.trace.read")
+        assert result["info"]["dropped"] == 1
+        assert result["rows"][0] == rows[1]
+        assert [
+            (r["access"], r["physical"], r["width"], r["value"]) for r in result["rows"][1:]
+        ] == [("read", 128, 4, 42), ("read", 132, 4, 3)]
+        c.call("machine.restart")
+        c.call("debug.trace.start", {"mode": "data"})
+        c.run(9)
+        assert len(c.call("debug.trace.read")["rows"]) == 4
+
+
+def test_advance_stops_between_chunks(
+    program: Path, executable: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with Calculator(program, executable=executable, kind="sram") as calc:
+        calc.call("debug.breakpoint.add", {"address": 8})
+        monkeypatch.setattr("aspem_agent.client.MAX_RUN_SLOTS", 1)
+        assert calc.advance(0)["completed_slots"] == 0
+        result = calc.advance(500_000_000)
+        assert result["reason"] == "breakpoint"
+        assert result["requested_slots"] == 500_000_000 and result["completed_slots"] == 2
+        with pytest.raises(AgentError):
+            calc.advance(-1)
+        assert calc.call("machine.status")["slots"] == 2

@@ -82,9 +82,9 @@ than leaving an ambiguously running request.
 | `debug.watchpoint.add` | `address`, `length`, `access`, optional `space` | Add or replace CPU data range; returns range list |
 | `debug.watchpoint.remove` | `address`, optional `space` | Remove matching range; returns range list |
 | `debug.watchpoint.list`, `.clear` | none | Range list / empty list |
-| `debug.trace.start` | optional `capacity` (1..1024), `mode` (instruction/exception/mixed) | Enable and reset trace ring; return info |
+| `debug.trace.start` | optional `capacity` (1..1024), `mode` (instruction/exception/mixed/data) | Enable and reset trace ring; return info |
 | `debug.trace.stop`, `.clear`, `.info` | none | Stop, clear, or inspect bounded trace |
-| `debug.trace.read` | optional `limit` (1..512) | Latest captured instruction/exception records |
+| `debug.trace.read` | optional `limit` (1..512) | Latest captured records |
 | `usb.connect`, `usb.disconnect` | none | Virtual cable state only |
 | `power.battery` | `adc` (0–4095) | Raw virtual battery ADC input, not a percentage |
 | `storage.export_nand` | `path` | Export current virtual NAND to a new local file; byte count |
@@ -224,7 +224,7 @@ debug metadata, not guest state.
 
 - `debug.trace.start`: optional capacity 1..1024 (default 1024); resets
   the ring and enables capture. Optional mode is `instruction` (default),
-  `exception`, or `mixed`. The default mode retains the original response shape.
+  `exception`, `mixed` or `data`. The default mode retains the original response shape.
 - `debug.trace.stop`: stops capture while retaining rows.
 - `debug.trace.clear`: clears rows and overwrite count, keeping the
   current capture-enable state.
@@ -252,7 +252,15 @@ exception slots are represented without fictitious instruction records.
 Mixed capture tags instruction rows with `kind: "instruction"` and
 emits the instruction before its exception at the same slot. In
 non-default modes, info includes the mode; capacity counts both kinds.
-The Qt Execution trace dock offers the same three modes.
+The Qt Execution trace dock offers the same four modes.
+
+In `data` mode each successful CPU data transfer emits a row with `kind`
+set to `data`, `access` set to `read` or `write`, and numeric `slot`,
+`time_ns`, `pc`, `virtual`, `physical`, `width` (bytes) and `value`.
+Block transfers can yield multiple records at the same slot in bus order.
+A watchpoint stops after the slot and retains the first hit, while the
+trace includes subsequent successful transfers from that instruction.
+Failed accesses, host reads, fetches, table walks and DMA are excluded.
 
 Capture is independent of PC breakpoints and data watchpoints: it
 includes the instruction triggering an after-slot watchpoint but not
@@ -418,11 +426,20 @@ proof that a physical target responds.
 `debug.peripherals` lists every realized device by MMIO base, byte
 size, model name and field_count. `debug.peripheral` returns the
 selected device's named numeric fields (including 64-bit counters).
-The initial eight detailed views are ICOLL, CLKCTRL, APBH, APBX,
-GPMI, LCDIF, USB PHY and USBCTRL. Other realized devices return an
-empty field map rather than synthesized register values. Fields marked
+All 27 instances expose selected passive fields. Examples include
+POWER.VBUS_PRESENT, LRADC.BATTERY_ADC_CODE, timer channel configuration,
+GPIO bank levels, RTC latches, DMA channel progress and UART FIFO counts. Fields marked
 LATCH and internal progress/gate fields are model diagnostics, not
 architectural MMIO read values. The views do not perform MMIO reads,
 advance time, acknowledge interrupts, pop FIFOs or modify live TLBs.
 Qt exposes the same views under CPU and memory → System inspector,
 with explicit translation preview and refresh while paused.
+
+
+### Longer Python runs
+
+Use `calc.advance(700_000_000)` for an SDK-side loop of bounded
+`machine.run` requests. It returns aggregate requested/completed slots and
+the final stop details, preserving the first breakpoint or watchpoint.
+The timeout applies to each individual request. An error leaves earlier
+chunks executed. The JSONL cap remains 50 million slots per request.
