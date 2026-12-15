@@ -1318,3 +1318,41 @@ unexpected or a complete validation of all original firmware behavior.
 Native regression tests separately cover six architectural exception
 vectors, ARM high vectors, interrupt-only and failed-fetch slots,
 breakpoint/step ordering, erased media and divergent storage fallback.
+
+## Desktop, passive inspection and data trace acceptance (aa596ce)
+
+The original Rev 17818 Hynix NAND and matching OCROM were loaded on Linux
+x86-64 with GCC 14 and Qt 6.8.2. The first short tap sequence did not leave
+the application library. After the guest had settled, a second HOME and
+`2 + 3 Enter` sequence produced the visible result 5 in the original OS.
+The saved result at 1,250,172,242 total slots opened in both the Chinese
+calculator and English developer views. The latter reported zero missing
+OCROM reads. The raw LCD SHA-256 for this particular input history was
+`8a84551402905ecd78ab610b86748d62ef878f7121c151f3082a306601e50eb9`.
+A fresh boot with another backup, history or key schedule may differ.
+
+The reproducible SDK check below was run with that private result state.
+Omit the restore option to exercise the tool's independent cold-start schedule.
+Review the LCD separately when using a new backup. Use `--expected-lcd` to
+assert an established raw frame digest.
+
+```sh
+PYTHONPATH=python python tools/stock_acceptance.py \
+  --exe build/native/aspem-cli --nand Rev17818.bin --ocrom ocrom.bin \
+  --restore-state result.aspstate
+```
+
+- The inspector enumerated 27 devices and 359 named diagnostic fields.
+  Reading them left the live machine status unchanged. Native contracts
+  separately compare the complete serialized machine before and after
+  inspection.
+- From a common snapshot two processes executed 50 million more slots.
+  With CPU data tracing on and off, CPU, slots, activity, OCROM status
+  and LCD digest matched. Of 11,505 transfers, 1,024 remained in the
+  bounded ring and 10,481 were overwritten.
+- Catalog listing left the live status unchanged. A new 82-byte synthetic
+  Program was uploaded through normal stock HID, increased the count
+  from 58 to 59, and matched every byte on a separate read. Both input
+  file digests were identical before and after. This checks an immediate
+  readback on virtual media. Physical hardware and arbitrary object
+  types were outside this run.
