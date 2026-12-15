@@ -134,7 +134,7 @@ bool aspem_machine_run_event_trace(AspemMachine* machine, uint64_t steps,
 typedef struct {
     uint64_t slot, time_ns;
     uint32_t pc, virtual_address, physical_address, value, width;
-    bool write;
+    bool write, thumb;
 } AspemDataTraceEntry;
 typedef void (*AspemDataTraceFn)(void* opaque, const AspemDataTraceEntry* entry);
 bool aspem_machine_run_observed(AspemMachine* machine, uint64_t steps,

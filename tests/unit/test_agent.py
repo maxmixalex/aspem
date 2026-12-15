@@ -733,6 +733,10 @@ def test_trace_thumb_watchpoint_and_restore(executable: Path, tmp_path: Path) ->
         c.call("machine.restart")
         assert not c.call("debug.trace.info")["active"]
         assert c.call("debug.trace.read")["rows"] == []
+        c.call("debug.trace.start", {"mode": "data"})
+        c.run(3)
+        (transfer,) = c.call("debug.trace.read")["rows"]
+        assert transfer["thumb"] is True and transfer["pc"] == 4 and transfer["width"] == 4
 
 
 def test_exception_and_mixed_trace(executable: Path, tmp_path: Path) -> None:
@@ -785,6 +789,7 @@ def test_data_trace_multitransfer_and_watchpoint(executable: Path, tmp_path: Pat
         assert hit["reason"] == "watchpoint" and hit["completed_slots"] == 4
         c.call("memory.read", {"address": 128, "count": 8})
         rows = c.call("debug.trace.read")["rows"]
+        assert all(r["thumb"] is False for r in rows)
         assert [(r["pc"], r["slot"], r["access"], r["virtual"], r["value"]) for r in rows] == [
             (12, 3, "write", 128, 42),
             (12, 3, "write", 132, 3),

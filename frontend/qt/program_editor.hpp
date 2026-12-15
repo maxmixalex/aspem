@@ -64,8 +64,7 @@ class ProgramEditor final : public QDialog {
         source_->setPlainText(decode_source(original_));
         source_->document()->setModified(false);
         layout->addWidget(source_);
-        auto* find = new QShortcut(QKeySequence::Find, this);
-        connect(find, &QShortcut::activated, this, [search] {
+        connect(&find_, &QShortcut::activated, this, [search] {
             search->setFocus();
             search->selectAll();
         });
@@ -127,6 +126,7 @@ class ProgramEditor final : public QDialog {
     }
 
   private:
+    QShortcut find_{QKeySequence::Find, this};
     QPlainTextEdit* source_{};
     std::vector<uint8_t> original_;
 };

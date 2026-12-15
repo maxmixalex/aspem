@@ -623,10 +623,9 @@ class Window final : public QMainWindow {
             apply_layout(developer_mode_, true);
         });
         auto* speed = execution->addMenu(ui("Target speed"));
-        auto* targets = new QActionGroup(this);
         for (int rate : {25, 50, 100, 200, 400}) {
             auto* action = speed->addAction(QString::number(rate) + "%");
-            targets->addAction(action);
+            speed_targets_.addAction(action);
             action->setCheckable(true);
             action->setChecked(rate == 100);
             connect(action, &QAction::triggered, this, [this, rate] { speed_percent_ = rate; });
@@ -975,6 +974,16 @@ class Window final : public QMainWindow {
             controls_->trace_info().count != 1)
             return false;
         trace_stop_->click();
+        const auto stopped_at = aspem_machine_slots(machine_.get());
+        follow_data_->click();
+        if (memory_->textCursor().selectedText() != "2a" || address_->text() != "0x00000080")
+            return false;
+        follow_code_->click();
+        if (code_address_->text() != "0x00000008" || code_mode_->currentIndex() != 1 ||
+            !code_->toPlainText().contains("0xe5801000") ||
+            aspem_machine_slots(machine_.get()) != stopped_at)
+            return false;
+        trace_dock_->raise();
         auto watched_child = fork_window();
         if (watched_child->controls_->watchpoints().size() != 1 ||
             watched_child->controls_->last_watch_hit().hit)
@@ -1979,9 +1988,9 @@ class Window final : public QMainWindow {
         auto* code_row = new QHBoxLayout;
         code_address_ = new QLineEdit("PC", code_panel);
         code_mode_ = new QComboBox(code_panel);
-        code_mode_->addItems({"Auto", "ARM", "Thumb"});
+        code_mode_->addItems({ui("Auto"), "ARM", "Thumb"});
         code_space_ = new QComboBox(code_panel);
-        code_space_->addItems({"Virtual", "Physical"});
+        code_space_->addItems({ui("Virtual"), ui("Physical")});
         auto* inspect = new QPushButton(ui("Inspect"), code_panel);
         code_row->addWidget(code_address_);
         code_row->addWidget(code_mode_);
@@ -2025,7 +2034,56 @@ class Window final : public QMainWindow {
         trace_text_ = new QPlainTextEdit(trace_panel);
         trace_text_->setReadOnly(true);
         trace_text_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        trace_text_->setLineWrapMode(QPlainTextEdit::NoWrap);
         trace_layout->addWidget(trace_text_);
+        auto* follow = new QHBoxLayout;
+        follow_code_ = new QPushButton(ui("Show instruction"), trace_panel);
+        follow_data_ = new QPushButton(ui("Show memory"), trace_panel);
+        follow->addWidget(follow_code_);
+        follow->addWidget(follow_data_);
+        trace_layout->addLayout(follow);
+        connect(trace_text_, &QPlainTextEdit::cursorPositionChanged, this,
+                [this] { update_follow(); });
+        connect(follow_code_, &QPushButton::clicked, this, [this] {
+            const auto* row = selected_trace();
+            if (!row)
+                return;
+            const auto pc = row->data.width     ? row->data.pc
+                            : row->is_exception ? row->exception.pc
+                                                : row->instruction.pc;
+            const bool thumb = row->data.width     ? row->data.thumb
+                               : row->is_exception ? (row->exception.cpsr & 32u) != 0
+                                                   : row->instruction.width == 2;
+            code_address_->setText(hex32(pc));
+            code_space_->setCurrentIndex(0);
+            code_mode_->setCurrentIndex(thumb ? 2 : 1);
+            code_dock_->show();
+            code_dock_->raise();
+            guarded([&] { inspect_code(); });
+        });
+        connect(follow_data_, &QPushButton::clicked, this, [this, read] {
+            const auto* row = selected_trace();
+            if (!row || !row->data.width)
+                return;
+            const auto pa = row->data.physical_address;
+            address_->setText(hex32(pa & ~uint32_t(63)));
+            memory_->clear();
+            system_tabs_->setCurrentIndex(0);
+            debug_dock_->show();
+            debug_dock_->raise();
+            read->click();
+            if (memory_->toPlainText().isEmpty())
+                return;
+            const int offset = int(pa & 63);
+            auto cursor = memory_->textCursor();
+            cursor.movePosition(QTextCursor::Start);
+            if (offset >= 8)
+                cursor.movePosition(QTextCursor::NextBlock, QTextCursor::MoveAnchor, offset / 8);
+            cursor.movePosition(QTextCursor::Right, QTextCursor::MoveAnchor, 12 + 3 * (offset % 8));
+            cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, 2);
+            memory_->setTextCursor(cursor);
+            memory_->setFocus();
+        });
         connect(trace_start_, &QPushButton::clicked, this, [this] {
             if (controls_)
                 guarded([&] {
@@ -2049,6 +2107,17 @@ class Window final : public QMainWindow {
                 refresh_trace();
         });
     }
+    const aspem::SessionControls::TraceRow* selected_trace() const {
+        const auto index = trace_text_->textCursor().blockNumber();
+        if (!controls_ || timer_.isActive() || index < 0 || size_t(index) >= shown_trace_.size())
+            return nullptr;
+        return &shown_trace_[size_t(index)];
+    }
+    void update_follow() {
+        const auto* row = selected_trace();
+        follow_code_->setEnabled(row);
+        follow_data_->setEnabled(row && row->data.width);
+    }
     void refresh_trace() {
         if (!trace_dock_ || !trace_dock_->isVisible())
             return;
@@ -2058,21 +2127,26 @@ class Window final : public QMainWindow {
         trace_mode_->setEnabled(!info.active);
         trace_stop_->setEnabled(info.active);
         trace_clear_->setEnabled(info.count != 0);
-        trace_label_->setText(QStringLiteral("%1 — %2/%3 retained, %4 overwritten")
-                                  .arg(info.active ? "Capturing" : "Stopped")
+        trace_label_->setText(ui("%1 — %2/%3 retained, %4 overwritten")
+                                  .arg(info.active ? ui("Capturing") : ui("Stopped"))
                                   .arg(info.count)
                                   .arg(info.capacity)
                                   .arg(info.dropped));
         if (!loaded) {
+            shown_trace_.clear();
             trace_text_->clear();
+            update_follow();
             return;
         }
         // Do not repeatedly disassemble a full trace during continuous run.
         // When paused or capture stops, render the newest 128 recorded rows.
-        if (info.active && timer_.isActive())
+        if (info.active && timer_.isActive()) {
+            update_follow();
             return;
+        }
         QString output;
-        for (const auto& entry : controls_->trace_read(128)) {
+        shown_trace_ = controls_->trace_read(128);
+        for (const auto& entry : shown_trace_) {
             if (entry.data.width) {
                 const auto& row = entry.data;
                 output += QStringLiteral("%1  %2  %3%4  VA=%5  PA=%6  %7\n")
@@ -2114,6 +2188,7 @@ class Window final : public QMainWindow {
         }
         if (trace_text_->toPlainText() != output)
             trace_text_->setPlainText(output);
+        update_follow();
     }
     void inspect_code() {
         AspemArmState cpu{};
@@ -2258,6 +2333,8 @@ class Window final : public QMainWindow {
     QDockWidget *debug_dock_{}, *code_dock_{}, *trace_dock_{};
     QLabel* trace_label_{};
     QPlainTextEdit* trace_text_{};
+    std::vector<aspem::SessionControls::TraceRow> shown_trace_;
+    QPushButton *follow_code_{}, *follow_data_{};
     QPushButton *trace_start_{}, *trace_stop_{}, *trace_clear_{};
     QComboBox* trace_mode_{};
     QTabWidget* system_tabs_{};
@@ -2280,6 +2357,7 @@ class Window final : public QMainWindow {
     QAction *storage_{}, *import_program_{}, *new_program_{};
     QMenu *checkpoint_restore_{}, *checkpoint_drop_{}, *recent_menu_{};
     QVariantList recent_;
+    QActionGroup speed_targets_{this};
     QTimer timer_;
 };
 } // namespace

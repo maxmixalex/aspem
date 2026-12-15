@@ -1,0 +1,10 @@
+Aspem @PROJECT_VERSION@-dev
+Revision @ASPEM_REVISION@
+Target @CMAKE_SYSTEM_NAME@ @CMAKE_SYSTEM_PROCESSOR@
+Compiler @CMAKE_CXX_COMPILER_ID@ @CMAKE_CXX_COMPILER_VERSION@
+Desktop @ASPEM_DESKTOP@
+OpenSSL @OPENSSL_VERSION@
+
+Read share/aspem/README.md or share/aspem/README.zh-CN.md before opening a backup.
+See share/aspem/docs/ACCEPTANCE.md for verification steps and coverage limits.
+Source https://github.com/maxmixalex/aspem

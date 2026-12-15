@@ -320,6 +320,7 @@ class AgentSession : private SessionControls {
                           ",\"slot\":" + std::to_string(row.slot) +
                           ",\"time_ns\":" + std::to_string(row.time_ns) +
                           ",\"pc\":" + std::to_string(row.pc) +
+                          ",\"thumb\":" + (row.thumb ? "true" : "false") +
                           ",\"virtual\":" + std::to_string(row.virtual_address) +
                           ",\"physical\":" + std::to_string(row.physical_address) +
                           ",\"width\":" + std::to_string(row.width) +

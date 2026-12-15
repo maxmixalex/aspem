@@ -28,13 +28,18 @@ def main() -> None:
     parser.add_argument("--ocrom", required=True, type=Path)
     parser.add_argument("--restore-state", type=Path, help="Optional matching HOME state")
     parser.add_argument("--expected-lcd", help="Optional SHA-256 of the raw HOME result frame")
+    parser.add_argument(
+        "--cold-readback",
+        action="store_true",
+        help="Shut down via guest keys, export private NAND, boot it and verify the Program",
+    )
     args = parser.parse_args()
     inputs = [args.nand, args.ocrom]
     before = [digest(path) for path in inputs]
 
-    def session(state: Path | None) -> Calculator:
+    def session(state: Path | None, media: Path = args.nand) -> Calculator:
         return Calculator(
-            args.nand,
+            media,
             ocrom=args.ocrom,
             executable=args.exe,
             restore_state=state,
@@ -93,6 +98,27 @@ def main() -> None:
             key = next(d["key"] for d in updated if d["kind"] == 6 and d["name"] == name)
             result = replay.call("storage.read_program", {"key": key})
             require(bytes.fromhex(result["data"]) == payload, "Program readback mismatch")
+            if args.cold_readback:
+                for button in ("shift", "on"):
+                    replay.tap(button, 10_000_000, 25_000_000)
+                replay.advance(200_000_000)
+                status = replay.call("machine.status")
+                require(status["activity"]["powered_off"], "Guest did not shut down")
+                media = Path(temporary) / "export.bin"
+                export = replay.call("storage.export_nand", {"path": str(media)})
+                require(export["bytes"] == args.nand.stat().st_size, "Export length mismatch")
+        if args.cold_readback:
+            with session(None, media) as cold:
+                cold.advance(1_020_000_000)
+                cold.tap("home", 10_000_000, 25_000_000)
+                cold.advance(50_000_000)
+                catalog = cold.call("storage.list")["entries"]
+                matches = [d for d in catalog if d["kind"] == 6 and d["name"] == name]
+                require(len(matches) == 1, "Expected one Program after cold boot")
+                restored = cold.call("storage.read_program", {"key": matches[0]["key"]})
+                require(bytes.fromhex(restored["data"]) == payload, "Cold Program mismatch")
+                status = cold.call("machine.status")
+                require(status["ocrom"]["unbacked_reads"] == 0, "Cold boot used missing ROM")
     require(before == [digest(path) for path in inputs], "Input changed")
     print(
         json.dumps(
@@ -105,6 +131,7 @@ def main() -> None:
                 "program_bytes": len(payload),
                 "continuation_slots": 50_000_000,
                 "inputs_unchanged": True,
+                "cold_readback": args.cold_readback,
             }
         )
     )

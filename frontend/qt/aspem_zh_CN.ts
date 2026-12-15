@@ -124,5 +124,13 @@
 <message><source>For raw 132 MiB NAND, select the matching profile and stmp3770-ecc4. Add your 64 KiB OCROM separately. Inputs are read-only.</source><translation>132 MiB 原始 NAND 请使用对应芯片型号和 stmp3770-ecc4 格式，并单独选择配套的 64 KiB OCROM。所有输入文件均为只读。</translation></message>
 <message><source>An imported Program is only in this session. Continue without saving a machine state?</source><translation>当前会话有新导入的程序。是否跳过整机状态保存并继续？</translation></message>
 <message><source>%1 objects • Select a Program to view or copy its source</source><translation>共 %1 个对象，选择程序即可查看或复制源码</translation></message>
+<message><source>Auto</source><translation>自动</translation></message>
+<message><source>Virtual</source><translation>虚拟地址</translation></message>
+<message><source>Physical</source><translation>物理地址</translation></message>
+<message><source>Show instruction</source><translation>跳转到指令</translation></message>
+<message><source>Show memory</source><translation>查看内存</translation></message>
+<message><source>Capturing</source><translation>正在追踪</translation></message>
+<message><source>Stopped</source><translation>已停止</translation></message>
+<message><source>%1 — %2/%3 retained, %4 overwritten</source><translation>%1，保留 %2/%3 条，已覆盖 %4 条</translation></message>
 </context>
 </TS>

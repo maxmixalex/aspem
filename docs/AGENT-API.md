@@ -257,6 +257,8 @@ The Qt Execution trace dock offers the same four modes.
 In `data` mode each successful CPU data transfer emits a row with `kind`
 set to `data`, `access` set to `read` or `write`, and numeric `slot`,
 `time_ns`, `pc`, `virtual`, `physical`, `width` (bytes) and `value`.
+The Boolean `thumb` records the instruction set at the start of the transfer.
+A Thumb store can still transfer a 4-byte word.
 Block transfers can yield multiple records at the same slot in bus order.
 A watchpoint stops after the slot and retains the first hit, while the
 trace includes subsequent successful transfers from that instruction.

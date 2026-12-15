@@ -601,6 +601,7 @@ typedef struct {
     size_t count;
     AspemWatchHit* result;
     uint32_t pc;
+    bool thumb;
     AspemDataTraceFn data;
     void* opaque;
     uint64_t slot, time_ns;
@@ -612,7 +613,8 @@ static void observe_data_transfer(void* opaque, uint32_t va, uint32_t pa, unsign
     uint32_t mask = width == 4 ? UINT32_MAX : (1u << (8 * width)) - 1u;
     if (observer->data) {
         AspemDataTraceEntry entry = {
-            observer->slot, observer->time_ns, observer->pc, va, pa, value & mask, width, write};
+            observer->slot, observer->time_ns, observer->pc, va, pa, value & mask, width,
+            write,          observer->thumb};
         observer->data(observer->opaque, &entry);
     }
     if (!observer->result || observer->result->hit)
@@ -734,6 +736,7 @@ bool aspem_machine_run_observed(AspemMachine* m, uint64_t steps, const AspemBrea
         } else {
             if (watch_count || data) {
                 observer.pc = m->cpu->cpu.r[15];
+                observer.thumb = (m->cpu->cpu.cpsr & O_T) != 0;
                 observer.slot = m->ticks;
                 observer.time_ns = m->now;
                 m->cpu->observe_data = observe_data_transfer;

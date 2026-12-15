@@ -51,6 +51,14 @@ direction and width in bits, virtual address, physical address and value.
 The last 128 retained records are shown. The overwrite count covers the
 entire 1,024-record ring. Use a data watchpoint to stop at a particular access.
 
+Pause and put the cursor on a recorded row. **Show instruction** opens
+the recorded virtual PC in ARM or Thumb mode. **Show memory** on a
+data-access row selects its first byte in the current 64-byte physical
+memory block. Both commands inspect current state with no guest time
+advance. The mapping and bytes can differ from the moment of capture.
+MMIO has no backing-memory preview. Return to the live instruction
+by entering `PC` with Auto and Virtual selected.
+
 ## Manage Programs
 
 At HOME, release the keys and disconnect the virtual cable. Open
@@ -88,5 +96,7 @@ Some low-level diagnostics and dialogs remain in English.
 `python build.py package` runs the tests, stages the install tree, and
 builds a CPack archive under `dist/`. Linux uses system Qt 6 and OpenSSL 3.
 Windows packaging uses Qt deployment when Qt 6.5+ is available and needs
-a compatible OpenSSL installation. Check the extracted binaries on the
+a compatible OpenSSL installation. The native core uses GNU-compatible
+C extensions including 128-bit arithmetic. Use a matching x64 MinGW or
+LLVM environment for Windows trials. Check the extracted binaries on the
 target platform. Build the optional SDK wheel with `python -m pip wheel .`.

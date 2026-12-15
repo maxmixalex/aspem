@@ -7,6 +7,14 @@ runtime. The old reference model remains available on the archived pre-native br
 
 [Desktop guide](docs/DESKTOP.md) · [Python SDK and JSONL](docs/AGENT-API.md) · [Stock firmware evidence](docs/STOCK-VALIDATION.md) · [中文快速入门](README.zh-CN.md)
 
+## Desktop and package checks
+
+The current candidate supports named calculators, independent windows,
+LCD palettes, machine states and a shared ARM/Thumb debugger. Program
+source can be searched, edited and imported under a new name through
+the original OS. HP-language stepping and live variable editing are open.
+Check [package acceptance](docs/ACCEPTANCE.md) before relying on a build.
+
 ## Build
 
 Install a C17/C++20 compiler (Clang 18 is the local reference), CMake, Ninja,

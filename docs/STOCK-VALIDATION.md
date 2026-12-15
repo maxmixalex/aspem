@@ -1356,3 +1356,26 @@ PYTHONPATH=python python tools/stock_acceptance.py \
   file digests were identical before and after. This checks an immediate
   readback on virtual media. Physical hardware and arbitrary object
   types were outside this run.
+
+## Exported NAND cold readback with the desktop candidate
+
+A separate Rev 17818 test used the installed SDK wheel, restored the HOME
+result and imported an 82-byte UTF-16LE test Program. The session reported
+`powered_off=true` and `display_on=false` after Shift and ON/C. The export
+contained 138,412,032 bytes. A new CLI process booted the exported NAND with
+the same OCROM and no saved state. The new catalog had 59 entries. All 82
+Program bytes matched the original payload after this cold boot. SHA-256
+checks of the original NAND and OCROM still matched. The optional
+`--cold-readback` switch in [the acceptance tool](../tools/stock_acceptance.py)
+repeats this procedure with a fresh temporary Program name.
+
+## Function app from the saved Chinese HOME state
+
+The normal sequence Symb, variable, square, Enter, Plot, Num, Home was
+replayed on Rev 17818 with 10 million slots held and 25 million slots
+released per key. The four views each received another 50 million slots.
+F1 was initially empty. The original Plot screen showed a parabola with
+its vertex on the origin. Num displayed 0, 0.01, 0.04, 0.09, 0.16 and
+0.25 for X from 0 to 0.5 in steps of 0.1. HOME returned to the original
+frame digest. No unbacked OCROM reads were reported. The fixture-dependent
+hashes live in [stock_function.py](../tools/stock_function.py).
