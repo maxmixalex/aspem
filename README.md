@@ -77,6 +77,13 @@ a private matching NAND/OCROM pair; see
 docs/STOCK-VALIDATION.md for the exact scope. Model instruction time is functional,
 not cycle-accurate. See the [desktop guide](docs/DESKTOP.md) for the calculator and developer layouts. See docs/DEVELOPMENT.md and LICENSES.md.
 
+## Workbench shortcuts
+
+Ctrl+P toggles execution, Ctrl+T steps and Ctrl+R cold-restarts. Ctrl+S
+saves and Ctrl+L loads a state. Ctrl+Shift+N clones the session. The
+**View → Layouts** menu switches between the calculator, developer tools
+and program debugger. The faceplate embeds Jost Regular and Bold.
+
 ## Agent CLI
 
 The optional standard-library Python 3.11+ SDK exposes persistent, deterministic
@@ -109,7 +116,7 @@ editing debugger fields does not feed host keys into the calculator.
 
 In-memory running-state checkpoints are available in the Agent SDK and Qt
 workbench, with repeatable restore and raw LCD SHA-256 observations. See
-[Agent API](docs/AGENT-API.md). Use Ctrl+N for an independent window or Ctrl+L to save and reopen named launch settings.
+[Agent API](docs/AGENT-API.md). Use Ctrl+N for an independent window or Ctrl+Shift+L to save and reopen named launch settings.
 
 ### Portable machine state (CLI)
 

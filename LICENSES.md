@@ -26,3 +26,9 @@ The project retains its original GPLv2 license text and source grants.
 
 The independent native tree was first published on 2026-12-13. Inherited EmuGII and Aspex code was modified for the native device runtime on that date; original file-level notices and license grants remain in force. The previous development history is retained on the archive/pre-native-20261213 branch.
 The native ARM core retains the Orchard MIT notice. This history reset does not change ownership or imply that inherited code was originally authored by Aspem.
+
+## Faceplate typography
+
+The original Jost Regular and Bold TrueType faces embedded in the Qt
+frontend are distributed under the SIL Open Font License 1.1.
+See licenses/Jost-OFL.txt for copyright and terms.

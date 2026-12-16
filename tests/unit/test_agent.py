@@ -852,3 +852,57 @@ def test_annunciators_and_home_validation(program: Path, executable: Path) -> No
             with pytest.raises(AgentError):
                 c.call(method, params)
             assert c.call("machine.status") == before
+
+
+def test_shared_sdk_workflow(program: Path, executable: Path, tmp_path: Path) -> None:
+    with Calculator(program, kind="sram", executable=executable) as calc:
+        assert calc.info()["machine"] == "hp39gii"
+        assert calc.boot(2) == calc.status()
+        assert calc.run(cycles=1)["cpu"]["registers"][2] == 56
+        state = tmp_path / "state with spaces.aspstate"
+        calc.save_state(state)
+        assert calc.step()["slots"] == 4
+        calc.load_state(state)
+        assert calc.status()["slots"] == 3
+        assert calc.capture().startswith(b"\x89PNG")
+        assert len(calc.capture("raw")) == 32768
+        assert calc.capture("pbm").startswith(b"P4\n256 128\n")
+        assert calc.restart()["slots"] == 0
+        for kwargs in ({}, {"slots": 1, "cycles": 2}, {"cycles": True}):
+            with pytest.raises(AgentError):
+                calc.call("machine.run", kwargs)
+        assert calc.status()["slots"] == 0
+
+
+def test_native_workbench_commands(program: Path, executable: Path, tmp_path: Path) -> None:
+    command = [str(executable), "--sram", str(program)]
+
+    def session(*args: str, lines: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [*command, *args], input=lines, cwd=tmp_path, text=True, capture_output=True, timeout=90
+        )
+
+    agent = session(
+        "--agent-session",
+        lines="capabilities\nwait 2\nbad\nstep-cycle\nmemory-read 0x0 4\nstatus\n",
+    )
+    assert agent.returncode == 0, agent.stderr
+    rows = [json.loads(line) for line in agent.stdout.splitlines()]
+    assert len(rows) == 6 and rows[0]["result"]["transport"] == 1
+    assert not rows[2]["ok"] and rows[4]["result"]["hex"] == "0700a0e3"
+    assert rows[-1]["result"]["slots"] == 3
+    script = tmp_path / "script.txt"
+    script.write_text(
+        "# keep paths with spaces\nwait 2\nsnapshot-save saved machine.aspstate\nstep-cycle\nsnapshot-load saved machine.aspstate\nframe test.raw\nshot test.pbm\nstatus",
+        encoding="utf8",
+    )
+    replay = session("--replay", str(script), lines="")
+    assert replay.returncode == 0, replay.stdout
+    assert json.loads(replay.stdout.splitlines()[-1])["slots"] == 2
+    assert (tmp_path / "test.raw").stat().st_size == 32768
+    assert (tmp_path / "test.pbm").read_bytes().startswith(b"P4\n256 128\n")
+    fail = session("--replay", "-", lines="step-cycle\nshot test.pbm\nframe unexpected.raw\n")
+    assert fail.returncode != 0 and "Replay line 2" in fail.stdout
+    assert not (tmp_path / "unexpected.raw").exists()
+    assert session("--cycles", "3", "--json", lines="").returncode == 0
+    assert session("--cycles", "3", "--session", lines="").returncode != 0

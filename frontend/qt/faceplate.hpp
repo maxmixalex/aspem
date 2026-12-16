@@ -2,6 +2,7 @@
 #pragma once
 #include "program_editor.hpp"
 #include <QApplication>
+#include <QFontDatabase>
 #include <QPainter>
 #include <QPainterPath>
 #include <QResizeEvent>
@@ -13,9 +14,9 @@ namespace aspem::desktop {
 // molded status segments and the keypad do not share a uniform grid.
 inline void lettering(QPainter& p, QRectF box, const QString& s, int px, QColor color,
                       int align = Qt::AlignCenter, bool strong = false) {
-    QFont f = QApplication::font();
+    QFont f(QStringLiteral("Jost"));
     f.setHintingPreference(QFont::PreferNoHinting);
-    f.setWeight(strong ? QFont::DemiBold : QFont::Normal);
+    f.setWeight(strong ? QFont::Bold : QFont::Normal);
     f.setPixelSize(px);
     while (px > 7 && QFontMetricsF(f).horizontalAdvance(s) > box.width())
         f.setPixelSize(--px);
@@ -24,6 +25,8 @@ inline void lettering(QPainter& p, QRectF box, const QString& s, int px, QColor 
     p.drawText(box, align, s);
 }
 
+// HP 39gII User Guide, NW249-90001, "Getting started", pp. 3–4.
+// Icon centres measured relative to the glass in the keyboard diagram.
 inline void strip(QPainter& p, uint32_t bits, QColor ink, QColor glass) {
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
@@ -35,45 +38,49 @@ inline void strip(QPainter& p, uint32_t bits, QColor ink, QColor glass) {
     };
     for (int i = 0; i < 2; ++i) {
         p.save();
-        p.translate(i ? 108 : 51, 18);
+        p.translate(i ? 100 : 43, 19);
         if (i)
             p.scale(-1, 1);
         p.setPen(Qt::NoPen);
         p.setBrush(segment(1u << i));
         p.drawRoundedRect(QRectF(-10, -6.5, 20, 13), 1.8, 1.8);
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(glass, 2.1, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.setPen(QPen(glass, 2.35, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
         p.drawPolyline(QPolygonF{{-2, -4}, {-6, 0}, {-2, 4}});
-        p.drawPolyline(QPolygonF{{-5, 0}, {6, 0}, {6, 4}});
+        p.drawPolyline(QPolygonF{{-5, 0}, {4.5, 0}, {4.5, 6.5}});
         p.restore();
     }
-    lettering(p, {145, 6, 54, 23}, "A..Z", 18, segment(ASPEM_ANN_UPPER));
-    lettering(p, {216, 6, 54, 23}, "a..z", 18, segment(ASPEM_ANN_LOWER));
-    auto sand = segment(ASPEM_ANN_BUSY);
-    p.setPen(QPen(sand, 1.6));
-    p.drawLine(294, 11, 306, 11);
-    p.drawLine(294, 24, 306, 24);
-    p.drawPolyline(QPolygonF{{295, 12}, {296, 15}, {304, 21}, {305, 24}});
-    p.drawPolyline(QPolygonF{{305, 12}, {304, 15}, {296, 21}, {295, 24}});
+    lettering(p, {138, 6, 54, 24}, "A..Z", 20, segment(ASPEM_ANN_UPPER));
+    lettering(p, {210, 6, 54, 24}, "a..z", 20, segment(ASPEM_ANN_LOWER));
+    const auto sand = segment(ASPEM_ANN_BUSY);
+    p.setPen(QPen(sand, 1.7));
+    p.drawLine(287, 12, 301, 12);
+    p.drawLine(287, 25, 301, 25);
+    p.drawPolyline(QPolygonF{{288, 12}, {289, 16}, {299, 22}, {300, 25}});
+    p.drawPolyline(QPolygonF{{300, 12}, {299, 16}, {289, 22}, {288, 25}});
     p.setPen(Qt::NoPen);
+    p.setBrush(sand);
+    p.drawPolygon(QPolygonF{{289, 24}, {294, 21}, {299, 24}});
     for (int i = 0; i < 2; ++i) {
         p.save();
-        p.translate(359, 18);
+        p.translate(356, 19);
+        p.setBrush(segment(i ? ASPEM_ANN_RX : ASPEM_ANN_TX));
+        // Both connectors are upright. Only the data arrows reverse.
+        const double x = i ? 9. : -16.;
+        p.drawRoundedRect(QRectF(x, -7, 7, 14), 1.8, 1.8);
+        p.fillRect(QRectF(x + 1.6, -5.3, 3.8, 3.8), glass);
         if (i)
             p.rotate(180);
-        p.setBrush(segment(i ? ASPEM_ANN_RX : ASPEM_ANN_TX));
-        p.drawRoundedRect(QRectF(-15, -7, 6, 14), 1.7, 1.7);
-        p.fillRect(QRectF(-13.6, -5.3, 3.2, 3.7), glass);
-        p.drawPolygon(QPolygonF{{-7, -4}, {2, -4}, {0, -7}, {7, -2}, {-7, -2}});
+        p.drawPolygon(QPolygonF{{-7, -4}, {0, -4}, {0, -7}, {7, -1.4}, {-7, -1.4}});
         p.restore();
     }
     const auto outline = segment(ASPEM_ANN_BATTERY);
     p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(outline, 2));
-    p.drawRect(QRectF(411, 11, 17, 13));
-    p.fillRect(QRectF(429, 15, 2, 6), outline);
+    p.setPen(QPen(outline, 1.8));
+    p.drawPolyline(QPolygonF{{411, 16}, {411, 12}, {429, 12}, {429, 25}, {411, 25}, {411, 21}});
+    p.fillRect(QRectF(430, 16, 2.5, 5), outline);
     for (unsigned i = 0; i < 4; i++)
-        p.fillRect(QRectF(413 + 3.6 * i, 13, 2.3, 9), segment(ASPEM_ANN_BAR1 << i));
+        p.fillRect(QRectF(413.5 + 3.8 * i, 14.5, 2.15, 8), segment(ASPEM_ANN_BAR1 << i));
     p.restore();
 }
 class Lcd final : public QWidget {
@@ -82,7 +89,8 @@ class Lcd final : public QWidget {
         frame_.fill(255);
     }
     QColor ink{0x172020}, paper{0xc2cba9};
-    bool loaded{}, detached{};
+    bool loaded{};
+    int rotation{};
     uint32_t segments{};
     void capture(const AspemMachine* machine) {
         loaded = machine != nullptr;
@@ -108,15 +116,19 @@ class Lcd final : public QWidget {
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const auto scale = std::min(width() / 476., height() / 282.);
-        p.translate((width() - 476 * scale) / 2, (height() - 282 * scale) / 2);
+        const bool sideways = rotation % 180;
+        const auto scale = std::min((sideways ? height() : width()) / 476.,
+                                    (sideways ? width() : height()) / 282.);
+        p.translate(width() / 2., height() / 2.);
+        p.rotate(rotation);
         p.scale(scale, scale);
+        p.translate(-238, -141);
         QPainterPath clip;
         clip.addRoundedRect({0, 0, 476, 282}, 12, 12);
         p.setClipPath(clip);
         p.fillPath(clip, paper);
         QLinearGradient shade(0, 0, 0, 282);
-        shade.setColorAt(0, QColor(0, 0, 0, 115));
+        shade.setColorAt(0, QColor(0, 0, 0, 78));
         shade.setColorAt(.035, QColor(0, 0, 0, 14));
         shade.setColorAt(.72, Qt::transparent);
         shade.setColorAt(1, QColor(0, 0, 0, 16));
@@ -141,15 +153,18 @@ struct Legend {
     const char* alpha;
 };
 inline constexpr std::array<Legend, 35> legends{
-    {{"Vars", "Chars", "A"}, {"Math", "Cmds", "B"}, {"a b/c", "d/c", "C"}, {"X,T,θ,N", "EEX", "D"},
-     {"⟵", "Clear", ""},     {"SIN", "ASIN", "E"},  {"COS", "ACOS", "F"},  {"TAN", "ATAN", "G"},
-     {"LN", "eˣ", "H"},      {"LOG", "10ˣ", "I"},   {"x²", "√", "J"},      {"xʸ", "ⁿ√", "K"},
-     {"(", "Copy", "L"},     {")", "Paste", "M"},   {"÷", "x⁻¹", "N"},     {",", "Mem", "O"},
-     {"7", "List", "P"},     {"8", "{", "Q"},       {"9", "}", "R"},       {"×", "!", "S"},
-     {"ALPHA", "alpha", ""}, {"4", "Matrix", "T"},  {"5", "[", "U"},       {"6", "]", "V"},
-     {"−", "∠", "W"},        {"SHIFT", "", ""},     {"1", "Prgm", "X"},    {"2", "i", "Y"},
-     {"3", "π", "Z"},        {"+", "Σ", "_"},       {"ON/C", "OFF", ""},   {"0", "Notes", "\" "},
-     {".", "=", ":"},        {"(−)", "ABS", ";"},   {"ENTER", "ANS", ""}}};
+    {{"Vars", "Chars", "A"},  {"Math", "Cmds", "B"}, {"a↔b/c", "a/b↔d/c", "C"},
+     {"X,T,θ,N", "EEX", "D"}, {"⟵", "Clear", ""},    {"SIN", "ASIN", "E"},
+     {"COS", "ACOS", "F"},    {"TAN", "ATAN", "G"},  {"LN", "eˣ", "H"},
+     {"LOG", "10ˣ", "I"},     {"x²", "√", "J"},      {"xʸ", "ⁿ√", "K"},
+     {"(", "Copy", "L"},      {")", "Paste", "M"},   {"÷", "x⁻¹", "N"},
+     {",", "Mem", "O"},       {"7", "List", "P"},    {"8", "{", "Q"},
+     {"9", "}", "R"},         {"×", "!", "S"},       {"ALPHA", "alpha", ""},
+     {"4", "Matrix", "T"},    {"5", "[", "U"},       {"6", "]", "V"},
+     {"−", "∠", "W"},         {"SHIFT", "", ""},     {"1", "Prgm", "X"},
+     {"2", "i", "Y"},         {"3", "π", "Z"},       {"+", "Σ", "_"},
+     {"ON/C", "OFF", ""},     {"0", "Notes", "\""},  {".", "=", ":"},
+     {"(−)", "ABS", ";"},     {"ENTER", "ANS", ""}}};
 inline constexpr std::array<Legend, 6> appKeys{{{"Symb", "Setup", ""},
                                                 {"Plot", "Setup", ""},
                                                 {"Num", "Setup", ""},
@@ -194,13 +209,14 @@ class CalculatorKey final : public QPushButton {
         const int i = index_ - 16;
         return {60. + 101 * (i % 5), 714. + (i / 5) * 65, 77., i < 15 ? 40. : 47.};
     }
-    void arrange(const QTransform& t) {
+    void arrange(const QTransform& t, int angle) {
+        rotation_ = angle;
         setGeometry(t.mapRect(design()).toRect());
         if (wedge() < 0)
             return;
         QPainterPath sector;
         sector.moveTo(QRectF(rect()).center());
-        sector.arcTo(QRectF(rect()), 45. - 90 * wedge(), 90);
+        sector.arcTo(QRectF(rect()), 45. - 90 * wedge() - rotation_, 90);
         sector.closeSubpath();
         QPainterPath center;
         center.addEllipse(QRectF(rect()).center(), width() * .07, height() * .07);
@@ -213,7 +229,11 @@ class CalculatorKey final : public QPushButton {
         p.setRenderHint(QPainter::Antialiasing);
         const auto box = design();
         const auto w = box.width(), h = box.height();
-        p.scale(width() / w, height() / h);
+        p.translate(width() / 2., height() / 2.);
+        p.rotate(rotation_);
+        const bool sideways = rotation_ % 180;
+        p.scale((sideways ? height() : width()) / w, (sideways ? width() : height()) / h);
+        p.translate(-w / 2., -h / 2.);
         const bool down = pressed_ || isDown();
         if (wedge() >= 0) {
             if (down || underMouse())
@@ -274,6 +294,7 @@ class CalculatorKey final : public QPushButton {
     }
 
   private:
+    int rotation_{};
     int index_;
     bool pressed_{};
 };
@@ -285,17 +306,26 @@ class Faceplate final : public QWidget {
     }
     Lcd* lcd;
     std::array<CalculatorKey*, 51> keys{};
-    bool compact{};
+    bool compact{}, split{};
+    int rotation{};
     void arrange() {
-        const double scale = std::min((width() - 12) / 600., (height() - 18) / 1224.);
-        transform =
-            QTransform::fromTranslate((width() - 600 * scale) / 2, (height() - 1224 * scale) / 2);
+        const double top = split ? 464. : 0.;
+        const double extent = 1224. - top;
+        const bool sideways = rotation % 180;
+        const double scale = std::min(((sideways ? height() : width()) - 12) / 600.,
+                                      ((sideways ? width() : height()) - 18) / extent);
+        transform = QTransform::fromTranslate(width() / 2., height() / 2.);
+        transform.rotate(rotation);
         transform.scale(scale, scale);
+        transform.translate(-300., -top - extent / 2.);
+        lcd->rotation = rotation;
+        lcd->setVisible(!split);
         lcd->setGeometry(compact ? rect() : transform.mapRect(QRectF(62, 107, 476, 282)).toRect());
+        lcd->update();
         for (auto* b : keys)
             if (b) {
                 b->setVisible(!compact);
-                b->arrange(transform);
+                b->arrange(transform, rotation);
             }
         update();
     }
@@ -311,6 +341,8 @@ class Faceplate final : public QWidget {
             return;
         p.setRenderHint(QPainter::Antialiasing);
         p.setTransform(transform);
+        if (split)
+            p.setClipRect(QRectF(-3, 464, 606, 770));
         p.setPen(Qt::NoPen);
         QLinearGradient rim(0, 0, 600, 0);
         rim.setColorAt(0, QColor("#68686c"));
@@ -335,9 +367,9 @@ class Faceplate final : public QWidget {
         p.setPen(QPen(QColor("#898788"), 1.8));
         p.setBrush(body);
         p.drawRoundedRect(QRectF(15, 13, 570, 1199), 30, 30);
-        lettering(p, {60, 19, 347, 36}, "HP 39gII", 27, QColor("#35343b"),
+        lettering(p, {60, 19, 347, 36}, "HP 39gII", 29, QColor("#35343b"),
                   Qt::AlignLeft | Qt::AlignVCenter);
-        lettering(p, {60, 51, 417, 35}, "Graphing Calculator", 27, QColor("#35343b"),
+        lettering(p, {60, 51, 417, 35}, "Graphing Calculator", 29, QColor("#35343b"),
                   Qt::AlignLeft | Qt::AlignVCenter);
         QLinearGradient glass(0, 97, 0, 397);
         glass.setColorAt(0, QColor("#89898c"));
@@ -348,11 +380,11 @@ class Faceplate final : public QWidget {
         p.setBrush(glass);
         p.drawRoundedRect(QRectF(55, 98, 490, 300), 18, 18);
         p.translate(426, 629);
-        p.setBrush(QColor("#525358"));
+        p.setBrush(QColor("#484849"));
         p.drawEllipse(QPointF(0, 1), 78, 78);
         QConicalGradient metal(0, 0, 37);
         for (int i = 0; i <= 8; ++i)
-            metal.setColorAt(i / 8., i % 2 ? QColor("#a09fa2") : QColor("#f9f9f9"));
+            metal.setColorAt(i / 8., i % 2 ? QColor("#606062") : QColor("#ffffff"));
         p.setBrush(metal);
         p.drawEllipse(QPointF(0, 0), 74, 74);
         QPainterPath hub;
@@ -371,6 +403,8 @@ class Faceplate final : public QWidget {
         cross.setColorAt(.45, QColor("#bebdc1"));
         cross.setColorAt(.69, QColor("#e1e0dd"));
         cross.setColorAt(1, QColor("#99999c"));
+        cross.setColorAt(.18, QColor("#828181"));
+        cross.setColorAt(.78, QColor("#d9d9d7"));
         p.setBrush(cross);
         p.drawPath(hub);
         p.setBrush(QColor("#67686a"));

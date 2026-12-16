@@ -44,6 +44,8 @@ option(ASPEM_QT "Build the Qt6 calculator desktop" ON)
 if(ASPEM_QT)
     find_package(Qt6 REQUIRED COMPONENTS Widgets)
     add_executable(aspem-qt frontend/qt/main.cpp)
+    qt_add_resources(aspem-qt "face_fonts" PREFIX "/fonts" BASE frontend/qt/fonts
+        FILES frontend/qt/fonts/Jost_400Regular.ttf frontend/qt/fonts/Jost_700Bold.ttf)
     target_link_libraries(aspem-qt PRIVATE aspem-core Qt6::Widgets OpenSSL::Crypto)
     add_test(NAME qt-smoke COMMAND aspem-qt --smoke-test)
     set_tests_properties(qt-smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -66,7 +68,7 @@ if(ASPEM_QT)
 endif()
 install(DIRECTORY python/aspem_agent DESTINATION python
     PATTERN "__pycache__" EXCLUDE)
-install(FILES LICENSE LICENSES.md licenses/Orchard-MIT.txt DESTINATION share/aspem/licenses)
+install(FILES LICENSE LICENSES.md licenses/Orchard-MIT.txt licenses/Jost-OFL.txt DESTINATION share/aspem/licenses)
 
 # Linguist is a build-time tool only. Embed the catalog so moved binaries
 # never depend on a working directory or a user's translation search path.

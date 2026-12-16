@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cstdint>
 #include <iostream>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +22,10 @@ constexpr uint64_t max_batch = 100000000;
 void usage(std::ostream& out) {
     out << "Aspem native CLI\n"
            "Usage: aspem-cli --sram|--rom|--sb|--nand IMAGE STEPS [FRAME.pgm] [OPTIONS]\n"
+           "       aspem-cli IMAGE --rev17818 --ocrom FILE --cycles N [OPTIONS]\n"
+           "  --rev17818               Raw Hynix NAND, STMP3770 ECC4, CHIPID 0x37b00002\n"
+           "  --agent-session          Command-driven transport, no greeting\n"
+           "  --replay FILE|-          Run a command script from a file or standard input\n"
            "  --json                   Emit structured boot and CPU results\n"
            "  --session                Persistent native line protocol (STEPS must be 0)\n"
            "  --nand-image FILE        Attach an independent NAND working copy\n"
@@ -100,15 +105,20 @@ struct Options {
     uint64_t steps{};
     std::optional<uint64_t> usb_attach_slot;
     uint32_t chip_id{}, entry{};
+    std::filesystem::path replay;
+    bool agent{};
     bool entry_given{}, json{}, usb_enumerate{}, usb_suspend_resume{}, session{};
 };
 
 Options parse(int argc, char** argv) {
-    if (argc < 4)
+    if (argc < 3)
         throw std::invalid_argument("Missing image or execution budget");
     Options options;
     const std::string_view mode(argv[1]);
-    if (mode == "--sram")
+    const bool positional = !mode.starts_with("-");
+    if (positional)
+        options.kind = aspem::ImageKind::Nand;
+    else if (mode == "--sram")
         options.kind = aspem::ImageKind::Sram;
     else if (mode == "--rom")
         options.kind = aspem::ImageKind::Rom;
@@ -118,19 +128,37 @@ Options parse(int argc, char** argv) {
         options.kind = aspem::ImageKind::Nand;
     else
         throw std::invalid_argument("Unknown image type");
-    options.image = argv[2];
-    options.steps = number(argv[3], max_steps);
-    for (int i = 4; i < argc; ++i) {
+    int first = positional ? 1 : 2;
+    options.image = argv[first++];
+    bool budget = first < argc && !std::string_view(argv[first]).starts_with("-");
+    if (budget)
+        options.steps = number(argv[first++], max_steps);
+    bool preset = false, overrides = false;
+    for (int i = first; i < argc; ++i) {
         const std::string_view flag(argv[i]);
         auto argument = [&]() -> std::string_view {
             if (++i >= argc)
                 throw std::invalid_argument("Missing option value");
             return argv[i];
         };
-        if (flag == "--json")
-            options.json = true;
-        else if (flag == "--session")
+        if (flag == "--chip-id" || flag == "--nand-format" || flag == "--nand-profile")
+            overrides = true;
+        if (flag == "--cycles" && !budget) {
+            options.steps = number(argument(), max_steps);
+            budget = true;
+        } else if (flag == "--rev17818" && !preset)
+            preset = true;
+        else if ((flag == "--agent-session" || flag == "--replay" || flag == "--session") &&
+                 !options.session) {
             options.session = true;
+            options.agent = flag == "--agent-session";
+            if (flag == "--replay") {
+                options.replay = argument();
+                if (options.replay.empty())
+                    throw std::invalid_argument("Missing replay path");
+            }
+        } else if (flag == "--json")
+            options.json = true;
         else if (flag == "--usb-enumerate")
             options.usb_enumerate = true;
         else if (flag == "--usb-enumerate-at") {
@@ -179,6 +207,16 @@ Options parse(int argc, char** argv) {
             options.frame = flag; // Original positional frame argument.
         else
             throw std::invalid_argument("Unknown or duplicate option");
+    }
+    if (!budget && !options.session)
+        throw std::invalid_argument("Missing execution budget");
+    if (preset) {
+        if (overrides || options.kind != aspem::ImageKind::Nand || options.ocrom.empty())
+            throw std::invalid_argument(
+                "--rev17818 requires NAND and OCROM without hardware overrides");
+        options.chip_id = 0x37b00002;
+        options.profile = "h27u1g8f2b-cs0";
+        options.nand_format = "stmp3770-ecc4";
     }
     if (options.session &&
         (options.steps || options.json || options.usb_enumerate || !options.keys.empty() ||
@@ -398,7 +436,19 @@ Result execute(const Options& options) {
             auto restart = [&] { boot_inputs.restart(machine); };
             const bool restored = !options.restore_state.empty();
             aspem::AgentSession session(machine, boot_inputs, restart, restored);
-            session.serve(std::cin, std::cout);
+            if (!options.replay.empty()) {
+                std::ifstream file;
+                if (options.replay != "-") {
+                    file.open(options.replay);
+                    if (!file)
+                        throw std::runtime_error("Cannot open replay script");
+                }
+                session.commands(file.is_open() ? static_cast<std::istream&>(file) : std::cin,
+                                 std::cout, false);
+            } else if (options.agent)
+                session.commands(std::cin, std::cout, true);
+            else
+                session.serve(std::cin, std::cout);
             result.completed = true;
             return result;
         }

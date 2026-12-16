@@ -71,6 +71,7 @@ def main() -> int:
     images = parser.add_mutually_exclusive_group(required=True)
     for kind in ("nand", "sram", "rom", "sb"):
         images.add_argument("--" + kind)
+    parser.add_argument("--rev17818", action="store_true", help="Raw Hynix NAND preset")
     parser.add_argument("--ocrom")
     parser.add_argument("--nand-image")
     parser.add_argument("--nand-profile", default="legacy")
@@ -81,6 +82,18 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=30)
     args = parser.parse_args()
     kind = next(kind for kind in ("nand", "sram", "rom", "sb") if getattr(args, kind) is not None)
+    if args.rev17818:
+        if (
+            kind != "nand"
+            or not args.ocrom
+            or args.nand_profile != "legacy"
+            or args.nand_format != "normalized"
+            or args.chip_id is not None
+        ):
+            parser.error("--rev17818 requires --nand and --ocrom without profile overrides")
+        args.nand_profile = "h27u1g8f2b-cs0"
+        args.nand_format = "stmp3770-ecc4"
+        args.chip_id = 0x37B00002
     try:
         with Calculator(
             getattr(args, kind),

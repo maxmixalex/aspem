@@ -16,12 +16,12 @@ aspem-qt --nand Rev17818.bin --ocrom ocrom.bin \
   --chip-id 0x37b00002 --language zh_CN
 ```
 
-Use **Ctrl+L → Add current** to keep this configuration under a name.
+Use **Ctrl+Shift+L → Add current** to keep this configuration under a name.
 The library remembers absolute paths and settings. Forget removes a
 reference only. Clearing the recent list leaves the named library intact.
 When opening another entry, an empty window is reused and a loaded one
 stays open alongside the new machine. Missing inputs are identified in
-the detail panel. Use **Ctrl+N** for an empty window and **Window** to
+the detail panel. Use **Ctrl+N** for an empty window and **View → Window** to
 switch instances. Up to three windows can coexist, including forks.
 
 ## Run and inspect
@@ -34,16 +34,39 @@ can hold the same key independently.
 
 | Command | Effect |
 | --- | --- |
-| Ctrl+R / Ctrl+P | Run / pause |
+| Ctrl+P | Toggle run and pause |
+| Ctrl+R | Cold restart with the current virtual NAND |
 | Ctrl+T | Step one slot, ignoring stops for this step |
 | Emulation → Target speed | 25–400% of the nominal slot budget, limited by host performance |
 | View → LCD colors | Classic, grayscale, night or a custom pair of colors |
 | Ctrl+Shift+C | Copy the current tinted 256 × 128 display |
-| File → Save LCD image | Original grayscale pixels in a new PNG file |
-| Hardware → Battery ADC | Set the raw 12-bit model input |
-| View → Layout → Developer workbench | CPU, memory, translation, device fields, disassembly and trace docks |
-| File → Fork running state | Create a paused independent copy including debug settings |
-| Ctrl+Shift+S | Save a private machine state to a new file |
+| Tools → Save LCD image | Original grayscale pixels in a new PNG file |
+| Storage and connectivity → Hardware → Battery ADC | Set the raw 12-bit model input |
+| View → Layouts → Developer workbench | CPU, memory, translation, device fields, disassembly and trace docks |
+| Ctrl+Shift+N | Create a paused independent copy including debug settings |
+| Ctrl+S / Ctrl+L | Save or restore a private machine state |
+| Ctrl+Shift+S | Export the current virtual NAND |
+| Ctrl+Shift+I | Import a Program source file |
+| Ctrl+, / Ctrl+W | Preferences / close window |
+| F11 | Toggle fullscreen, restoring the previous maximized or normal mode |
+
+**View → Layouts** offers Calculator, Developer workbench and Program
+debugger. Each keeps its own dock arrangement. Use **Separate LCD and
+keypad** to move the LCD independently, including onto another screen.
+Closing the separate screen rejoins the calculator. The combined case,
+LCD and keypad each retain their own 0°, 90°, 180° or 270° rotation.
+F7, F8 and End are alternate SHIFT, ALPHA and ON/C keys.
+
+Drop a single local backup on the window to prefill the launch dialog.
+Check the NAND profile and matching OCROM before opening. Drop a matching
+`.aspstate` on a loaded calculator to restore it. **Emulation → New
+calculator from current NAND** cold-boots a second independent window.
+Unsaved variables that exist only in RAM require a running-state clone.
+
+**Tools → Record LCD GIF** captures the tinted matrix at 100 ms intervals.
+Select Stop recording to finish. Recording also finishes when changing
+machines, closing the window or reaching the 64 MiB buffer threshold.
+Screenshots, states and recordings always require new output paths.
 
 Pause before inspecting memory. In **Execution trace** select **Data accesses**,
 start capture, run briefly, then pause. Each line shows the slot, PC,
@@ -62,7 +85,7 @@ by entering `PC` with Auto and Virtual selected.
 ## Manage Programs
 
 At HOME, release the keys and disconnect the virtual cable. Open
-**Storage → Browse calculator objects**, filter by name, type or index,
+**Storage and connectivity → Browse calculator objects**, filter by name, type or index,
 then double-click a Program. Ctrl+F finds text. **Export Program source**
 writes the exact bytes of the selected original. **New Program** opens
 a blank editor. Enter a fresh name of one to eight ASCII letters and digits
@@ -147,3 +170,21 @@ a compatible OpenSSL installation. The native core uses GNU-compatible
 C extensions including 128-bit arithmetic. Use a matching x64 MinGW or
 LLVM environment for Windows trials. Check the extracted binaries on the
 target platform. Build the optional SDK wheel with `python -m pip wheel .`.
+
+## Reuse a workspace
+
+Choose **View → Layouts → Manage layouts… → Save current…**. Enter a unique
+name and choose it later under **Saved layouts**. The gallery remembers up
+to 32 arrangements, including floating docks, LCD separation, rotations and
+the normal window size. Switching arrangements retains the current
+maximized or fullscreen mode. Thumbnails show panel geometry only.
+
+**File → Preferences → Keyboard shortcuts…** lists all 51 keys.
+Assign an unused single host key to a calculator key and confirm both dialogs.
+Reset removes the additional bindings. The standard keys stay available.
+The speed and language preferences are remembered for the next launch.
+Layout and key preferences use local Qt settings and do not change state files.
+
+The segment artwork follows the symbol table and keyboard diagram in
+[HP 39gII User Guide, edition 2, pp. 3–4](https://www.hpcc.org/calculators/hp39gii/HP_39gII_User_Guide_EN_NW249-90001_Edition_2.pdf#page=13).
+The display matrix and physical status segments are kept separate.

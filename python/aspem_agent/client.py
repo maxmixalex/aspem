@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, cast
 
 MAX_RUN_SLOTS = 50_000_000
+MAX_CYCLES = MAX_RUN_SLOTS
+STOCK_BOOT_SLOTS = 1_020_000_000
 MAX_REQUEST_BYTES = 32_768
 MAX_NATIVE_BYTES = 8192
 MAX_TAPS = 32
@@ -29,6 +31,7 @@ class AgentError(RuntimeError):
     def __init__(self, code: str, message: str, state: dict[str, Any] | None = None):
         super().__init__(message)
         self.code, self.state = code, state
+        self.faulted = code == "guest_fault"
 
 
 # This table is the public protocol contract, not an open-ended native command passthrough.
@@ -36,7 +39,10 @@ METHODS: dict[str, dict[str, Any]] = {
     "protocol.describe": {},
     "machine.info": {},
     "machine.status": {},
-    "machine.run": {"slots": "uint:0..50000000"},
+    "machine.run": {
+        "slots?": "uint:0..50000000 (exactly one budget)",
+        "cycles?": "alias for slots",
+    },
     "machine.run_until": {
         "slots": "uint:0..50000000",
         "condition": "display_changed|powered_off",
@@ -50,13 +56,14 @@ METHODS: dict[str, dict[str, Any]] = {
     "checkpoint.drop": {"id": "uint32"},
     "snapshot.save": {"path": "string"},
     "snapshot.restore": {"path": "string"},
+    "snapshot.load": {"path": "string"},
     "keyboard.keys": {},
     "keyboard.down": {"key": "string"},
     "keyboard.up": {"key": "string"},
     "keyboard.tap": {"key": "string", "hold_slots?": "uint", "settle_slots?": "uint"},
     "keyboard.release_all": {},
     "keyboard.sequence": {"taps": "array:1..32 tap objects; total slots <= 50000000"},
-    "display.capture": {"format?": "png|pgm|raw"},
+    "display.capture": {"format?": "png|pgm|pbm|raw"},
     "display.digest": {},
     "display.annunciators": {},
     "program.inspect": {},
@@ -324,6 +331,7 @@ class Calculator:
                 "methods": sorted(METHODS),
                 "parameters": {name: spec.copy() for name, spec in METHODS.items()},
                 "max_run_slots": MAX_RUN_SLOTS,
+                "max_cycles": MAX_CYCLES,
                 "max_checkpoints": 2,
                 "max_taps": MAX_TAPS,
                 "max_response_chars": MAX_RESPONSE_CHARS,
@@ -331,9 +339,15 @@ class Calculator:
                 "max_native_bytes": MAX_NATIVE_BYTES,
                 "slot_ns": 20,
             }
+        if method == "snapshot.load":
+            method = "snapshot.restore"
         if method in NO_ARGS:
             return self._native(NO_ARGS[method])
         if method == "machine.run":
+            if len(params) != 1:
+                raise AgentError("invalid_params", "Supply exactly one of slots or cycles")
+            if "cycles" in params:
+                return self._native(f"run {_uint(params['cycles'], MAX_RUN_SLOTS)}")["state"]
             return self._native(f"run {_uint(params['slots'], MAX_RUN_SLOTS)}")
         if method == "machine.run_until":
             condition = params["condition"]
@@ -437,8 +451,8 @@ class Calculator:
             )
         if method in {"display.capture", "display.digest"}:
             fmt = params.get("format", "png")
-            if fmt not in ("png", "pgm", "raw"):
-                raise AgentError("invalid_params", "Display format must be png, pgm or raw")
+            if fmt not in ("png", "pgm", "pbm", "raw"):
+                raise AgentError("invalid_params", "Display format must be png, pgm, pbm or raw")
             frame = self._native("frame")
             width, height = frame["width"], frame["height"]
             if type(width) is not int or type(height) is not int or (width, height) != (256, 128):
@@ -453,6 +467,13 @@ class Calculator:
                 return {"width": width, "height": height, "sha256": digest}
             if fmt == "png":
                 pixels = _png(width, height, pixels)
+            elif fmt == "pbm":
+                # Netpbm P4: black is one, most significant bit first.
+                packed = bytearray(len(pixels) // 8)
+                for i, gray in enumerate(pixels):
+                    if gray < 128:
+                        packed[i // 8] |= 128 >> (i % 8)
+                pixels = f"P4\n{width} {height}\n".encode() + packed
             elif fmt == "pgm":
                 pixels = f"P5\n{width} {height}\n255\n".encode() + pixels
             return {
@@ -594,8 +615,61 @@ class Calculator:
             return self._native(f"{command} {encoded}")
         raise AssertionError("Method table and dispatcher disagree")
 
-    def run(self, slots: int) -> dict[str, Any]:
+    @classmethod
+    def rev17818(
+        cls,
+        image: str | Path,
+        *,
+        ocrom: str | Path,
+        executable: str | Path = "aspem-cli",
+        restore_state: str | Path | None = None,
+        timeout: float = 30.0,
+    ) -> Calculator:
+        """Use the raw Hynix Rev 17818 backup profile shared with Qt and CLI."""
+        return cls(
+            image,
+            ocrom=ocrom,
+            executable=executable,
+            restore_state=restore_state,
+            timeout=timeout,
+            nand_profile="h27u1g8f2b-cs0",
+            nand_format="stmp3770-ecc4",
+            chip_id=0x37B00002,
+        )
+
+    def status(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self.call("machine.status"))
+
+    def info(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self.call("machine.info"))
+
+    def boot(self, slots: int = STOCK_BOOT_SLOTS) -> dict[str, Any]:
+        """Advance the Rev 17818 startup budget, respecting all debugger stops."""
+        return cast(dict[str, Any], self.advance(slots)["state"])
+
+    def run(self, slots: int | None = None, *, cycles: int | None = None) -> dict[str, Any]:
+        """Slots return the detailed Aspem stop record. Cycles return the current state."""
+        if (slots is None) == (cycles is None):
+            raise AgentError("invalid_params", "Supply exactly one of slots or cycles")
+        if cycles is not None:
+            return cast(dict[str, Any], self.call("machine.run", {"cycles": cycles}))
         return cast(dict[str, Any], self.call("machine.run", {"slots": slots}))
+
+    def step(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self.call("machine.step")["state"])
+
+    def restart(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self.call("machine.restart"))
+
+    def capture(self, fmt: str = "png") -> bytes:
+        result = self.call("display.capture", {"format": fmt})
+        return base64.b64decode(result["data"], validate=True)
+
+    def save_state(self, path: str | Path) -> None:
+        self.call("snapshot.save", {"path": str(path)})
+
+    def load_state(self, path: str | Path) -> None:
+        self.call("snapshot.load", {"path": str(path)})
 
     def advance(self, slots: int) -> dict[str, Any]:
         """Run a long SDK budget in bounded requests, stopping on the first debug hit.
@@ -631,9 +705,9 @@ class Calculator:
         )
 
     def screenshot(self, path: str | Path) -> None:
-        result = self.call("display.capture", {"format": "png"})
+        data = self.capture()
         with Path(path).open("xb") as stream:
-            stream.write(base64.b64decode(result["data"], validate=True))
+            stream.write(data)
 
     def close(self) -> None:
         with self._lock:

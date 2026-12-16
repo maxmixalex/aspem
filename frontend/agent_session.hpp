@@ -80,7 +80,147 @@ class AgentSession : private SessionControls {
         }
     }
 
+    // The interactive protocol has no unsolicited greeting. Replays stop at
+    // the first rejected command; interactive clients can correct it in place.
+    void commands(std::istream& in, std::ostream& out, bool interactive) {
+        std::string line;
+        size_t index = 0;
+        while (in.peek() != std::char_traits<char>::eof()) {
+            ++index;
+            line.clear();
+            bool oversized = false;
+            for (char c = 0; in.get(c) && c != '\n';) {
+                if (line.size() < max_command_bytes)
+                    line += c;
+                else
+                    oversized = true;
+            }
+            try {
+                if (oversized || line.find('\0') != std::string::npos)
+                    throw std::invalid_argument("Invalid command length or NUL");
+                std::istringstream stream(line);
+                std::vector<std::string> args;
+                for (std::string part; stream >> part;)
+                    args.push_back(std::move(part));
+                if (args.empty() || args[0].starts_with("#")) {
+                    if (!interactive)
+                        continue;
+                    throw std::invalid_argument("Empty command");
+                }
+                if (args.size() == 1 && args[0] == "quit") {
+                    if (interactive)
+                        out << "{\"ok\":true,\"result\":{}}\n" << std::flush;
+                    return;
+                }
+                const auto result = command(args, line);
+                if (interactive)
+                    out << "{\"ok\":true,\"result\":" << result << "}\n" << std::flush;
+                else
+                    out << result << '\n' << std::flush;
+            } catch (const std::exception& e) {
+                if (!interactive)
+                    throw std::runtime_error("Replay line " + std::to_string(index) + ": " +
+                                             e.what());
+                out << "{\"ok\":false,\"error\":" << quote(e.what())
+                    << ",\"faulted\":" << (fault_.empty() ? "false" : "true") << "}\n"
+                    << std::flush;
+            }
+        }
+        if (in.bad())
+            throw std::runtime_error("Command read failed");
+    }
+
   private:
+    std::string command(std::vector<std::string>& args, const std::string& line) {
+        const auto& op = args.front();
+        if (op == "capabilities" && args.size() == 1)
+            return R"({"transport":1,"machine":"hp39gii","slot_ns":20,"max_cycles":50000000})";
+        if (op == "frame" || op == "shot" || op == "snapshot-load" || op == "snapshot-save" ||
+            op == "flash-save") {
+            const auto start = line.find_first_not_of(" \t", line.find(op) + op.size());
+            if (start == line.npos)
+                throw std::invalid_argument("Missing file path");
+            auto file = line.substr(start, line.find_last_not_of("\r \t") - start + 1);
+            if (file.size() >= 2 && file.front() == '"' && file.back() == '"')
+                file = file.substr(1, file.size() - 2);
+            const auto dest = path(hex(reinterpret_cast<const uint8_t*>(file.data()), file.size()));
+            if (op == "snapshot-load")
+                restore_portable(boot_, dest);
+            else if (op == "snapshot-save")
+                save_portable(boot_, dest);
+            else if (op == "flash-save")
+                export_nand(machine(), dest);
+            else {
+                std::array<uint8_t, ASPEM_LCD_WIDTH * ASPEM_LCD_HEIGHT> pixels{};
+                if (!aspem_machine_frame(machine(), pixels.data(), pixels.size()))
+                    throw std::runtime_error("Cannot capture display");
+                std::vector<uint8_t> bytes;
+                if (op == "shot") {
+                    const std::string header = "P4\n256 128\n";
+                    bytes.assign(header.begin(), header.end());
+                    bytes.resize(header.size() + pixels.size() / 8);
+                    for (size_t i = 0; i < pixels.size(); ++i)
+                        if (pixels[i] < 128)
+                            bytes[header.size() + i / 8] |= uint8_t(128u >> (i % 8));
+                } else {
+                    bytes.assign(pixels.begin(), pixels.end());
+                }
+                write_new_file(dest, bytes);
+            }
+            return "{}";
+        }
+        if (op == "tap" && args.size() == 2)
+            return dispatch({"tap", args[1], "10000000", "25000000"});
+        if (op == "disassemble" && args.size() == 3)
+            return dispatch({"disassemble", args[1], args[2], "auto", "virtual"});
+        if (op == "watch-add" && args.size() == 4)
+            return dispatch({"wp-add", args[1], "virtual", args[2],
+                             args[3] == "access" ? "read_write" : args[3]});
+        if (op == "watch-remove" && args.size() == 2) {
+            const auto i = number(args[1], UINT32_MAX);
+            if (i >= watchpoints().size())
+                throw std::invalid_argument("Invalid watchpoint index");
+            const auto& w = watchpoints().at(i);
+            return dispatch(
+                {"wp-remove", std::to_string(w.address), w.physical ? "physical" : "virtual"});
+        }
+        if (op == "wait" || (op == "step" && args.size() == 2)) {
+            if (args.size() != 2)
+                throw std::invalid_argument("One cycle budget required");
+            const auto total = number(args[1], 10000000000ULL);
+            auto left = total;
+            do {
+                const auto chunk = std::min(left, max_run_slots);
+                auto result = run(chunk, true);
+                left -= result.used;
+                if (result.hit || !left || result.used != chunk) {
+                    result.used = total - left;
+                    return run_result(total, result);
+                }
+            } while (left);
+        }
+        static constexpr std::pair<std::string_view, std::string_view> aliases[] = {
+            {"profile", "info"},
+            {"snapshot-base", "info"},
+            {"step-cycle", "step"},
+            {"cold-restart", "restart"},
+            {"memory-read", "peek"},
+            {"break-add", "bp-add"},
+            {"break-remove", "bp-remove"},
+            {"break-clear", "bp-clear"},
+            {"break-list", "breakpoints"},
+            {"watch-list", "wp-list"},
+            {"watch-clear", "wp-clear"},
+            {"clear-break", "bp-clear"},
+            {"break", "bp-add"}};
+        for (const auto& [name, target] : aliases)
+            if (op == name) {
+                args.front() = target;
+                break;
+            }
+        return dispatch(args);
+    }
+
     const BootInputs& boot_;
     static std::string quote(std::string_view value) {
         std::string result = "\"";
@@ -101,7 +241,11 @@ class AgentSession : private SessionControls {
     }
     static uint64_t number(std::string_view value, uint64_t max) {
         uint64_t n = 0;
-        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), n);
+        const bool hexadecimal = value.starts_with("0x") || value.starts_with("0X");
+        if (hexadecimal)
+            value.remove_prefix(2);
+        const auto parsed =
+            std::from_chars(value.data(), value.data() + value.size(), n, hexadecimal ? 16 : 10);
         if (value.empty() || parsed.ec != std::errc{} ||
             parsed.ptr != value.data() + value.size() || n > max)
             throw std::invalid_argument("Invalid or out-of-range integer");

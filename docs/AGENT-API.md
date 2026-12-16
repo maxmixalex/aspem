@@ -6,6 +6,55 @@ state belongs to `aspem-cli`; the optional Python 3.11+ adapter uses only the
 standard library. The caller supplies their own images. The existing one-shot
 CLI is unchanged.
 
+## Desktop-compatible workflow
+
+The raw Rev 17818 Hynix preset selects the same profile, ECC4 format and
+CHIPID as the desktop preset. Other images keep their explicit configuration.
+Start `aspem-cli Rev17818.bin --rev17818 --ocrom ocrom.bin --replay -`
+or pass a UTF-8 command file instead of the dash. The same preset is
+available as `python -m aspem_agent --nand Rev17818.bin --ocrom ocrom.bin --rev17818`.
+
+```python
+from aspem_agent import Calculator
+
+with Calculator.rev17818("Rev17818.bin", ocrom="ocrom.bin") as calc:
+    calc.boot()
+    for key in ("home", "2", "+", "3", "enter"):
+        calc.tap(key, 10_000_000, 25_000_000)
+    calc.run(cycles=50_000_000)
+    calc.save_state("home.aspstate")
+    calc.step()
+    calc.load_state("home.aspstate")
+    print(calc.info(), calc.status())
+    calc.screenshot("home.png")
+```
+
+The command-driven `--agent-session` waits for `capabilities` or another
+command and answers each line with an ok/result or ok/error object.
+The original `--session` still emits its greeting. Replay prints a JSON
+result per command and stops on the first error with its line number.
+Blank lines and full-line # comments are allowed in replays. A final
+command without a newline also runs. Existing output files are protected.
+
+| Command | Action |
+| --- | --- |
+| `profile`, `status`, `snapshot-base` | Inspect the HP machine, CPU or launch identity |
+| `wait N`, `step N`, `step-cycle` | Run up to N slots respecting stops, or single-step |
+| `tap KEY`, `down KEY`, `up KEY`, `release-all` | HP keyboard, lowercase names. Replay tap uses 10M hold and 25M settle slots |
+| `memory-read ADDRESS COUNT`, `disassemble ADDRESS COUNT` | Physical bytes or virtual instructions in the current ISA |
+| `break-add ADDRESS`, `break-remove ADDRESS`, `break-list`, `break-clear` | Instruction breakpoints |
+| `watch-add ADDRESS LENGTH read, write or access`, `watch-list`, `watch-remove INDEX`, `watch-clear` | Virtual data watchpoints, zero-based indices |
+| `frame PATH`, `shot PATH` | Raw 256×128 grayscale or 1-bit P4 PBM, black below 128 |
+| `snapshot-save PATH`, `snapshot-load PATH`, `flash-save PATH`, `cold-restart` | State, NAND export and restart |
+
+Use `--cycles N` in place of the positional step budget. The unit is
+one Aspem functional slot. `run(cycles=N)` and JSONL `machine.run` with
+`cycles` return the current state. `run(N)` and `slots` preserve the
+detailed Aspem stop record. Supply exactly one budget. `boot()` advances
+1,020,000,000 slots in chunks, respecting debugger stops. `boot(N)` sets
+a custom budget. `snapshot.load` aliases `snapshot.restore`.
+`capture(fmt)` returns bytes for png (default), pgm, pbm or raw.
+
 ## Start a session
 
 From a checkout (PowerShell: set `$env:PYTHONPATH = "python"`):

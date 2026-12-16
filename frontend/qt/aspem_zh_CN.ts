@@ -164,5 +164,43 @@
 <message><source>%1 • statement %2</source><translation>%1 · 第 %2 条语句</translation></message>
 <message><source>Debugger idle</source><translation>调试器空闲</translation></message>
 <message><source>Export object...</source><translation>导出对象…</translation></message>
+<message><source>Welcome</source><translation>欢迎</translation></message>
+<message><source>Start</source><translation>开始</translation></message>
+<message><source>No recent backups</source><translation>没有最近打开的备份</translation></message>
+<message><source>&amp;Tools</source><translation>工具(&amp;T)</translation></message>
+<message><source>&amp;Storage and connectivity</source><translation>存储与连接(&amp;S)</translation></message>
+<message><source>Preferences…</source><translation>首选项…</translation></message>
+<message><source>Close window</source><translation>关闭窗口</translation></message>
+<message><source>New calculator from current NAND</source><translation>用当前 NAND 新建计算器</translation></message>
+<message><source>Separate LCD and keypad</source><translation>分离液晶屏和键盘</translation></message>
+<message><source>Full screen</source><translation>全屏</translation></message>
+<message><source>Layouts</source><translation>布局</translation></message>
+<message><source>Program debugger</source><translation>程序调试器</translation></message>
+<message><source>Rotation</source><translation>整机旋转</translation></message>
+<message><source>Keypad rotation</source><translation>键盘旋转</translation></message>
+<message><source>LCD rotation</source><translation>液晶屏旋转</translation></message>
+<message><source>System</source><translation>跟随系统</translation></message>
+<message><source>Language (next launch)</source><translation>界面语言（重启生效）</translation></message>
+<message><source>F1–F6  Soft keys  •  F7  Shift  •  F8  Alpha  •  End  ON/C</source><translation>F1–F6  软键  •  F7  换档  •  F8  字母  •  End  开机/清除</translation></message>
+<message><source>Record LCD GIF…</source><translation>录制液晶屏 GIF…</translation></message>
+<message><source>Stop recording</source><translation>停止录制</translation></message>
+<message><source>Choose a new file.</source><translation>请选择未使用的文件名。</translation></message>
+<message><source>Previous match</source><translation>上一个匹配项</translation></message>
+<message><source>Next match</source><translation>下一个匹配项</translation></message>
+<message><source>Edit…</source><translation>编辑…</translation></message>
+<message><source>View memory</source><translation>查看内存</translation></message>
+<message><source>Saved layouts</source><translation>已保存的布局</translation></message>
+<message><source>Manage layouts…</source><translation>管理布局…</translation></message>
+<message><source>No saved layouts</source><translation>没有保存的布局</translation></message>
+<message><source>Save current…</source><translation>保存当前布局…</translation></message>
+<message><source>Remove</source><translation>移除</translation></message>
+<message><source>Apply</source><translation>应用</translation></message>
+<message><source>Could not restore layout</source><translation>无法恢复布局</translation></message>
+<message><source>Choose a unique name of up to 64 characters.</source><translation>请选择不重复的名称，最多 64 个字符。</translation></message>
+<message><source>Keyboard shortcuts…</source><translation>键盘映射…</translation></message>
+<message><source>Default</source><translation>默认按键</translation></message>
+<message><source>Key</source><translation>计算器按键</translation></message>
+<message><source>Additional key</source><translation>附加按键</translation></message>
+<message><source>Choose one unused key without modifiers.</source><translation>请选择一个尚未使用且不含修饰键的按键。</translation></message>
 </context>
 </TS>
