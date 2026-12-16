@@ -585,7 +585,7 @@ class Calculator:
             if not isinstance(paths, list) or not 1 <= len(paths) <= 16:
                 raise AgentError("invalid_params", "Expected 1..16 Program sources")
             names = set()
-            command = ["program-import-batch"]
+            batch = ["program-import-batch"]
             for source in paths:
                 file = Path(_text(source))
                 if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9]{0,7}", file.stem):
@@ -598,8 +598,8 @@ class Calculator:
                     encoded = str(file.absolute()).encode("utf-8").hex()
                 except UnicodeError as exc:
                     raise AgentError("invalid_params", "Invalid UTF-8 input path") from exc
-                command.extend((name, encoded))
-            return self._native(" ".join(command))
+                batch.extend((name, encoded))
+            return self._native(" ".join(batch))
         if method == "storage.import_program":
             name = _text(params["name"])
             if (
@@ -644,10 +644,6 @@ class Calculator:
             except UnicodeError as exc:
                 raise AgentError("invalid_params", "Invalid UTF-8 file path") from exc
             command = {
-                "storage.export": {"guest_path": "object key from storage.list", "path": "string"},
-                "storage.import": {
-                    "paths": "1..16 new UTF-16LE Program sources, named by file stem"
-                },
                 "storage.export_nand": "nand-export",
                 "snapshot.save": "snapshot-save",
                 "snapshot.restore": "snapshot-restore",
