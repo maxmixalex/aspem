@@ -549,3 +549,36 @@ large transfers. To export one object, use its exact key from the catalog.
 result = calc.call("storage.import", {"paths": ["DEMO1.txt", "DEMO2.txt"]})
 calc.call("storage.export", {"guest_path": result["keys"][0], "path": "copy.txt"})
 ```
+
+## ARM debug controls shared with Qt
+
+| JSONL or SDK method | Parameters | Native session or replay |
+| --- | --- | --- |
+| `debug.callstack.capture` | `enabled` boolean | `call-stack-capture on` or `off` |
+| `debug.callstack.list`, `debug.callstack.clear` | none | `call-stack-list`, `call-stack-clear` |
+| `debug.freeze.set` | `target`, `value` | `freeze-set M32@0x40001000 0x2a` |
+| `debug.freeze.remove` | `index` | `freeze-remove 0` |
+| `debug.freeze.list`, `debug.freeze.clear` | none | `freeze-list`, `freeze-clear` |
+| `debug.port.list` | none | `port-list` |
+| `debug.port.write` | `address`, `width` (4), `value` | `port-write 0x80018400 4 0x01` |
+
+Capture tracks observed nonsequential ARM and Thumb BL/BLX transfers
+and pops through a matching return destination in the same CPU mode.
+Frames are oldest first, capped at 256 with a dropped count. The Thumb
+BL pair records the second halfword. This is a dynamic call history.
+It cannot recover calls made before capture or unwind arbitrary hand-written
+stack switches. Instruction, exception and data trace remain independent.
+
+Freezes apply to active R0–R14 and aligned physical M8/M16/M32 SRAM or
+DRAM. SRAM mirrors resolve to a common byte range. Each rule applies
+immediately and at execution slot boundaries, including before a breakpoint.
+A store watch reports the attempted data even when the frozen RAM retains
+a different value. The same target replaces a rule. Partial overlaps,
+out-of-width values, PC, ROM and MMIO are rejected. The limit is 128.
+Freeze rules and call history reset on session replacement or restore
+and stay private to the current debugger. A saved machine includes the
+actual register and memory contents.
+
+Port reads use passive PINCTRL inspection. Writes go through the native
+handlers for DOUT0–3, DOE0–3 and IRQEN0–3. The result includes the actual
+latch values after hardware masks. Other addresses and widths are rejected.

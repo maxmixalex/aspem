@@ -744,6 +744,60 @@ class AgentSession : private SessionControls {
             return translate_json(static_cast<uint32_t>(number(args[1], UINT32_MAX)), args[2],
                                   args[3]);
         }
+        if (op == "freeze-set" || op == "freeze-list" || op == "freeze-clear" ||
+            op == "freeze-remove") {
+            arity(op == "freeze-set" ? 2 : op == "freeze-remove" ? 1 : 0);
+            if (op == "freeze-set") {
+                require_running();
+                arm.set(machine(), args[1], uint32_t(number(args[2], UINT32_MAX)));
+            } else if (op == "freeze-clear")
+                arm.frozen.clear();
+            else if (op == "freeze-remove")
+                arm.remove(number(args[1], 127));
+            std::ostringstream out;
+            out << '[';
+            for (size_t i = 0; i < arm.frozen.size(); i++) {
+                const auto& f = arm.frozen[i];
+                out << (i ? "," : "") << "{\"index\":" << i
+                    << ",\"target\":" << quote(ArmDebug::name(f)) << ",\"value\":" << f.value
+                    << '}';
+            }
+            return out.str() + "]";
+        }
+        if (op == "port-list" || op == "port-write") {
+            arity(op == "port-list" ? 0 : 3);
+            if (op == "port-write")
+                port_write(uint32_t(number(args[1], UINT32_MAX)), uint32_t(number(args[2], 4)),
+                           uint32_t(number(args[3], UINT32_MAX)));
+            std::ostringstream out;
+            out << '[';
+            bool first = true;
+            for (const auto& r : ArmDebug::ports(machine())) {
+                out << (first ? "" : ",") << "{\"name\":" << quote(r.name)
+                    << ",\"address\":" << r.address << ",\"width\":4,\"value\":" << r.value << '}';
+                first = false;
+            }
+            return out.str() + "]";
+        }
+        if (op == "call-stack-list" || op == "call-stack-clear" || op == "call-stack-capture") {
+            arity(op == "call-stack-capture" ? 1 : 0);
+            if (op == "call-stack-capture") {
+                if (args[1] != "on" && args[1] != "off")
+                    throw std::invalid_argument("Expected on or off");
+                arm.recording(args[1] == "on");
+            } else if (op == "call-stack-clear")
+                arm.clear_stack();
+            std::ostringstream out;
+            out << "{\"enabled\":" << (arm.capture ? "true" : "false")
+                << ",\"dropped\":" << arm.dropped << ",\"frames\":[";
+            for (size_t i = 0; i < arm.frames.size(); i++) {
+                const auto& f = arm.frames[i];
+                out << (i ? "," : "") << "{\"pc\":" << f.pc << ",\"target\":" << f.target
+                    << ",\"return_address\":" << f.resume << ",\"mode\":" << f.mode
+                    << ",\"thumb\":" << (f.thumb ? "true" : "false") << '}';
+            }
+            return out.str() + "]}";
+        }
         if (op == "devices") {
             arity(0);
             return devices_json();
@@ -893,6 +947,7 @@ class AgentSession : private SessionControls {
                 result += quote(item.key());
             }
             machine_ = std::move(staged);
+            arm = {};
             last_watch_ = {};
             trace_stop();
             trace_clear();

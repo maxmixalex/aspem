@@ -492,6 +492,11 @@ class Window final : public QMainWindow {
         debug->addAction(debug_dock_->toggleViewAction());
         debug->addAction(code_dock_->toggleViewAction());
         debug->addAction(trace_dock_->toggleViewAction());
+        debug->addSeparator();
+        arm_actions_ = {debug->addAction(ui("Call stack")), debug->addAction(ui("Frozen values")),
+                        debug->addAction(ui("Editable registers"))};
+        for (size_t i = 0; i < arm_actions_.size(); ++i)
+            connect(arm_actions_[i], &QAction::triggered, this, [this, i] { arm_panel(int(i)); });
         auto* view = menuBar()->addMenu(ui("&View"));
         auto* tools = menuBar()->addMenu(ui("&Tools"));
         auto* storage_menu = menuBar()->addMenu(ui("&Storage and connectivity"));
@@ -1520,6 +1525,131 @@ class Window final : public QMainWindow {
                 QMessageBox::warning(&dialog, ui("Layouts"), ui("Could not restore layout"));
         });
         dialog.exec();
+    }
+    void arm_panel(int page) {
+        if (!controls_)
+            return;
+        pause();
+        release_keys();
+        QDialog dialog(this);
+        dialog.setWindowTitle(ui("ARM debugger"));
+        dialog.resize(620, 420);
+        auto* body = new QVBoxLayout(&dialog);
+        auto* tabs = new QTabWidget(&dialog);
+        body->addWidget(tabs);
+        auto& dbg = controls_->arm;
+        auto* paths = new QWidget(tabs);
+        auto* form = new QVBoxLayout(paths);
+        auto* check = new QCheckBox(ui("Capture calls while running"), paths);
+        check->setChecked(dbg.capture);
+        form->addWidget(check);
+        auto* stack = new QListWidget(paths);
+        form->addWidget(stack);
+        auto* clear = new QPushButton(ui("Clear call stack"), paths);
+        form->addWidget(clear);
+        auto updateStack = [&] {
+            stack->clear();
+            for (auto i = dbg.frames.rbegin(); i != dbg.frames.rend(); ++i)
+                stack->addItem(QStringLiteral("%1   %2 → %3   ↩ %4")
+                                   .arg(i->thumb ? "Thumb" : "ARM", hex32(i->pc), hex32(i->target),
+                                        hex32(i->resume)));
+            if (dbg.dropped)
+                stack->addItem(ui("Older calls omitted"));
+        };
+        updateStack();
+        connect(check, &QCheckBox::toggled, &dialog, [&](bool on) {
+            dbg.recording(on);
+            updateStack();
+        });
+        connect(clear, &QPushButton::clicked, &dialog, [&] {
+            dbg.clear_stack();
+            updateStack();
+        });
+        tabs->addTab(paths, ui("Call stack"));
+        for (int index = 0; index < 2; index++) {
+            const bool port = index == 1;
+            auto* editor = new QWidget(tabs);
+            auto* column = new QVBoxLayout(editor);
+            auto* list = new QListWidget(editor);
+            column->addWidget(list);
+            auto* row = new QHBoxLayout;
+            column->addLayout(row);
+            auto* target = new QLineEdit(editor);
+            target->setPlaceholderText(QStringLiteral("R0 – R14, M32@0x40001000"));
+            target->setReadOnly(port);
+            auto* value = new QLineEdit(editor);
+            value->setPlaceholderText(QStringLiteral("0x00000000"));
+            auto* apply = new QPushButton(port ? ui("Write port") : ui("Set value"), editor);
+            row->addWidget(target, 2);
+            row->addWidget(value);
+            row->addWidget(apply);
+            auto reload = [this, list, port, target, value] {
+                list->clear();
+                target->clear();
+                value->clear();
+                if (port) {
+                    for (const auto& r : aspem::ArmDebug::ports(machine_.get())) {
+                        auto* item =
+                            new QListWidgetItem(QString::fromStdString(r.name) + "   " +
+                                                    hex32(r.address) + "   " + hex32(r.value),
+                                                list);
+                        item->setData(Qt::UserRole, hex32(r.address));
+                        item->setData(Qt::UserRole + 1, hex32(r.value));
+                    }
+                } else {
+                    for (const auto& f : controls_->arm.frozen) {
+                        const auto key = QString::fromStdString(aspem::ArmDebug::name(f));
+                        auto* item = new QListWidgetItem(key + "   " + hex32(f.value), list);
+                        item->setData(Qt::UserRole, key);
+                        item->setData(Qt::UserRole + 1, hex32(f.value));
+                    }
+                }
+            };
+            connect(list, &QListWidget::currentItemChanged, &dialog,
+                    [target, value](QListWidgetItem* item) {
+                        if (item) {
+                            target->setText(item->data(Qt::UserRole).toString());
+                            value->setText(item->data(Qt::UserRole + 1).toString());
+                        }
+                    });
+            connect(apply, &QPushButton::clicked, &dialog, [this, target, value, port, reload] {
+                guarded([&] {
+                    const auto key = target->text().trimmed().toStdString();
+                    const auto v = aspem::ArmDebug::parse(value->text().trimmed().toStdString());
+                    if (port)
+                        controls_->port_write(aspem::ArmDebug::parse(key), 4, v);
+                    else
+                        controls_->arm.set(machine_.get(), key, v);
+                    reload();
+                });
+            });
+            if (!port) {
+                auto* remove = new QPushButton(ui("Remove selected"), editor);
+                auto* all = new QPushButton(ui("Clear frozen values"), editor);
+                auto* footer = new QHBoxLayout;
+                footer->addWidget(remove);
+                footer->addWidget(all);
+                column->addLayout(footer);
+                connect(remove, &QPushButton::clicked, &dialog, [this, list, reload] {
+                    if (list->currentRow() >= 0) {
+                        controls_->arm.remove(size_t(list->currentRow()));
+                        reload();
+                    }
+                });
+                connect(all, &QPushButton::clicked, &dialog, [this, reload] {
+                    controls_->arm.frozen.clear();
+                    reload();
+                });
+            }
+            reload();
+            tabs->addTab(editor, port ? ui("Editable registers") : ui("Frozen values"));
+        }
+        tabs->setCurrentIndex(page);
+        auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        body->addWidget(close);
+        connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        dialog.exec();
+        refresh();
     }
     void show_preferences() {
         QDialog dialog(this);
@@ -3332,6 +3462,9 @@ class Window final : public QMainWindow {
                 button->set_guest_pressed(loaded && controls_->key_pressed(code));
             }
         }
+        for (auto* action : arm_actions_)
+            if (action)
+                action->setEnabled(ready);
         run_->setEnabled(ready);
         const auto label = timer_.isActive() ? ui("Pause") : ui("Run");
         if (run_->text() != label) {
@@ -3457,6 +3590,7 @@ class Window final : public QMainWindow {
     QDockWidget* screen_dock_{};
     QDockWidget* program_dock_{};
     QDockWidget* variables_dock_{};
+    std::array<QAction*, 3> arm_actions_{};
     QTableWidget* variables_{};
     QLabel* call_stack_{};
     QElapsedTimer hp_refresh_;

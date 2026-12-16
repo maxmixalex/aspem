@@ -202,5 +202,16 @@
 <message><source>Key</source><translation>计算器按键</translation></message>
 <message><source>Additional key</source><translation>附加按键</translation></message>
 <message><source>Choose one unused key without modifiers.</source><translation>请选择一个尚未使用且不含修饰键的按键。</translation></message>
+<message><source>ARM debugger</source><translation>ARM 调试器</translation></message>
+<message><source>Capture calls while running</source><translation>运行时记录函数调用</translation></message>
+<message><source>Clear call stack</source><translation>清空调用栈</translation></message>
+<message><source>Older calls omitted</source><translation>已省略更早的调用</translation></message>
+<message><source>Call stack</source><translation>调用栈</translation></message>
+<message><source>Write port</source><translation>写入端口</translation></message>
+<message><source>Set value</source><translation>设置值</translation></message>
+<message><source>Remove selected</source><translation>移除选中项</translation></message>
+<message><source>Clear frozen values</source><translation>清除所有冻结值</translation></message>
+<message><source>Editable registers</source><translation>可编辑寄存器</translation></message>
+<message><source>Frozen values</source><translation>冻结值</translation></message>
 </context>
 </TS>

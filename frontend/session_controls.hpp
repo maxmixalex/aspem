@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "keyboard.hpp"
+#include "arm_debug.hpp"
 #include "session.hpp"
 #include "stock_storage.hpp"
 #include <algorithm>
@@ -250,6 +251,7 @@ class SessionControls {
         breakpoints_ = std::move(breakpoints);
         watchpoints_ = std::move(watchpoints);
         last_watch_ = {};
+        arm = {};
         trace_stop();
         trace_clear();
         fault_ = std::move(fault);
@@ -274,6 +276,7 @@ class SessionControls {
         apply_restored_inputs(inputs);
         fault_.clear();
         last_watch_ = {};
+        arm = {};
         trace_stop();
         trace_clear();
         ++generation_;
@@ -316,6 +319,7 @@ class SessionControls {
         keys_.fill(false);
         breakpoints_.clear();
         clear_watchpoints();
+        arm = {};
         trace_stop();
         trace_clear();
         usb_connected_ = battery_set_ = false;
@@ -403,7 +407,20 @@ class SessionControls {
         plan.emplace_back("enter");
         return plan;
     }
+    ArmDebug arm;
+    void port_write(uint32_t address, uint32_t width, uint32_t value) {
+        require_running();
+        const auto regs = ArmDebug::ports(machine());
+        if (usb_connected_ || width != 4 ||
+            std::none_of(regs.begin(), regs.end(),
+                         [&](const auto& r) { return r.address == address; }))
+            throw std::invalid_argument(
+                "Expected disconnected USB and an editable 32-bit GPIO register");
+        check_execution(aspem_machine_write(machine(), address, width, value));
+    }
     void require_stock_storage() const {
+        if (!arm.frozen.empty())
+            throw std::invalid_argument("Clear frozen values before storage transfers");
         require_running();
         if (!machine() || usb_connected_ || aspem_machine_powered_off(machine()) ||
             std::any_of(keys_.begin(), keys_.end(), [](bool down) { return down; }))
@@ -433,6 +450,7 @@ class SessionControls {
         auto next = StockStorage(machine()).import_new_program(item);
         machine_ = std::move(next);
         last_watch_ = {};
+        arm = {};
         trace_stop();
         trace_clear();
         ++generation_;
@@ -517,18 +535,21 @@ class SessionControls {
             const bool debug =
                 honor_breakpoints && (!breakpoints_.empty() || !watchpoints_.empty());
             const bool ok =
-                trace_active_
-                    ? aspem_machine_run_observed(
+                (trace_active_ || arm.capture || !arm.frozen.empty())
+                    ? aspem_machine_run_frozen(
                           machine(), budget, breakpoints_.data(), debug ? breakpoints_.size() : 0,
                           &pc_hit, watchpoints_.data(), debug ? watchpoints_.size() : 0,
                           &last_watch_,
-                          trace_mode_ == TraceMode::Instruction || trace_mode_ == TraceMode::Mixed
+                          arm.capture || (trace_active_ && (trace_mode_ == TraceMode::Instruction ||
+                                                            trace_mode_ == TraceMode::Mixed))
                               ? trace_sink
                               : nullptr,
-                          trace_mode_ == TraceMode::Exception || trace_mode_ == TraceMode::Mixed
+                          trace_active_ && (trace_mode_ == TraceMode::Exception ||
+                                            trace_mode_ == TraceMode::Mixed)
                               ? exception_sink
                               : nullptr,
-                          trace_mode_ == TraceMode::Data ? data_sink : nullptr, this)
+                          trace_active_ && trace_mode_ == TraceMode::Data ? data_sink : nullptr,
+                          this, arm.frozen.data(), arm.frozen.size())
                 : debug ? aspem_machine_run_debug(machine(), budget, breakpoints_.data(),
                                                   breakpoints_.size(), &pc_hit, watchpoints_.data(),
                                                   watchpoints_.size(), &last_watch_)
@@ -679,7 +700,11 @@ class SessionControls {
         static_cast<SessionControls*>(opaque)->append_trace({false, {}, {}, *entry});
     }
     static void trace_sink(void* opaque, const AspemTraceEntry* entry) {
-        static_cast<SessionControls*>(opaque)->append_trace({false, *entry, {}});
+        auto& controls = *static_cast<SessionControls*>(opaque);
+        controls.arm.observe(*entry);
+        if (controls.trace_active_ && (controls.trace_mode_ == TraceMode::Instruction ||
+                                       controls.trace_mode_ == TraceMode::Mixed))
+            controls.append_trace({false, *entry, {}});
     }
     static void exception_sink(void* opaque, const AspemExceptionTraceEntry* entry) {
         static_cast<SessionControls*>(opaque)->append_trace({true, {}, *entry});

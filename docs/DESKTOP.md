@@ -196,3 +196,21 @@ separate LCD.
 ```sh
 aspem-qt Rev17818.bin --ocrom ocrom.bin --rev17818 --programs
 ```
+
+## ARM workbench
+
+**Debug → Call stack**, **Frozen values** and **Editable registers**
+pause the calculator and open three pages in the same window. Changes
+apply immediately. Close it and use Ctrl+T or Ctrl+P to continue.
+
+- Turn on capture before running the code of interest. Reopen Call stack
+  while stopped to inspect the newest calls first. Each row gives the
+  instruction set, call site, observed destination and return address.
+  Turning capture off preserves the display. A new recording starts empty.
+- Enter a register such as `R1` or a physical target such as
+  `M16@0x40001000`, then a decimal or 0x-prefixed value. Select a row to
+  edit or remove it. Remove all freezes before stock storage transfers.
+- Select a GPIO output latch (DOUT), direction (DOE) or interrupt mask
+  (IRQEN) to edit its 32-bit value. Disconnect virtual USB first. Compare
+  the readback with the requested value because the chip masks reserved bits.
+  DOUT shows the output latch. Input levels remain visible under PINCTRL.

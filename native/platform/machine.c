@@ -5,6 +5,7 @@
 #include "device_debug.h"
 #include "soc_map.h"
 #include "aspem/machine.h"
+#include "aspem/arm_debug.h"
 #include "hw/arm/stmp3770_uartapp.h"
 #include "hw/arm/stmp3770_uartdbg.h"
 #include "hw/audio/stmp3770_audio.h"
@@ -663,6 +664,23 @@ bool aspem_machine_run_observed(AspemMachine* m, uint64_t steps, const AspemBrea
                                 size_t watch_count, AspemWatchHit* watch_hit, AspemTraceFn trace,
                                 AspemExceptionTraceFn exception, AspemDataTraceFn data,
                                 void* opaque) {
+    return aspem_machine_run_frozen(m, steps, breakpoints, count, hit, watches, watch_count,
+                                    watch_hit, trace, exception, data, opaque, NULL, 0);
+}
+static void enforce_values(AspemMachine* m, const AspemFreeze* rules, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        const AspemFreeze* f = &rules[i];
+        if (!f->width)
+            m->cpu->cpu.r[f->address] = f->value;
+        else
+            native_bus_write(m, f->address, f->width, f->value);
+    }
+}
+bool aspem_machine_run_frozen(AspemMachine* m, uint64_t steps, const AspemBreakpoint* breakpoints,
+                              size_t count, bool* hit, const AspemWatchpoint* watches,
+                              size_t watch_count, AspemWatchHit* watch_hit, AspemTraceFn trace,
+                              AspemExceptionTraceFn exception, AspemDataTraceFn data, void* opaque,
+                              const AspemFreeze* rules, size_t n) {
     if (hit)
         *hit = false;
     if (watch_hit)
@@ -686,6 +704,23 @@ bool aspem_machine_run_observed(AspemMachine* m, uint64_t steps, const AspemBrea
         if (bp->register_index > 16 || (bp->value & ~bp->mask))
             return false;
     }
+    if (n > 128 || (n && !rules))
+        return false;
+    for (size_t i = 0; i < n; ++i) {
+        const AspemFreeze* f = &rules[i];
+        if (!f->width) {
+            if (f->address >= 15)
+                return false;
+            continue;
+        }
+        const uint64_t end = (uint64_t)f->address + f->width;
+        if (!width_ok(f->width) || (f->address & (f->width - 1)) ||
+            (f->width < 4 && f->value >= (1u << (8 * f->width))) ||
+            !(end <= STMP3770_SRAM_MIRROR_SIZE ||
+              (f->address >= STMP3770_DRAM_ADDR && end - STMP3770_DRAM_ADDR <= m->dram_size)))
+            return false;
+    }
+    enforce_values(m, rules, n);
     native_enter(m);
     bool ok = true;
     while (steps && !m->timer_fault) {
@@ -705,6 +740,7 @@ bool aspem_machine_run_observed(AspemMachine* m, uint64_t steps, const AspemBrea
             if (!complete(m, true))
                 return false;
             native_enter(m);
+            enforce_values(m, rules, n);
             continue;
         }
         if (count && !aspem_arm_waiting(m->cpu)) {
@@ -807,6 +843,8 @@ bool aspem_machine_run_observed(AspemMachine* m, uint64_t steps, const AspemBrea
         }
         if (m->reset_pending)
             reset_machine(m);
+        if (n)
+            enforce_values(m, rules, n);
         if (watch_hit && watch_hit->hit)
             break;
     }

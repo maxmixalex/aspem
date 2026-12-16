@@ -925,3 +925,57 @@ def test_workbench_conditions_and_import_validation(program: Path, executable: P
             with pytest.raises(AgentError):
                 call("storage.import", {"paths": paths})
         assert calc.status() == before
+
+
+def test_arm_workbench_frozen_and_ports(executable: Path, tmp_path: Path) -> None:
+    image = tmp_path / "frozen.bin"
+    image.write_bytes(bytes.fromhex("8000a0e32a10a0e3001080e5002090e5feffffea"))
+    with Calculator(image, executable=executable, kind="sram") as c:
+        call = c.call
+        ports = call("debug.port.list")
+        assert len(ports) == 12
+        dout = {"address": 0x80018400, "width": 4, "value": 1}
+        changed = call("debug.port.write", dout)
+        assert changed[0]["name"] == "DOUT0" and changed[0]["value"] == 1
+        for p in (dout | {"address": 0x80018500}, dout | {"width": 1}):
+            with pytest.raises(AgentError):
+                call("debug.port.write", p)
+        assert call("debug.port.list") == changed
+        call("debug.freeze.set", {"target": "r1", "value": 23})
+        call("debug.freeze.set", {"target": "M32@0x80", "value": 7})
+        rules = call("debug.freeze.set", {"target": "M32@0x80080", "value": 9})
+        assert len(rules) == 2
+        for key in ("M8@129", "R15", "M32@0xffff0000", "M32@0x80018400", "M16@133", "R0\nrun 1"):
+            with pytest.raises(AgentError):
+                call("debug.freeze.set", {"target": key, "value": 0})
+        assert call("debug.freeze.list") == rules
+        call("debug.watchpoint.add", {"address": 0x80, "length": 1, "access": "write"})
+        result = c.run(10)
+        assert result["reason"] == "watchpoint" and result["watchpoint"]["value"] == 23
+        assert call("memory.read", {"address": 0x80, "count": 4})["hex"] == "09000000"
+        assert c.step()["cpu"]["registers"][2] == 9
+        assert len(call("debug.freeze.remove", {"index": 0})) == 1
+        c.restart()
+        assert call("debug.freeze.list") == []
+
+
+@pytest.mark.parametrize("thumb", [False, True])
+def test_call_stack_capture(executable: Path, tmp_path: Path, thumb: bool) -> None:
+    image = tmp_path / "calls.bin"
+    # ARM BL + BX LR, or BX into Thumb, BL pair, BX LR.
+    code = "0900a0e310ff2fe100f002f8fee700007047" if thumb else "000000ebfeffffea1eff2fe1"
+    image.write_bytes(bytes.fromhex(code))
+    with Calculator(image, executable=executable, kind="sram") as c:
+        call = c.call
+        call("debug.callstack.capture", {"enabled": True})
+        call("debug.trace.start", {"capacity": 8, "mode": "data"})
+        c.run(4 if thumb else 1)
+        frames = call("debug.callstack.list")["frames"]
+        assert len(frames) == 1 and frames[0]["thumb"] is thumb
+        assert frames[0]["target"] == (16 if thumb else 8)
+        assert frames[0]["return_address"] == (12 if thumb else 4)
+        assert call("debug.trace.read")["rows"] == []
+        c.step()
+        assert call("debug.callstack.list")["frames"] == []
+        call("debug.callstack.capture", {"enabled": False})
+        assert not call("debug.callstack.clear")["enabled"]

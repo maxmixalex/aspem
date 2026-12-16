@@ -92,6 +92,15 @@ METHODS: dict[str, dict[str, Any]] = {
     "debug.breakpoint.remove": {"address": "aligned uint32"},
     "debug.breakpoint.list": {},
     "debug.breakpoint.details": {},
+    "debug.freeze.set": {"target": "string", "value": "uint32"},
+    "debug.freeze.list": {},
+    "debug.freeze.clear": {},
+    "debug.freeze.remove": {"index": "uint:0..127"},
+    "debug.port.list": {},
+    "debug.port.write": {"address": "uint32", "width": "4", "value": "uint32"},
+    "debug.callstack.capture": {"enabled": "boolean"},
+    "debug.callstack.list": {},
+    "debug.callstack.clear": {},
     "debug.breakpoint.condition.add": {
         "address": "uint32",
         "expression": "R0..R15 or CPSR, optional & mask, == value",
@@ -136,6 +145,11 @@ NO_ARGS = {
     "display.annunciators": "annunciators",
     "machine.info": "info",
     "machine.status": "status",
+    "debug.freeze.list": "freeze-list",
+    "debug.freeze.clear": "freeze-clear",
+    "debug.port.list": "port-list",
+    "debug.callstack.list": "call-stack-list",
+    "debug.callstack.clear": "call-stack-clear",
     "debug.cpu": "inspect-cpu",
     "debug.peripherals": "devices",
     "machine.step": "step",
@@ -493,6 +507,23 @@ class Calculator:
                 "encoding": "base64",
                 "data": base64.b64encode(pixels).decode("ascii"),
             }
+        if method == "debug.freeze.set":
+            target = _text(params["target"])
+            if not re.fullmatch(
+                r"(?:[Rr][0-9]{1,2}|[Mm](?:8|16|32)@(?:0[xX][0-9a-fA-F]{1,8}|[0-9]{1,10}))", target
+            ):
+                raise AgentError("invalid_params", "Expected a register or physical RAM target")
+            return self._native(f"freeze-set {target} {_uint(params['value'], 0xFFFFFFFF)}")
+        if method == "debug.freeze.remove":
+            return self._native(f"freeze-remove {_uint(params['index'], 127)}")
+        if method == "debug.port.write":
+            addr = _uint(params["address"], 0xFFFFFFFF)
+            _uint(params["width"], 4, 4)
+            return self._native(f"port-write {addr} 4 {_uint(params['value'], 0xFFFFFFFF)}")
+        if method == "debug.callstack.capture":
+            if not isinstance(params["enabled"], bool):
+                raise AgentError("invalid_params", "Expected enabled flag")
+            return self._native("call-stack-capture " + ("on" if params["enabled"] else "off"))
         if method == "debug.translate":
             address = _uint(params["address"], 0xFFFFFFFF)
             access, privilege = params.get("access", "read"), params.get("privilege", "current")
