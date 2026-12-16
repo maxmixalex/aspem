@@ -906,3 +906,22 @@ def test_native_workbench_commands(program: Path, executable: Path, tmp_path: Pa
     assert not (tmp_path / "unexpected.raw").exists()
     assert session("--cycles", "3", "--json", lines="").returncode == 0
     assert session("--cycles", "3", "--session", lines="").returncode != 0
+
+
+def test_workbench_conditions_and_import_validation(program: Path, executable: Path) -> None:
+    with Calculator(program, kind="sram", executable=executable) as calc:
+        call = calc.call
+        call("debug.breakpoint.add", {"address": 8})
+        call("debug.breakpoint.condition.add", {"address": 4, "expression": "R0 & 0xFF == 7"})
+        assert calc.run(10)["completed_slots"] == 1
+        assert call("debug.breakpoint.condition.list")[0]["address"] == 4
+        for expression in ("R0 == 0xFFFfFffff", "r16 == 1", "r0 == 7\nrun 20", "R1 & 0 == 0"):
+            with pytest.raises(AgentError):
+                call("debug.breakpoint.condition.add", {"address": 0, "expression": expression})
+        assert call("debug.breakpoint.condition.clear") == []
+        assert call("debug.breakpoint.list") == [8]
+        before = calc.status()
+        for paths in ([], ["f.txt", "F.txt"], ["123.txt"], ["a.txt"] * 17, ["A.txt"]):
+            with pytest.raises(AgentError):
+                call("storage.import", {"paths": paths})
+        assert calc.status() == before

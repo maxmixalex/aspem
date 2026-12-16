@@ -181,6 +181,8 @@ class LaunchDialog final : public QDialog {
         auto* preset = new QPushButton(ui("Use Rev 17818 Hynix settings"), this);
         preset->setAutoDefault(false);
         image_->setText(path);
+        if (path.endsWith(".sb", Qt::CaseInsensitive))
+            kind_->setCurrentIndex(1);
         form->addRow(preset);
         connect(preset, &QPushButton::clicked, this, [this] {
             kind_->setCurrentIndex(kind_->findData(static_cast<int>(aspem::ImageKind::Nand)));
@@ -188,7 +190,8 @@ class LaunchDialog final : public QDialog {
             format_->setCurrentText("stmp3770-ecc4");
             chip_->setText("0x37b00002");
         });
-        if (!path.isEmpty() && QFileInfo(path).size() == 138412032)
+        if (kind() == aspem::ImageKind::Nand && !path.isEmpty() &&
+            QFileInfo(path).size() == 138412032)
             preset->click();
         auto* note =
             new QLabel(ui("For raw 132 MiB NAND, select the matching profile and stmp3770-ecc4. "
@@ -793,6 +796,21 @@ class Window final : public QMainWindow {
             options.kind = static_cast<aspem::ImageKind>(i);
             options.image = host_path(args.value(kinds[i]));
         }
+        const auto positional = args.positionalArguments();
+        if (!positional.isEmpty()) {
+            if (positional.size() != 1 || !options.image.empty())
+                throw std::invalid_argument("Choose one boot source");
+            options.kind = aspem::ImageKind::Nand;
+            options.image = host_path(positional.front());
+        }
+        if (args.isSet("rev17818") &&
+            (options.image.empty() || options.kind != aspem::ImageKind::Nand ||
+             args.value("ocrom").isEmpty() || args.isSet("nand-profile") ||
+             args.isSet("nand-format") || args.isSet("chip-id")))
+            throw std::invalid_argument(
+                "--rev17818 requires NAND and OCROM without hardware overrides");
+        if (args.isSet("programs") && args.isSet("developer"))
+            throw std::invalid_argument("Choose one workspace");
         if (args.isSet("programs")) {
             apply_layout(2);
             if (args.isSet("capture-window"))
@@ -818,6 +836,16 @@ class Window final : public QMainWindow {
         options.nand_format = args.value("nand-format").toStdString();
         options.chip_id = parse_address(args.value("chip-id"));
         options.entry = parse_address(args.value("entry"));
+        if (args.isSet("rev17818")) {
+            options.profile = "h27u1g8f2b-cs0";
+            options.nand_format = "stmp3770-ecc4";
+            options.chip_id = 0x37b00002;
+        }
+        if (args.isSet("split-display")) {
+            split_action_->setChecked(true);
+            if (args.isSet("capture-window") && !active_layout_)
+                resize(1030, 768);
+        }
 
         load(options, false, host_path(args.value("restore-state")));
         if (!args.isSet("paused") && !args.isSet("capture-window"))
@@ -1336,11 +1364,11 @@ class Window final : public QMainWindow {
                            view->addMenu(ui("Keypad rotation"))};
         for (size_t i = 0; i < rotation_menus_.size(); ++i) {
             auto* menu = rotation_menus_[i];
-            auto* group = new QActionGroup(menu);
+            rotation_groups_[i] = std::make_unique<QActionGroup>(nullptr);
             for (int degrees : {0, 90, 180, 270}) {
                 auto* a = menu->addAction(QString::number(degrees) + QStringLiteral("°"));
                 a->setCheckable(true);
-                group->addAction(a);
+                rotation_groups_[i]->addAction(a);
                 connect(a, &QAction::triggered, this, [this, i, degrees] {
                     release_keys();
                     rotations_[i] = degrees;
@@ -3413,6 +3441,7 @@ class Window final : public QMainWindow {
     Qt::WindowStates before_fullscreen_{};
     std::array<int, 3> rotations_{};
     std::array<QMenu*, 3> rotation_menus_{};
+    std::array<std::unique_ptr<QActionGroup>, 3> rotation_groups_{};
     aspem::Machine machine_{nullptr, &aspem_machine_destroy};
     std::shared_ptr<const aspem::BootInputs> boot_;
     inline static QList<Window*> instances_;
@@ -3484,10 +3513,13 @@ int main(int argc, char** argv) {
     app.setOrganizationName("Aspem");
     QCommandLineParser args;
     args.addHelpOption();
+    args.addPositionalArgument("image", "NAND backup", "[image]");
     args.addVersionOption();
     args.addOption({"language", "Interface language (system, en, zh_CN)", "locale", "system"});
     args.addOptions({{"smoke-test", "Run synthetic desktop checks"},
                      {"paused", "Start paused"},
+                     {"rev17818", "Use the raw Rev 17818 Hynix NAND preset"},
+                     {"split-display", "Separate LCD and keypad"},
                      {"developer", "Show developer layout"},
                      {"programs", "Show HP Programs beside the calculator"},
                      {"sram", ui("SRAM program"), "path"},

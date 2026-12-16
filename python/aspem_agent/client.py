@@ -92,6 +92,13 @@ METHODS: dict[str, dict[str, Any]] = {
     "debug.breakpoint.remove": {"address": "aligned uint32"},
     "debug.breakpoint.list": {},
     "debug.breakpoint.details": {},
+    "debug.breakpoint.condition.add": {
+        "address": "uint32",
+        "expression": "R0..R15 or CPSR, optional & mask, == value",
+    },
+    "debug.breakpoint.condition.remove": {"address": "uint32"},
+    "debug.breakpoint.condition.list": {},
+    "debug.breakpoint.condition.clear": {},
     "debug.breakpoint.clear": {},
     "debug.watchpoint.add": {
         "address": "uint32",
@@ -110,6 +117,8 @@ METHODS: dict[str, dict[str, Any]] = {
     "usb.connect": {},
     "usb.disconnect": {},
     "power.battery": {"adc": "uint:0..4095"},
+    "storage.export": {"guest_path": "object key from storage.list", "path": "string"},
+    "storage.import": {"paths": "1..16 new UTF-16LE Program sources, named by file stem"},
     "storage.export_nand": {"path": "string"},
     "storage.list": {},
     "storage.read_object": {"key": "identity from storage.list"},
@@ -511,6 +520,9 @@ class Calculator:
             if address + count > 0x100000000:
                 raise AgentError("invalid_params", "Memory range wraps the address space")
             return self._native(f"peek {address} {count}")
+        if method.startswith("debug.breakpoint.condition."):
+            with self._lock:
+                return self._conditions(method.rsplit(".", 1)[1], params)
         if method in {"debug.breakpoint.add", "debug.breakpoint.remove"}:
             address = _uint(params["address"], 0xFFFFFFFF)
             if address & 1:
@@ -564,6 +576,30 @@ class Calculator:
             for item in catalog["entries"]:
                 item["name"] = bytes.fromhex(item["key"][4:]).decode("utf-16-le", errors="replace")
             return catalog
+        if method == "storage.export":
+            return self.call(
+                "storage.export_object", {"key": params["guest_path"], "path": params["path"]}
+            )
+        if method == "storage.import":
+            paths = params["paths"]
+            if not isinstance(paths, list) or not 1 <= len(paths) <= 16:
+                raise AgentError("invalid_params", "Expected 1..16 Program sources")
+            names = set()
+            command = ["program-import-batch"]
+            for source in paths:
+                file = Path(_text(source))
+                if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9]{0,7}", file.stem):
+                    raise AgentError("invalid_params", "Invalid Program file stem")
+                name = file.stem.upper()
+                if name in names:
+                    raise AgentError("invalid_params", "Duplicate Program name")
+                names.add(name)
+                try:
+                    encoded = str(file.absolute()).encode("utf-8").hex()
+                except UnicodeError as exc:
+                    raise AgentError("invalid_params", "Invalid UTF-8 input path") from exc
+                command.extend((name, encoded))
+            return self._native(" ".join(command))
         if method == "storage.import_program":
             name = _text(params["name"])
             if (
@@ -608,12 +644,60 @@ class Calculator:
             except UnicodeError as exc:
                 raise AgentError("invalid_params", "Invalid UTF-8 file path") from exc
             command = {
+                "storage.export": {"guest_path": "object key from storage.list", "path": "string"},
+                "storage.import": {
+                    "paths": "1..16 new UTF-16LE Program sources, named by file stem"
+                },
                 "storage.export_nand": "nand-export",
                 "snapshot.save": "snapshot-save",
                 "snapshot.restore": "snapshot-restore",
             }[method]
             return self._native(f"{command} {encoded}")
         raise AssertionError("Method table and dispatcher disagree")
+
+    def _conditions(self, operation: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        """Keep ordinary stops intact when managing the conditional subset."""
+        address = _uint(params["address"], 0xFFFFFFFF) if "address" in params else None
+        if address is not None and address & 1:
+            raise AgentError("invalid_params", "Breakpoint address must be halfword aligned")
+        rows = self._native("bp-details")
+        if operation == "add":
+            text = _text(params["expression"])
+            integer = r"(0x[0-9a-f]{1,8}|[0-9]{1,10})"
+            match = re.fullmatch(
+                rf" *(r[0-9]{{1,2}}|cpsr) *(?:& *{integer} *)?== *{integer} *",
+                text,
+                re.IGNORECASE | re.ASCII,
+            )
+            if len(text) > 160 or not match:
+                raise AgentError("invalid_params", "Expected register [& mask] == value")
+            if any(r["address"] == address and r["condition"] is None for r in rows):
+                raise AgentError("invalid_params", "An ordinary breakpoint occupies that address")
+            register, mask, value = match.groups()
+
+            def number(token: str) -> int:
+                return int(token, 16 if token.lower().startswith("0x") else 10)
+
+            self.call(
+                "debug.breakpoint.add",
+                {
+                    "address": address,
+                    "condition": {
+                        "register": register.lower(),
+                        "mask": number(mask) if mask else 0xFFFFFFFF,
+                        "equals": number(value),
+                    },
+                },
+            )
+        elif operation in ("remove", "clear"):
+            for entry in rows:
+                if entry["condition"] is not None and (
+                    address is None or address == entry["address"]
+                ):
+                    self.call("debug.breakpoint.remove", {"address": entry["address"]})
+        if operation != "list":
+            rows = self._native("bp-details")
+        return [r for r in rows if r["condition"] is not None]
 
     @classmethod
     def rev17818(

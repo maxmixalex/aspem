@@ -188,3 +188,11 @@ Layout and key preferences use local Qt settings and do not change state files.
 The segment artwork follows the symbol table and keyboard diagram in
 [HP 39gII User Guide, edition 2, pp. 3–4](https://www.hpcc.org/calculators/hp39gii/HP_39gII_User_Guide_EN_NW249-90001_Edition_2.pdf#page=13).
 The display matrix and physical status segments are kept separate.
+
+The desktop also accepts a positional NAND path and the same explicit
+Rev 17818 preset as the CLI. Add `--split-display` to launch with a
+separate LCD.
+
+```sh
+aspem-qt Rev17818.bin --ocrom ocrom.bin --rev17818 --programs
+```

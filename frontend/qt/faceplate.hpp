@@ -153,7 +153,7 @@ struct Legend {
     const char* alpha;
 };
 inline constexpr std::array<Legend, 35> legends{
-    {{"Vars", "Chars", "A"},  {"Math", "Cmds", "B"}, {"a↔b/c", "a/b↔d/c", "C"},
+    {{"Vars", "Chars", "A"},  {"Math", "Cmds", "B"}, {"a b/c", "a/b d/c", "C"},
      {"X,T,θ,N", "EEX", "D"}, {"⟵", "Clear", ""},    {"SIN", "ASIN", "E"},
      {"COS", "ACOS", "F"},    {"TAN", "ATAN", "G"},  {"LN", "eˣ", "H"},
      {"LOG", "10ˣ", "I"},     {"x²", "√", "J"},      {"xʸ", "ⁿ√", "K"},
@@ -276,6 +276,27 @@ class CalculatorKey final : public QPushButton {
             return;
         }
         const auto& legend = i < 0 ? appKeys[(index_ - 6) / 5 * 3 + (index_ - 6) % 5] : legends[i];
+        if (i == 2) {
+            // The exchange symbol is a printed two-headed arrow. Some font
+            // backends otherwise substitute a colour emoji on this key.
+            auto exchange = [&](double cx, double cy, double radius, QColor ink) {
+                p.setPen(QPen(ink, 1.65, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                p.drawLine(QPointF(cx - radius, cy), QPointF(cx + radius, cy));
+                for (int sign : {-1, 1}) {
+                    const double tip = cx + sign * radius;
+                    p.drawPolyline(QPolygonF{
+                        {tip - 3 * sign, cy - 2.6}, {tip, cy}, {tip - 3 * sign, cy + 2.6}});
+                }
+            };
+            lettering(p, {5, 1, 16, 20}, "a", 17, dark, Qt::AlignCenter, true);
+            exchange(29, 12, 7, dark);
+            lettering(p, {38, 1, 33, 20}, "b/c", 17, dark, Qt::AlignCenter, true);
+            lettering(p, {4, 20, 19, 15}, "a/b", 12, blue, Qt::AlignCenter, true);
+            exchange(29, 28, 5, blue);
+            lettering(p, {35, 20, 21, 15}, "d/c", 12, blue, Qt::AlignCenter, true);
+            lettering(p, {57, 20, 14, 15}, "C", 14, red);
+            return;
+        }
         if (modifier)
             p.fillRect(QRectF(6, 4, w - 12, 19), i == 20 ? QColor("#b0412b") : blue);
         const auto label = QString::fromUtf8(legend.face);

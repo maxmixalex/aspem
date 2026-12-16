@@ -869,6 +869,36 @@ class AgentSession : private SessionControls {
             set_battery(code);
             return status();
         }
+        if (op == "program-import-batch") {
+            if (boot_.options().kind != ImageKind::Nand || args.size() < 3 || args.size() > 33 ||
+                args.size() % 2 != 1)
+                throw std::invalid_argument("Expected NAND boot and 1..16 Program sources");
+            require_stock_storage();
+            std::vector<StockObject> items;
+            std::set<std::string> names;
+            for (size_t i = 1; i < args.size(); i += 2) {
+                if (!names.insert(args[i]).second)
+                    throw std::invalid_argument("Duplicate Program name");
+                items.push_back(
+                    new_stock_program(args[i], read_image(path(args[i + 1]), max_program_import)));
+            }
+            // Keep the original machine untouched until *every* upload has
+            // been disconnected and verified through the stock protocol.
+            Machine staged{nullptr, &aspem_machine_destroy};
+            std::string result = "{\"keys\":[";
+            for (const auto& item : items) {
+                if (staged)
+                    result += ',';
+                staged = StockStorage(staged ? staged.get() : machine()).import_new_program(item);
+                result += quote(item.key());
+            }
+            machine_ = std::move(staged);
+            last_watch_ = {};
+            trace_stop();
+            trace_clear();
+            ++generation_;
+            return result + "],\"guest_shutdown_required\":true,\"state\":" + status() + '}';
+        }
         if (op == "program-import") {
             arity(2);
             if (boot_.options().kind != ImageKind::Nand)

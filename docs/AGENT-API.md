@@ -525,3 +525,27 @@ assert calc.call("program.inspect")["globals"][0]["value"] == "-42"
 - These methods type physical keys under the session lock. Each transition uses bounded requests. A completed key sequence reports `reason=budget` and counts, not a guarantee that the guest accepted it. Check the frame and interpreter view. A CPU stop aborts the sequence.
 - `program.inspect` is passive. It returns `available`, a list of 27 real `globals` with decimal text and addresses, recognized interpreter `frames` with function, one-based statement ordinal and real locals, and `source_utf16le` as hex when a matching cached source is present. ROM revisions with other interpreter layouts are unqualified. An empty frame list can also mean the current expression has no recognized call.
 - `program.until` steps toward a statement in the current function. The default limit is 32 steps, maximum 128. Check for `statement`, `outside_debugger`, `function_changed`, `limit` or a CPU debug stop. Use bounded steps for guest dialogs, loops and prompts.
+
+## Conditional stops and stock file exchange
+
+The agent accepts the shared method names
+`debug.breakpoint.condition.add`, `.list`, `.remove` and `.clear`.
+Pass an aligned address and an expression such as `R0 & 0xFF == 7`
+to add a stop. R0 through R15 and CPSR are available. Values are unsigned
+decimal or hexadecimal integers, and the mask is optional. The condition
+manager leaves ordinary breakpoints intact. Each address holds one stop.
+
+At an idle HOME prompt, disconnect virtual USB and release the keys.
+`storage.import` accepts a list of 1–16 local source paths. Each filename
+stem becomes the uppercase Program name. Use the same UTF-16LE source
+encoding and limits as `storage.import_program`. Aspem validates the
+batch, verifies every new Program using the original firmware, then
+replaces the running session once. Failure at any point discards the
+staged changes. A successful import still requires a guest shutdown
+before exporting NAND for a cold boot. Use a longer client timeout for
+large transfers. To export one object, use its exact key from the catalog.
+
+```python
+result = calc.call("storage.import", {"paths": ["DEMO1.txt", "DEMO2.txt"]})
+calc.call("storage.export", {"guest_path": result["keys"][0], "path": "copy.txt"})
+```
